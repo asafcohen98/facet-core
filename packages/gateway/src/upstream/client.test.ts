@@ -12,7 +12,7 @@ async function setup(fetchFn: typeof fetch, extra: { maxBytes?: number; timeoutM
   const store = new MemoryStore();
   const kms = LocalFileKms.fromKey(randomBytes(32));
   await store.putVendor({ id: 'v0000000-0000-4000-8000-000000000001', name: 'V' }, 'c'.repeat(64));
-  await store.putTenant({ id: T, vendorId: 'v0000000-0000-4000-8000-000000000001', name: 'Acme', dataResidency: 'eu-west' });
+  await store.putTenant({ id: T, vendorId: 'v0000000-0000-4000-8000-000000000001', name: 'Acme', dataResidency: 'eu-west', tier: 'standard' });
   if (extra.secret !== false) await store.putSecret(T, 'halvard', await encryptSecret(kms, T, 'halvard', KEY));
   return new UpstreamClient({
     config: extra.config ?? upstreams.halvard, baseUrl: 'http://halvard.test/api', store, kms, fetch: fetchFn,

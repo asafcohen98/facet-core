@@ -9,7 +9,9 @@ import { LocalFileKms, decryptSecret, encryptSecret } from './kms';
 import { generatePem, loadSigningKeys } from './keys';
 import { issueSession, verifySession, SessionError, type Session } from './sessions';
 import { UpstreamCatalog, buildPath, filterQuery, CatalogError } from './catalog';
-import { decideAction, loadPolicy, PolicyError } from './policy';
+import { decideAction, loadPolicy, outsideWindow, PolicyError } from './policy';
+import type { Viewer } from './render';
+import { loadManifests } from '../upstreams';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { MemoryRateLimiter } from './ratelimit';
 
@@ -17,7 +19,8 @@ const root = new URL('../../../../', import.meta.url);
 const halvardSpec = JSON.parse(readFileSync(new URL('specs/halvard.json', root), 'utf8')) as unknown;
 const policyText = readFileSync(new URL('config/policies/halvard.yaml', root), 'utf8');
 const catalog = new UpstreamCatalog('halvard', parseSpec(halvardSpec));
-const policy = loadPolicy(policyText, catalog);
+const manifests = loadManifests(new URL('.', root).pathname, 'halvard');
+const policy = loadPolicy(policyText, catalog, manifests);
 const keys = await (async () => { const p = generatePem(); return loadSigningKeys(p.privatePem, p.publicPem); })();
 const T = 'aaaaaaaa-0000-4000-8000-000000000001';
 
@@ -168,28 +171,73 @@ describe('catalog: only what the spec defines', () => {
 
 describe('write policy', () => {
   const entry = (id: string) => catalog.action(id) ?? (() => { throw new Error(id); })();
-  it('loads the Halvard policy', () => {
-    expect(policy.actions.isolateHost).toMatchObject({ decision: 'approval', approvers: ['soc-lead'] });
+  const viewer = (over: Partial<Viewer> = {}): Viewer => ({ tenantId: T, role: 'analyst', surface: 'web', tier: 'enterprise', dataResidency: 'eu-west', ...over });
+  // Thursday 17 December 2026, 10:00 in London; Sunday 20 December 2026, 10:00 in London.
+  const weekday = Date.parse('2026-12-17T10:00:00Z');
+  const sunday = Date.parse('2026-12-20T10:00:00Z');
+  const ref = (element: string, rule: string) => `manifest:${element}@1.0.0#${rule}`;
+
+  it('takes each action rule from its approved manifest', () => {
+    expect(policy.actions.isolateHost).toMatchObject({ decision: 'approval', approvers: ['soc-lead'], rule: ref('halvard.hosts', 'action:isolateHost') });
     expect(policy.actions.releaseHost?.approvers).toEqual(['soc-lead']);
+    expect(Object.keys(policy.manifests).sort()).toEqual(['halvard.alerts', 'halvard.hosts', 'halvard.users', 'halvard.vulnerabilities']);
   });
-  it('decides from the policy, with the rule that decided', () => {
-    expect(decideAction(policy, entry('isolateHost'), session())).toMatchObject({ decision: 'approval', rule: 'policy:halvard#isolateHost', approvers: ['soc-lead'] });
-    expect(decideAction(policy, entry('resolveAlert'), session())).toMatchObject({ decision: 'allow', rule: 'policy:halvard#resolveAlert' });
-    expect(decideAction(policy, entry('revokeUserSessions'), session({ elements: ['halvard.users'] }))).toMatchObject({ decision: 'block', rule: 'policy:halvard#revokeUserSessions:requesters' });
+  it('decides from the manifest, with the rule that decided', () => {
+    expect(decideAction(policy, entry('isolateHost'), session(), viewer(), weekday)).toMatchObject({ decision: 'approval', rule: ref('halvard.hosts', 'action:isolateHost'), approvers: ['soc-lead'] });
+    expect(decideAction(policy, entry('resolveAlert'), session(), viewer(), weekday)).toMatchObject({ decision: 'allow', rule: ref('halvard.alerts', 'action:resolveAlert') });
+    expect(decideAction(policy, entry('revokeUserSessions'), session({ elements: ['halvard.users'] }), viewer(), weekday))
+      .toMatchObject({ decision: 'block', rule: ref('halvard.users', 'action:revokeUserSessions:requesters'), reason: 'Only soc-lead may run this action.' });
+  });
+  it('packages actions by plan (principle 9)', () => {
+    expect(decideAction(policy, entry('isolateHost'), session(), viewer({ tier: 'standard' }), weekday))
+      .toMatchObject({ decision: 'block', rule: ref('halvard.hosts', 'action:isolateHost:audience'), reason: 'Containing hosts from your own tools is part of the Enterprise plan.' });
+  });
+  it('denies an action outside its time window, and says when it is allowed', () => {
+    const lead = session({ role: 'soc-lead', elements: ['halvard.users'] });
+    expect(decideAction(policy, entry('revokeUserSessions'), lead, viewer({ role: 'soc-lead' }), weekday)).toMatchObject({ decision: 'approval' });
+    const d = decideAction(policy, entry('revokeUserSessions'), lead, viewer({ role: 'soc-lead' }), sunday);
+    expect(d).toMatchObject({ decision: 'block', rule: ref('halvard.users', 'action:revokeUserSessions:time-window') });
+    expect(d.reason).toMatch(/mon, tue, wed, thu, fri, 06:00 to 22:00 \(Europe\/London\)/);
+    expect(outsideWindow(policy, 'revokeUserSessions', weekday)).toBeUndefined();
+    expect(outsideWindow(policy, 'revokeUserSessions', sunday)?.rule).toBe(ref('halvard.users', 'action:revokeUserSessions:time-window'));
+  });
+  it('never offers an action on an element the viewer may not see', () => {
+    const lead = session({ role: 'soc-lead', elements: ['halvard.users'] });
+    expect(decideAction(policy, entry('revokeUserSessions'), lead, viewer({ role: 'soc-lead', surface: 'mcp' }), weekday)).toMatchObject({ decision: 'block', rule: ref('halvard.users', 'no-ai-assistants') });
   });
   it('blocks actions of elements the session does not hold', () => {
-    expect(decideAction(policy, entry('revokeUserSessions'), session({ role: 'soc-lead' }))).toMatchObject({ decision: 'block', rule: 'session:element-not-granted' });
+    expect(decideAction(policy, entry('revokeUserSessions'), session({ role: 'soc-lead' }), viewer(), weekday)).toMatchObject({ decision: 'block', rule: 'session:element-not-granted' });
   });
-  it('falls back to deny by default for writes the file does not list', () => {
-    const empty = loadPolicy('version: 1\nupstream: halvard\ndefaults:\n  approvers: [soc-lead]\n', catalog);
-    expect(decideAction(empty, entry('isolateHost'), session())).toMatchObject({ decision: 'approval', rule: 'default:destructive-verb:isolate' });
-    expect(decideAction(empty, entry('resolveAlert'), session())).toMatchObject({ decision: 'block', rule: 'default:deny-unlisted-write' });
+  it('without an approved manifest the element and its actions are unavailable', () => {
+    const bare = loadPolicy('version: 1\nupstream: halvard\ndefaults:\n  approvers: [soc-lead]\n', catalog);
+    expect(decideAction(bare, entry('isolateHost'), session(), viewer(), weekday)).toMatchObject({ decision: 'block', rule: 'manifest:not-approved' });
+  });
+  it('falls back to deny by default for writes a manifest does not list', () => {
+    const hosts = manifests.find((m) => m.element === 'halvard.hosts');
+    const alerts = manifests.find((m) => m.element === 'halvard.alerts');
+    if (hosts === undefined || alerts === undefined) throw new Error('manifests');
+    const partial = loadPolicy(policyText, catalog, [{ ...hosts, actions: [] }, { ...alerts, actions: [] }]);
+    expect(decideAction(partial, entry('isolateHost'), session(), viewer(), weekday)).toMatchObject({ decision: 'approval', rule: 'default:destructive-verb:isolate' });
+    expect(decideAction(partial, entry('resolveAlert'), session(), viewer(), weekday)).toMatchObject({ decision: 'block', rule: 'default:deny-unlisted-write' });
+  });
+  it('refuses manifests that do not match the spec or are not approved', () => {
+    const hosts = manifests.find((m) => m.element === 'halvard.hosts');
+    if (hosts === undefined) throw new Error('hosts');
+    expect(() => loadPolicy(policyText, catalog, [{ ...hosts, lifecycle: { ...hosts.lifecycle, status: 'draft' } }])).toThrow(/drafts are never served/);
+    expect(() => loadPolicy(policyText, catalog, [{ ...hosts, element: 'halvard.nothing' }])).toThrow(/no such element/);
+    expect(() => loadPolicy(policyText, catalog, [hosts, hosts])).toThrow(/listed twice/);
+    const relabelled = { ...hosts, actions: hosts.actions.map((a) => ({ ...a, label: 'Do something else' })) };
+    expect(() => loadPolicy(policyText, catalog, [relabelled])).toThrow(/labels changed/);
+    const detailOnly = { ...hosts, render: { ...hosts.render, rowScopes: [{ id: 'by-agent', when: {}, keep: [{ field: 'agent_version', op: 'ne' as const, value: 'x' }], reason: 'r' }] } };
+    expect(() => loadPolicy(policyText, catalog, [detailOnly])).toThrow(/filters on "agent_version", which the list does not return/);
+    const stale = { ...hosts, actions: [...hosts.actions, { ...hosts.actions[0]!, operationId: 'wipeHost' }] };
+    expect(() => loadPolicy(policyText, catalog, [stale])).toThrow(/no longer in the spec/);
   });
   it.each([
-    ['unknown operation', 'version: 1\nupstream: halvard\nactions:\n  deleteEverything: { decision: allow }\n', /no write operation/],
-    ['unknown key', 'version: 1\nupstream: halvard\nactions:\n  resolveAlert: { decision: allow, everyone: true }\n', /unknown key/],
-    ['bad decision', 'version: 1\nupstream: halvard\nactions:\n  resolveAlert: { decision: maybe }\n', /allow, approval or block/],
-    ['approval without approvers', 'version: 1\nupstream: halvard\nactions:\n  isolateHost: { decision: approval }\n', /needs approvers/],
+    ['actions in the YAML', 'version: 1\nupstream: halvard\nactions:\n  resolveAlert: { decision: allow }\n', /actions now live in element manifests/],
+    ['unknown key', 'version: 1\nupstream: halvard\neveryone: true\n', /unknown key/],
+    ['unknown default', 'version: 1\nupstream: halvard\ndefaults:\n  everyone: true\n', /unknown key/],
+    ['bad TTL', 'version: 1\nupstream: halvard\ndefaults:\n  approval_ttl_seconds: 5\n', /approval_ttl_seconds/],
     ['wrong upstream', 'version: 1\nupstream: wazuh\n', /upstream must be/],
     ['YAML aliases', 'version: 1\nupstream: halvard\nx: &a [1]\ny: *a\n', /YAML|unknown key/],
   ])('rejects %s', (_n, text, msg) => {

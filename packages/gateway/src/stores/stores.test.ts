@@ -97,8 +97,8 @@ describe.each(impls)('%s store', (_name, factory) => {
     const s = impl.store;
     await s.putVendor({ id: V1, name: 'Halvard' }, 'a'.repeat(64));
     await s.putVendor({ id: V2, name: 'Other vendor' }, 'b'.repeat(64));
-    await s.putTenant({ id: A, vendorId: V1, name: 'Acme Bank', dataResidency: 'eu-west' });
-    await s.putTenant({ id: B, vendorId: V2, name: 'Borealis', dataResidency: 'us-east' });
+    await s.putTenant({ id: A, vendorId: V1, name: 'Acme Bank', dataResidency: 'eu-west', tier: 'enterprise' });
+    await s.putTenant({ id: B, vendorId: V2, name: 'Borealis', dataResidency: 'us-east', tier: 'standard' });
   }, 60_000);
   afterAll(async () => impl.teardown());
 
@@ -108,6 +108,12 @@ describe.each(impls)('%s store', (_name, factory) => {
     expect(await impl.store.tenantOfVendor(V1, A)).toMatchObject({ id: A, name: 'Acme Bank' });
     expect(await impl.store.tenantOfVendor(V1, B)).toBeUndefined();
     expect(await impl.store.tenantOfVendor(V1, 'not-a-uuid')).toBeUndefined();
+  });
+
+  it("reads a session's own tenant with its plan and residency", async () => {
+    expect(await impl.store.getTenant(A)).toEqual({ id: A, vendorId: V1, name: 'Acme Bank', dataResidency: 'eu-west', tier: 'enterprise' });
+    expect(await impl.store.getTenant(B)).toMatchObject({ tier: 'standard', dataResidency: 'us-east' });
+    expect(await impl.store.getTenant('not-a-uuid')).toBeUndefined();
   });
 
   it('keeps secrets per tenant', async () => {
@@ -170,8 +176,8 @@ describe.runIf(live)('postgres: the database itself enforces isolation', () => {
   beforeAll(async () => {
     impl = await liveImpl();
     await impl.store.putVendor({ id: V1, name: 'Halvard' }, 'a'.repeat(64));
-    await impl.store.putTenant({ id: A, vendorId: V1, name: 'Acme Bank', dataResidency: 'eu-west' });
-    await impl.store.putTenant({ id: B, vendorId: V1, name: 'Borealis', dataResidency: 'eu-west' });
+    await impl.store.putTenant({ id: A, vendorId: V1, name: 'Acme Bank', dataResidency: 'eu-west', tier: 'enterprise' });
+    await impl.store.putTenant({ id: B, vendorId: V1, name: 'Borealis', dataResidency: 'eu-west', tier: 'standard' });
     await impl.store.appendAudit(event(A, 'secret-a'));
     await impl.store.createApproval(approval(A));
   }, 60_000);

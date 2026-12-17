@@ -81,6 +81,31 @@ export const gatewayCases: TenantEscapeCase[] = [
   },
   {
     service: SERVICE,
+    route: 'GET /v1/elements/:element',
+    description: 'A’s render decision comes from A’s own tenant record, and its audit entry stays in A’s log',
+    attempt: async (app, { a, b }) => {
+      const res = await call(app, 'GET', '/v1/elements/halvard.hosts', a);
+      expect(res.status).toBe(200);
+      expectNoLeak(res.body, 'render decision');
+      const bLog = await call(app, 'GET', '/v1/audit?limit=500', b);
+      expect(bLog.json<{ entries: { action: string; actor: { id: string } }[] }>().entries.filter((e) => e.action === 'render' && e.actor.id !== 'bcu-lead')).toEqual([]);
+    },
+  },
+  {
+    service: SERVICE,
+    route: 'GET /v1/export/:upstream/*',
+    description: 'A’s export holds A’s rows only, fetched with A’s credential',
+    attempt: async (app, { a }) => {
+      const res = await call(app, 'GET', '/v1/export/halvard/hosts', a);
+      expect([200, 403]).toContain(res.status);
+      expectNoLeak(res.body, 'export');
+      const byId = await call(app, 'GET', '/v1/export/halvard/hosts/hst_b1', a);
+      expect(byId.status).toBe(404);
+      expectNoLeak(byId.body, 'export by id');
+    },
+  },
+  {
+    service: SERVICE,
     route: 'GET /v1/actions',
     description: 'action states describe A’s own session only',
     attempt: async (app, { a }) => {

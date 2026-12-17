@@ -12,3 +12,5 @@ export { graphOption, heatmapOption, timelineOption, tooltipsOf, type ChartOptio
 export * from './format';
 export { ApprovalInbox, type ApprovalInboxProps, type ApprovalView, type ApprovalState } from './ApprovalInbox';
 export { AuditTrail, type AuditTrailProps, type AuditEntryView, type ChainVerdictView } from './AuditTrail';
+export { ExplainPanel, ExplainContent, type ExplainPanelProps } from './ExplainPanel';
+export { MASKED_VALUE, maskedFields, resourceFor, type ElementPolicyView, type FieldTreatmentView } from './policy';

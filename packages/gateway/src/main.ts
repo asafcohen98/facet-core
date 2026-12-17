@@ -42,8 +42,9 @@ if (config.store === 'memory') {
 }
 if (config.demoSeed) await seedDemo(store, kms);
 
+const upstreams = loadUpstreams(config.repoRoot, config.upstreams);
 const app = buildServer(
-  { store, sessions, rateLimiter, kms, keys, upstreams: loadUpstreams(config.repoRoot, config.upstreams), allowedOrigins: config.allowedOrigins },
+  { store, sessions, rateLimiter, kms, keys, upstreams, allowedOrigins: config.allowedOrigins },
   {
     logger: {
       level: process.env.LOG_LEVEL ?? 'info',
@@ -66,6 +67,10 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 try {
   await app.listen({ port: config.port, host: config.host });
   if (config.demoSeed) app.log.warn('demo seed loaded: public demo keys, local use only');
+  for (const u of Object.values(upstreams)) {
+    app.log.info({ upstream: u.config.id, manifests: Object.keys(u.policy.manifests) }, 'approved manifests loaded');
+    for (const w of u.policy.warnings) app.log.warn({ upstream: u.config.id }, w);
+  }
 } catch (err) {
   app.log.error(err);
   process.exit(1);

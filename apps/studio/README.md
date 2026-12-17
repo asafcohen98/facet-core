@@ -10,11 +10,21 @@ Dev: http://127.0.0.1:5173
 component code changes.
 
 From M3 the page is a real element session. Everything it shows and does goes through the Facet gateway:
-- `vendor-backend.ts` stands in for the vendor's own server. `POST /api/facet-session {"as": "analyst" | "soc-lead"}`
-  exchanges the demo vendor key (`FACET_VENDOR_KEY`, kept in the Vite process) for a 10-minute element session for
-  Acme Bank. The browser only ever holds that session token.
-- "Signed in as" switches between Ana (analyst) and Sam (SOC lead), or use `?as=`.
+- `vendor-backend.ts` stands in for the vendor's own server. `POST /api/facet-session {"as": …}` exchanges the demo
+  vendor key (`FACET_VENDOR_KEY`, kept in the Vite process) for a 10-minute element session for that persona's
+  organisation. The browser only ever holds that session token.
+- "Signed in as" switches persona, or use `?as=`:
+  - `analyst`: Ana, analyst at Acme Bank (Enterprise).
+  - `soc-lead`: Sam, SOC lead at Acme Bank.
+  - `partner`: Max, MSSP partner working Acme Bank's incidents.
+  - `standard-lead`: Bea, SOC lead at Borealis Credit Union (Standard plan).
+- From M3b each element first asks the gateway for its render decision (`GET /v1/elements/…`):
+  - a denied element shows "not available" with the manifest's reason and reads nothing;
+  - masked fields arrive already masked;
+  - "Explain" opens the approved business context;
+  - "Export CSV" downloads through the gateway when the viewer's audience may export.
 - Reads use `GET /v1/upstreams/halvard/…`; buttons show the gateway's decision from `GET /v1/actions`; clicks send
   `POST /v1/actions`. Isolating a host as Ana creates an approval request; Sam approves it in the approvals panel,
   and only then does the gateway call Halvard.
 - The audit panel shows the tenant's hash-chained log and its verdict (SOC lead only; analysts see "not available").
+  Filter it to action decisions (default), render decisions, or everything including reads.

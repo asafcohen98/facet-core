@@ -1,5 +1,4 @@
-/** Element core: fetch via gateway, bind with mapping.json, render, emit actions. Implemented in a later milestone; see PLAN.md. */
-export const packageInfo = {
-  name: '@facet/runtime',
-  milestone: 'M0',
-} as const;
+// Element core. M3b: the element manifest (schema, drafts from the spec, drift check, Explain view).
+// Fetching through the gateway and binding with mapping.json arrive in M5.
+export * from './manifest';
+export * from './draft';

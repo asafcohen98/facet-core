@@ -1,0 +1,184 @@
+{
+  "manifestVersion": 1,
+  "element": "halvard.users",
+  "upstream": "halvard",
+  "resource": "users",
+  "title": "Users",
+  "purpose": "See the people whose sign-ins Halvard monitors and end a compromised account's sessions.",
+  "whenToUse": [
+    "An account may be compromised: check its active sessions and sign it out everywhere."
+  ],
+  "businessContext": "Each user is a person in the customer organisation whose sign-ins Halvard monitors. This is personal data: it stays with the customer's own staff and is not shown inside AI assistants.",
+  "fields": [
+    {
+      "path": "id",
+      "label": "ID",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "username",
+      "label": "Username",
+      "classification": "pii",
+      "review": "approved",
+      "basis": "Reviewed: identifies a person."
+    },
+    {
+      "path": "email",
+      "label": "Email",
+      "classification": "pii",
+      "review": "approved",
+      "basis": "Reviewed: identifies a person."
+    },
+    {
+      "path": "display_name",
+      "label": "Display name",
+      "classification": "pii",
+      "review": "approved",
+      "basis": "Reviewed: identifies a person."
+    },
+    {
+      "path": "department",
+      "label": "Department",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: organisational, not personal on its own."
+    },
+    {
+      "path": "active_sessions",
+      "label": "Active sessions",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "last_login",
+      "label": "Last login",
+      "classification": "pii",
+      "review": "approved",
+      "basis": "Reviewed: sign-in times describe one person's behaviour."
+    }
+  ],
+  "actions": [
+    {
+      "operationId": "revokeUserSessions",
+      "label": "Revoke sessions",
+      "purpose": "Sign the user out everywhere by ending all of their sessions and refresh tokens.",
+      "preconditions": [
+        "The account may be compromised.",
+        "The service desk is staffed, so the user can get help signing back in."
+      ],
+      "sideEffects": [
+        "The user must sign in again on every device.",
+        "The account is not locked."
+      ],
+      "reversibility": {
+        "reversible": "no",
+        "note": "Ended sessions cannot be restored; the user signs in again."
+      },
+      "blastRadius": "One person, on every device they use.",
+      "policy": {
+        "decision": "approval",
+        "requesters": [
+          "soc-lead"
+        ],
+        "approvers": [
+          "soc-lead"
+        ],
+        "timeWindow": {
+          "window": {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "start": "06:00",
+            "end": "22:00",
+            "timeZone": "Europe/London"
+          },
+          "reason": "Sessions are revoked only while the service desk is staffed (Mon to Fri, 06:00 to 22:00 London time)."
+        },
+        "reason": "Revoking sessions signs the user out of every device."
+      },
+      "review": "approved"
+    }
+  ],
+  "render": {
+    "audience": {
+      "id": "customer-staff-only",
+      "allow": [
+        {
+          "roles": [
+            "analyst",
+            "soc-lead",
+            "auditor"
+          ]
+        }
+      ],
+      "reason": "People data stays with the customer's own staff."
+    },
+    "surfaces": {
+      "id": "no-ai-assistants",
+      "allow": [
+        "web",
+        "iframe"
+      ],
+      "reason": "Personal data about employees is not shown inside AI assistants."
+    },
+    "residency": {
+      "id": "residency",
+      "regions": [
+        "eu-west",
+        "us-east"
+      ],
+      "reason": "Halvard processes customer data in EU West and US East only."
+    },
+    "masks": [
+      {
+        "id": "auditors-no-pii",
+        "when": {
+          "roles": [
+            "auditor"
+          ]
+        },
+        "classifications": [
+          "pii"
+        ],
+        "treatment": "mask",
+        "reason": "Auditors check controls, not people."
+      }
+    ],
+    "copy": [
+      {
+        "id": "leads-copy",
+        "when": {
+          "roles": [
+            "soc-lead"
+          ]
+        }
+      }
+    ]
+  },
+  "lifecycle": {
+    "version": "1.0.0",
+    "status": "approved",
+    "owner": "Halvard Security product team (pm@halvard.example)",
+    "approvedBy": "lena.ortiz@halvard.example",
+    "approvedAt": "2026-12-17T09:00:00Z",
+    "changelog": [
+      {
+        "version": "0.1.0",
+        "date": "2026-12-17",
+        "note": "Drafted from the OpenAPI spec."
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-17",
+        "note": "Reviewed and approved: staff only, never in AI assistants, revocation in service-desk hours."
+      }
+    ]
+  }
+}

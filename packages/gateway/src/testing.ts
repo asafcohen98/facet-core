@@ -33,10 +33,23 @@ export interface FakeCall {
 }
 
 /** A tiny Halvard: data depends on which tenant's key called. Records every call. */
-export function fakeHalvard(): { fetch: typeof fetch; calls: FakeCall[]; hosts: Record<string, { id: string; hostname: string; status: string }[]> } {
+export interface FakeHost {
+  id: string;
+  hostname: string;
+  status: string;
+  owner?: string;
+  tags?: string[];
+  /** Not in any manifest: must never leave the gateway. */
+  vendor_debug?: string;
+}
+
+export function fakeHalvard(): { fetch: typeof fetch; calls: FakeCall[]; hosts: Record<string, FakeHost[]> } {
   const orgByKey: Record<string, string> = { hv_test_acme: 'acme', hv_test_borealis: 'borealis', hv_test_orion: 'orion' };
-  const hosts: Record<string, { id: string; hostname: string; status: string }[]> = {
-    acme: [{ id: 'hst_a1', hostname: 'acme-ws-0142', status: 'online' }, { id: 'hst_a2', hostname: 'acme-dc-01', status: 'online' }],
+  const hosts: Record<string, FakeHost[]> = {
+    acme: [
+      { id: 'hst_a1', hostname: 'acme-ws-0142', status: 'online', owner: 'dana.levi@acme.example', tags: ['finance'], vendor_debug: 'shard-7' },
+      { id: 'hst_a2', hostname: 'acme-dc-01', status: 'online', owner: 'it-infra@acme.example', tags: ['tier-0', 'domain-controller'], vendor_debug: 'shard-2' },
+    ],
     borealis: [{ id: 'hst_b1', hostname: 'bcu-private-host', status: 'online' }],
     orion: [{ id: 'hst_o1', hostname: 'orion-host', status: 'online' }],
   };
@@ -51,8 +64,15 @@ export function fakeHalvard(): { fetch: typeof fetch; calls: FakeCall[]; hosts: 
     if (org === undefined) return json(401, { error: 'unauthorized' });
     calls.push({ method, path: `${url.pathname}${url.search}`, org, ...(body === undefined ? {} : { body }) });
     const list = hosts[org] ?? [];
-    if (method === 'GET' && url.pathname === '/hosts') return json(200, { data: list, next_cursor: null });
+    if (method === 'GET' && url.pathname === '/hosts') {
+      // Cursor = offset, like many real APIs; the page size honours `limit` (default 50).
+      const limit = Number(url.searchParams.get('limit') ?? '50');
+      const from = Number(url.searchParams.get('cursor') ?? '0');
+      const page = list.slice(from, from + limit);
+      return json(200, { data: page, next_cursor: from + limit < list.length ? String(from + limit) : null });
+    }
     if (method === 'GET' && url.pathname === '/alerts') return json(200, { data: [], next_cursor: null });
+    if (method === 'GET' && url.pathname === '/users') return json(200, { data: [{ id: `usr_${org}`, username: `${org}.admin`, email: `admin@${org}.example`, department: 'IT' }], next_cursor: null });
     let m = /^\/hosts\/([^/]+)$/.exec(url.pathname);
     if (method === 'GET' && m !== null) {
       const h = list.find((x) => x.id === m?.[1]);
@@ -89,9 +109,9 @@ export async function createTestGateway(opts: { now?: () => number; limits?: Gat
   const keys = await loadSigningKeys(pem.privatePem, pem.publicPem);
   await store.putVendor({ id: TEST_IDS.vendor, name: 'Halvard Security' }, hashVendorKey(TEST_VENDOR_KEY));
   await store.putVendor({ id: TEST_IDS.otherVendor, name: 'Other Vendor' }, hashVendorKey(TEST_OTHER_VENDOR_KEY));
-  await store.putTenant({ id: TEST_IDS.acme, vendorId: TEST_IDS.vendor, name: 'Acme Bank', dataResidency: 'eu-west' });
-  await store.putTenant({ id: TEST_IDS.borealis, vendorId: TEST_IDS.vendor, name: 'Borealis Credit Union', dataResidency: 'eu-west' });
-  await store.putTenant({ id: TEST_IDS.orion, vendorId: TEST_IDS.otherVendor, name: 'Orion Insurance', dataResidency: 'us-east' });
+  await store.putTenant({ id: TEST_IDS.acme, vendorId: TEST_IDS.vendor, name: 'Acme Bank', dataResidency: 'eu-west', tier: 'enterprise' });
+  await store.putTenant({ id: TEST_IDS.borealis, vendorId: TEST_IDS.vendor, name: 'Borealis Credit Union', dataResidency: 'eu-west', tier: 'enterprise' });
+  await store.putTenant({ id: TEST_IDS.orion, vendorId: TEST_IDS.otherVendor, name: 'Orion Insurance', dataResidency: 'us-east', tier: 'standard' });
   for (const [tenantId, key] of Object.entries(UPSTREAM_KEYS)) await store.putSecret(tenantId, 'halvard', await encryptSecret(kms, tenantId, 'halvard', key));
   const upstream = fakeHalvard();
   const now = opts.now ?? Date.now;

@@ -146,14 +146,14 @@ test('a blocked action is rejected, in the UI and at the gateway', async ({ page
     data: { upstream: 'halvard', operationId: 'revokeUserSessions', params: { id: 'usr_1' } },
   });
   expect(res.status()).toBe(403);
-  expect(await res.json()).toMatchObject({ error: 'blocked', decision: 'block', rule: 'policy:halvard#revokeUserSessions:requesters' });
+  expect(await res.json()).toMatchObject({ error: 'blocked', decision: 'block', rule: 'manifest:halvard.users@1.0.0#action:revokeUserSessions:requesters' });
 
   // And the refusal is in the audit log with its rule.
   const sam = await session(request, 'soc-lead');
   const verdict = (await (await request.get(`${GATEWAY}/v1/audit/verify`, { headers: { authorization: `Bearer ${sam}` } })).json()) as { ok: boolean; count: number };
   expect(verdict.ok).toBe(true);
   const recent = (await (await request.get(`${GATEWAY}/v1/audit?after=${String(Math.max(0, verdict.count - 20))}&limit=20`, { headers: { authorization: `Bearer ${sam}` } })).json()) as { entries: { action: string; rule?: string; actor: { id: string } }[] };
-  expect(recent.entries.some((e) => e.action === 'action.blocked' && e.rule === 'policy:halvard#revokeUserSessions:requesters' && e.actor.id === 'ana.analyst')).toBe(true);
+  expect(recent.entries.some((e) => e.action === 'action.blocked' && e.rule === 'manifest:halvard.users@1.0.0#action:revokeUserSessions:requesters' && e.actor.id === 'ana.analyst')).toBe(true);
 });
 
 test.afterAll(async ({ request }) => {

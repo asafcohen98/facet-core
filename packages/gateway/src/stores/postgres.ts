@@ -9,6 +9,10 @@ import type { GatewayStore, Tenant, Vendor } from './types';
 
 type Client = pg.PoolClient;
 
+const TENANT_COLUMNS = 'id, vendor_id, name, data_residency, tier';
+interface TenantRow { id: string; vendor_id: string; name: string; data_residency: string; tier: string }
+const toTenant = (t: TenantRow): Tenant => ({ id: t.id, vendorId: t.vendor_id, name: t.name, dataResidency: t.data_residency, tier: t.tier });
+
 /**
  * An idle pooled connection can die (database restart, failover, admin termination). pg then emits
  * `error` on the pool, and an unhandled `error` event would crash the process. The pool has already
@@ -70,12 +74,14 @@ export class PostgresStore implements GatewayStore {
 
   async tenantOfVendor(vendorId: string, tenantId: string): Promise<Tenant | undefined> {
     if (!UUID.test(tenantId)) return undefined;
-    const r = await this.pool.query<{ id: string; vendor_id: string; name: string; data_residency: string }>(
-      'SELECT id, vendor_id, name, data_residency FROM tenants WHERE id = $1 AND vendor_id = $2',
-      [tenantId, vendorId],
-    );
-    const t = r.rows[0];
-    return t === undefined ? undefined : { id: t.id, vendorId: t.vendor_id, name: t.name, dataResidency: t.data_residency };
+    const r = await this.pool.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1 AND vendor_id = $2`, [tenantId, vendorId]);
+    return r.rows[0] === undefined ? undefined : toTenant(r.rows[0]);
+  }
+
+  async getTenant(tenantId: string): Promise<Tenant | undefined> {
+    if (!UUID.test(tenantId)) return undefined;
+    const r = await this.pool.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1`, [tenantId]);
+    return r.rows[0] === undefined ? undefined : toTenant(r.rows[0]);
   }
 
   getSecret(tenantId: string, name: string): Promise<EncryptedSecret | undefined> {
@@ -149,8 +155,8 @@ export class PostgresStore implements GatewayStore {
 
   async putTenant(t: Tenant): Promise<void> {
     await this.#adminPool.query(
-      'INSERT INTO tenants (id, vendor_id, name, data_residency) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET vendor_id = EXCLUDED.vendor_id, name = EXCLUDED.name, data_residency = EXCLUDED.data_residency',
-      [t.id, t.vendorId, t.name, t.dataResidency],
+      'INSERT INTO tenants (id, vendor_id, name, data_residency, tier) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO UPDATE SET vendor_id = EXCLUDED.vendor_id, name = EXCLUDED.name, data_residency = EXCLUDED.data_residency, tier = EXCLUDED.tier',
+      [t.id, t.vendorId, t.name, t.dataResidency, t.tier],
     );
   }
 

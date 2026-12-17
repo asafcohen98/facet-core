@@ -6,7 +6,7 @@ import { canonicalJson, type Json } from './canonical';
 
 export const GENESIS_HASH = '0'.repeat(64);
 
-export type AuditDecision = 'allow' | 'approval' | 'block' | 'deny';
+export type AuditDecision = 'allow' | 'mask' | 'approval' | 'block' | 'deny';
 
 export interface AuditActor {
   readonly type: 'user' | 'vendor' | 'system';

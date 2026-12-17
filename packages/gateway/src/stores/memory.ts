@@ -25,6 +25,9 @@ export class MemoryStore implements GatewayStore {
     const t = this.#tenants.get(tenantId);
     return Promise.resolve(t !== undefined && t.vendorId === vendorId ? t : undefined);
   }
+  getTenant(tenantId: string): Promise<Tenant | undefined> {
+    return Promise.resolve(this.#tenants.get(tenantId));
+  }
   getSecret(tenantId: string, name: string): Promise<EncryptedSecret | undefined> {
     return Promise.resolve(this.#secrets.get(`${tenantId}/${name}`));
   }

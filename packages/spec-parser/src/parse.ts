@@ -204,6 +204,7 @@ export function parseSpec(doc: unknown): ApiModel {
       ...(b.detail === undefined ? {} : { detail: b.detail }),
       ...(b.read === undefined ? {} : { read: b.read }),
       fields,
+      ...(b.listItem === undefined ? {} : { listFields: itemFields(b.listItem) }),
       ...(idField === undefined ? {} : { idField }),
       actions: b.actions.sort((x, y) => x.path.localeCompare(y.path) || x.method.localeCompare(y.method)),
       ...(description === undefined ? {} : { description }),

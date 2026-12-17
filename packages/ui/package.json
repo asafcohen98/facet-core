@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@facet/runtime": "workspace:*",
     "@facet/spec-parser": "workspace:*",
     "@facet/tokens": "workspace:*",
     "@mantine/core": "9.9.1",

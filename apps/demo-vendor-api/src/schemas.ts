@@ -42,7 +42,7 @@ const id = (prefix: string, what: string): JsonSchema => ({
 const Host: JsonSchema = {
   type: 'object',
   description: 'A computer or server protected by the Halvard agent.',
-  required: ['id', 'hostname', 'os', 'owner', 'risk_score', 'ip', 'status', 'last_seen'],
+  required: ['id', 'hostname', 'os', 'owner', 'risk_score', 'ip', 'status', 'last_seen', 'tags'],
   // No additionalProperties:false here: HostDetail extends Host with allOf, and a closed
   // base schema would reject every HostDetail. Responses are still serialised to the schema.
   properties: {
@@ -70,6 +70,7 @@ const Host: JsonSchema = {
         'Network state. online: normal network access. isolated: network-contained by Halvard; only traffic to the Halvard cloud is allowed.',
     },
     last_seen: { type: 'string', format: 'date-time', description: 'Last time the agent reported in.' },
+    tags: { type: 'array', items: { type: 'string' }, description: 'Labels set by the customer, e.g. "pci" or "tier-0".' },
   },
 };
 
@@ -79,11 +80,10 @@ const HostDetail: JsonSchema = {
     ref('Host'),
     {
       type: 'object',
-      required: ['agent_version', 'open_alert_count', 'tags'],
+      required: ['agent_version', 'open_alert_count'],
       properties: {
         agent_version: { type: 'string', description: 'Version of the Halvard agent installed on the host.' },
         open_alert_count: { type: 'integer', minimum: 0, description: 'Number of alerts on this host that are still open.' },
-        tags: { type: 'array', items: { type: 'string' }, description: 'Labels set by the customer, e.g. "pci" or "tier-0".' },
       },
     },
   ],

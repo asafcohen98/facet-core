@@ -14,6 +14,8 @@ export interface Tenant {
   readonly vendorId: string;
   readonly name: string;
   readonly dataResidency: string;
+  /** The vendor's plan for this customer, e.g. `standard` or `enterprise`. */
+  readonly tier: string;
 }
 
 export interface GatewayStore {
@@ -22,6 +24,8 @@ export interface GatewayStore {
   vendorByKeyHash(keyHash: string): Promise<Vendor | undefined>;
   /** A tenant, only if it belongs to this vendor. */
   tenantOfVendor(vendorId: string, tenantId: string): Promise<Tenant | undefined>;
+  /** The session's own tenant (id from the verified token): tier and residency for render policies. */
+  getTenant(tenantId: string): Promise<Tenant | undefined>;
   getSecret(tenantId: string, name: string): Promise<EncryptedSecret | undefined>;
   /** Appends to the tenant's chain atomically and returns the stored entry. */
   appendAudit(event: AuditEvent): Promise<AuditEntry>;

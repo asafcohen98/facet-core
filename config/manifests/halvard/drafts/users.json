@@ -1,0 +1,106 @@
+{
+  "manifestVersion": 1,
+  "element": "halvard.users",
+  "upstream": "halvard",
+  "resource": "users",
+  "title": "Users",
+  "purpose": "A person in the customer organisation whose sign-ins Halvard monitors.",
+  "whenToUse": [
+    "Lists people in your organisation whose sign-ins Halvard monitors, ordered by username."
+  ],
+  "businessContext": "A person in the customer organisation whose sign-ins Halvard monitors. Lists people in your organisation whose sign-ins Halvard monitors, ordered by username.",
+  "fields": [
+    {
+      "path": "id",
+      "label": "ID",
+      "classification": "internal",
+      "review": "needs-review",
+      "basis": "No rule matched; internal until someone reviews it."
+    },
+    {
+      "path": "username",
+      "label": "Username",
+      "classification": "pii",
+      "review": "needs-review",
+      "basis": "Inferred from the field name \"username\"."
+    },
+    {
+      "path": "email",
+      "label": "Email",
+      "classification": "pii",
+      "review": "needs-review",
+      "basis": "Inferred: format email."
+    },
+    {
+      "path": "display_name",
+      "label": "Display name",
+      "classification": "pii",
+      "review": "needs-review",
+      "basis": "Inferred from the field name \"display_name\"."
+    },
+    {
+      "path": "department",
+      "label": "Department",
+      "classification": "internal",
+      "review": "needs-review",
+      "basis": "No rule matched; internal until someone reviews it."
+    },
+    {
+      "path": "active_sessions",
+      "label": "Active sessions",
+      "classification": "internal",
+      "review": "needs-review",
+      "basis": "No rule matched; internal until someone reviews it."
+    },
+    {
+      "path": "last_login",
+      "label": "Last login",
+      "classification": "pii",
+      "review": "needs-review",
+      "basis": "Inferred from the field name \"last_login\"."
+    }
+  ],
+  "actions": [
+    {
+      "operationId": "revokeUserSessions",
+      "label": "Revoke sessions",
+      "purpose": "Signs the user out everywhere by ending all of their active sessions and refresh tokens.",
+      "preconditions": [
+        "Use when an account may be compromised."
+      ],
+      "sideEffects": [
+        "The user must sign in again on every device."
+      ],
+      "reversibility": {
+        "reversible": "no",
+        "note": "Cannot be undone, but does not lock the account."
+      },
+      "blastRadius": "One user per call.",
+      "policy": {
+        "decision": "approval",
+        "reason": "Destructive (revoke): defaults to approval."
+      },
+      "review": "needs-review"
+    }
+  ],
+  "render": {
+    "timeWindows": [],
+    "masks": [],
+    "rowScopes": [],
+    "volume": [],
+    "export": [],
+    "copy": []
+  },
+  "lifecycle": {
+    "version": "0.1.0",
+    "status": "draft",
+    "owner": "unassigned",
+    "changelog": [
+      {
+        "version": "0.1.0",
+        "date": "2026-12-17",
+        "note": "Drafted from the OpenAPI spec. Needs review."
+      }
+    ]
+  }
+}

@@ -7,13 +7,19 @@ import type { Plugin } from 'vite';
 
 const GATEWAY = process.env.FACET_GATEWAY_URL ?? 'http://127.0.0.1:4000';
 const VENDOR_KEY = process.env.FACET_VENDOR_KEY ?? 'fct_sk_demo_halvard_local_only';
-/** The demo customer organisation (Acme Bank), as seeded by the gateway in development. */
-const TENANT = process.env.FACET_DEMO_TENANT ?? 'aceb0000-0000-4000-8000-000000000001';
+/** The demo customer organisations, as seeded by the gateway in development. */
+const ACME = { id: process.env.FACET_DEMO_TENANT ?? 'aceb0000-0000-4000-8000-000000000001', name: 'Acme Bank', plan: 'Enterprise' };
+const BOREALIS = { id: process.env.FACET_DEMO_TENANT_STANDARD ?? 'b0ea0000-0000-4000-8000-000000000002', name: 'Borealis Credit Union', plan: 'Standard' };
 
-/** The vendor's own users and what each may see. Roles are the vendor's; policy.yaml gives them meaning. */
+/**
+ * The vendor's own users, the customer each belongs to, and their role. Roles and plans are the
+ * vendor's; the element manifests (config/manifests/) give them meaning.
+ */
 const PERSONAS = {
-  analyst: { id: 'ana.analyst', role: 'analyst' },
-  'soc-lead': { id: 'sam.soc-lead', role: 'soc-lead' },
+  analyst: { user: { id: 'ana.analyst', role: 'analyst' }, org: ACME },
+  'soc-lead': { user: { id: 'sam.soc-lead', role: 'soc-lead' }, org: ACME },
+  partner: { user: { id: 'max.partner', role: 'mssp-partner' }, org: ACME },
+  'standard-lead': { user: { id: 'bea.soc-lead', role: 'soc-lead' }, org: BOREALIS },
 } as const;
 const ELEMENTS = ['halvard.alerts', 'halvard.hosts', 'halvard.users', 'halvard.vulnerabilities', 'facet.approvals', 'facet.audit'];
 
@@ -52,12 +58,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     send(res, 400, { error: 'unknown persona' });
     return;
   }
-  const user = PERSONAS[as as keyof typeof PERSONAS];
+  const { user, org } = PERSONAS[as as keyof typeof PERSONAS];
   try {
     const r = await fetch(`${GATEWAY}/v1/sessions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${VENDOR_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ tenantId: TENANT, user, elements: ELEMENTS, surface: 'web' }),
+      body: JSON.stringify({ tenantId: org.id, user, elements: ELEMENTS, surface: 'web' }),
       signal: AbortSignal.timeout(5000),
     });
     const body = (await r.json()) as { token?: string; expiresAt?: string };
@@ -65,7 +71,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       send(res, 502, { error: 'the gateway refused the session' });
       return;
     }
-    send(res, 200, { token: body.token, expiresAt: body.expiresAt, user, gateway: GATEWAY });
+    send(res, 200, { token: body.token, expiresAt: body.expiresAt, user, org: { name: org.name, plan: org.plan }, gateway: GATEWAY });
   } catch {
     send(res, 503, { error: 'the gateway is not reachable' });
   }

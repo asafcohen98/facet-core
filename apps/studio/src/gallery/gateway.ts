@@ -3,8 +3,8 @@
 import type { Action, Resource } from '@facet/spec-parser';
 import { getPath } from '@facet/ui';
 
-export type Persona = 'analyst' | 'soc-lead';
-export const PERSONAS: readonly Persona[] = ['analyst', 'soc-lead'];
+export type Persona = 'analyst' | 'soc-lead' | 'partner' | 'standard-lead';
+export const PERSONAS: readonly Persona[] = ['analyst', 'soc-lead', 'partner', 'standard-lead'];
 
 export class GatewayError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly rule?: string) {
@@ -12,7 +12,13 @@ export class GatewayError extends Error {
   }
 }
 
-interface Minted { readonly token: string; readonly expiresAt: string; readonly user: { readonly id: string; readonly role: string }; readonly gateway: string }
+interface Minted {
+  readonly token: string;
+  readonly expiresAt: string;
+  readonly user: { readonly id: string; readonly role: string };
+  readonly org?: { readonly name: string; readonly plan: string };
+  readonly gateway: string;
+}
 type FetchFn = typeof fetch;
 
 /** Refresh a minute before expiry, so a request never carries a token that dies in flight. */
@@ -25,6 +31,7 @@ export class GatewaySession {
   constructor(readonly persona: Persona, private readonly fetchFn: FetchFn = (...a) => fetch(...a), private readonly clock: () => number = Date.now) {}
 
   get user(): Minted['user'] | undefined { return this.#minted?.user; }
+  get org(): Minted['org'] { return this.#minted?.org; }
 
   async #session(): Promise<Minted> {
     const m = this.#minted;
@@ -44,20 +51,34 @@ export class GatewaySession {
     return this.#pending;
   }
 
-  async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  async #send(method: 'GET' | 'POST', path: string, body: unknown, accept: string): Promise<{ res: Response; text: string }> {
     const s = await this.#session();
     const res = await this.fetchFn(`${s.gateway}${path}`, {
       method,
-      headers: { authorization: `Bearer ${s.token}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${s.token}`, accept, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await res.text();
-    const json: unknown = text === '' ? undefined : JSON.parse(text);
     if (!res.ok) {
-      const e = (json ?? {}) as { error?: string; message?: string; rule?: string };
+      let e: { error?: string; message?: string; rule?: string } = {};
+      try {
+        e = (text === '' ? {} : JSON.parse(text)) as typeof e;
+      } catch { /* not JSON: fall back to the status */ }
       throw new GatewayError(res.status, e.error ?? 'error', e.message ?? `${String(res.status)} ${res.statusText}`, e.rule);
     }
-    return json as T;
+    return { res, text };
+  }
+
+  async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    const { text } = await this.#send(method, path, body, 'application/json');
+    return (text === '' ? undefined : JSON.parse(text)) as T;
+  }
+
+  /** A file the gateway produces (an export): its text and the file name the gateway chose. */
+  async download(path: string): Promise<{ text: string; filename: string; type: string }> {
+    const { res, text } = await this.#send('GET', path, undefined, 'text/csv');
+    const m = /filename="([^"]{1,200})"/.exec(res.headers.get('content-disposition') ?? '');
+    return { text, filename: m?.[1] ?? 'export.csv', type: res.headers.get('content-type') ?? 'text/csv' };
   }
 
   get<T>(path: string): Promise<T> { return this.request<T>('GET', path); }

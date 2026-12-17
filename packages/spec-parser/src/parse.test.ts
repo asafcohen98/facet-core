@@ -75,6 +75,13 @@ describe('Halvard (fictional vendor, OpenAPI 3.1)', () => {
     expect(field(res(m, 'hosts'), 'agent_version').required).toBe(true);
   });
 
+  it('keeps the list item’s own fields apart from the detail record’s', () => {
+    const list = (res(m, 'hosts').listFields ?? []).map((f) => f.path);
+    expect(list).toEqual(expect.arrayContaining(['hostname', 'owner', 'tags']));
+    expect(list).not.toContain('agent_version');
+    expect(list).not.toContain('open_alert_count');
+  });
+
   it('reads 3.1 nullable types', () => {
     const fix = field(res(m, 'vulnerabilities'), 'fix_version');
     expect(fix).toMatchObject({ nullable: true, type: 'string', kind: 'text' });

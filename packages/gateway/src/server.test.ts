@@ -155,9 +155,9 @@ describe('actions: deny by default, policy decides', () => {
   it('blocked: an analyst may not revoke sessions; nothing reaches the upstream', async () => {
     const res = await app.inject({ method: 'POST', url: '/v1/actions', headers: auth(await analyst()), payload: { upstream: 'halvard', operationId: 'revokeUserSessions', params: { id: 'usr_1' } } });
     expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ error: 'blocked', decision: 'block', rule: 'policy:halvard#revokeUserSessions:requesters' });
+    expect(res.json()).toMatchObject({ error: 'blocked', decision: 'block', rule: 'manifest:halvard.users@1.0.0#action:revokeUserSessions:requesters' });
     expect(gw.upstream.calls).toEqual([]);
-    expect((await auditOf(TEST_IDS.acme)).at(-1)).toMatchObject({ action: 'action.blocked', decision: 'block', rule: 'policy:halvard#revokeUserSessions:requesters' });
+    expect((await auditOf(TEST_IDS.acme)).at(-1)).toMatchObject({ action: 'action.blocked', decision: 'block', rule: 'manifest:halvard.users@1.0.0#action:revokeUserSessions:requesters' });
   });
   it('allowed: resolving an alert runs at once', async () => {
     const res = await app.inject({ method: 'POST', url: '/v1/actions', headers: auth(await analyst()), payload: { upstream: 'halvard', operationId: 'resolveAlert', params: { id: 'alr_1' }, body: { resolution_note: 'benign' } } });

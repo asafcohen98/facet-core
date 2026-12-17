@@ -1,12 +1,12 @@
 // Element gallery: every element on this page is generated from Halvard's OpenAPI spec, themed only by
 // the token set in `?tokens=`, and runs through the Facet gateway with a scoped element session. Reads,
 // actions, approvals and the audit log all go to the gateway; the page never holds an upstream key.
-import { Alert, Anchor, Container, Group, Loader, SegmentedControl, SimpleGrid, Stack, Switch, Text, Title } from '@mantine/core';
+import { Alert, Anchor, Container, Group, Loader, SegmentedControl, SimpleGrid, Stack, Text, Title } from '@mantine/core';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { parseSpec, type Action, type Resource } from '@facet/spec-parser';
 import {
   ApprovalInbox, AuditTrail, EChart, KpiStat, NotAvailable, ResourceElement, getPath, graphOption, heatmapOption, recordId, timelineOption, titleField,
-  type ActionState, type ApprovalView, type AuditEntryView, type ChainVerdictView,
+  type ActionState, type ApprovalView, type AuditEntryView, type ChainVerdictView, type ElementPolicyView,
 } from '@facet/ui';
 import spec from '../../../../specs/halvard.json' with { type: 'json' };
 import { alertTimeline, attackGraph, kpis, techniqueHeatmap } from './derive';
@@ -16,12 +16,18 @@ import { loadAll, type Loaded } from './load';
 const UPSTREAM = 'halvard';
 /** Reads go to the gateway's spec-checked read proxy for this upstream. */
 export const UPSTREAM_BASE = `/v1/upstreams/${UPSTREAM}`;
-const AUDIT_FETCHED = 200;
+const AUDIT_FETCHED = 500;
 const AUDIT_SHOWN = 12;
+const AUDIT_VIEWS = {
+  actions: (e: AuditEntryView) => e.action !== 'read' && e.action !== 'render',
+  renders: (e: AuditEntryView) => e.action === 'render',
+  all: () => true,
+} as const;
+type AuditView = keyof typeof AUDIT_VIEWS;
 
 const model = parseSpec(spec);
 
-type ResourceData = { ok: true; loaded: Loaded } | { ok: false; message: string };
+type ResourceData = { ok: true; loaded: Loaded; policy: ElementPolicyView } | { ok: true; loaded: undefined; policy: ElementPolicyView } | { ok: false; message: string };
 type AuditData = { ok: true; verdict: ChainVerdictView; entries: AuditEntryView[] } | { ok: false; message: string };
 interface Data {
   readonly resources: Readonly<Record<string, ResourceData>>;
@@ -45,9 +51,14 @@ async function loadData(gw: GatewaySession): Promise<Data> {
   // The session itself must work; everything else degrades per element to "not available".
   const { actions } = await gw.get<{ actions: ActionDecision[] }>('/v1/actions');
   const [resources, approvals] = await Promise.all([
-    Promise.all(model.resources.map(async (r) => {
-      const res = await settle(loadAll(UPSTREAM_BASE, r, (url) => gw.get(url)));
-      return [r.id, res.ok ? { ok: true, loaded: res.value } : res] as const;
+    Promise.all(model.resources.map(async (r): Promise<readonly [string, ResourceData]> => {
+      // Policy first: an element that may not render for this viewer never reads its data.
+      const policy = await settle(gw.get<ElementPolicyView>(`/v1/elements/${UPSTREAM}.${r.id}`));
+      if (!policy.ok) return [r.id, policy];
+      if (policy.value.decision === 'deny') return [r.id, { ok: true, loaded: undefined, policy: policy.value }];
+      // Under a row cap the plan's one page is the whole view.
+      const res = await settle(loadAll(UPSTREAM_BASE, r, (url) => gw.get(url), policy.value.maxRows === undefined ? 5 : 1));
+      return [r.id, res.ok ? { ok: true, loaded: res.value, policy: policy.value } : res];
     })),
     settle(gw.get<{ approvals: ApprovalView[] }>('/v1/approvals')),
   ]);
@@ -76,7 +87,12 @@ export interface GalleryProps {
   readonly now?: number;
 }
 
-const PERSONA_LABEL: Record<Persona, string> = { analyst: 'Analyst (Ana)', 'soc-lead': 'SOC lead (Sam)' };
+const PERSONA_LABEL: Record<Persona, string> = {
+  analyst: 'Analyst (Ana)',
+  'soc-lead': 'SOC lead (Sam)',
+  partner: 'MSSP partner (Max)',
+  'standard-lead': 'SOC lead, Standard plan (Bea)',
+};
 
 export function Gallery({ tokenSet, tokenSetNames, onTokenSet, persona, onPersona, now: pinnedNow }: GalleryProps): ReactNode {
   const gw = useMemo(() => new GatewaySession(persona), [persona]);
@@ -105,7 +121,7 @@ export function Gallery({ tokenSet, tokenSetNames, onTokenSet, persona, onPerson
   const targetName = useCallback((a: Pick<ApprovalView, 'operationId' | 'pathParams'>): string | undefined => {
     const r = model.resources.find((x) => x.actions.some((y) => y.operationId === a.operationId));
     const d = r === undefined ? undefined : data?.resources[r.id];
-    if (r === undefined || d === undefined || !d.ok) return undefined;
+    if (r === undefined || d === undefined || !d.ok || d.loaded === undefined) return undefined;
     const id = Object.values(a.pathParams).at(-1);
     const row = d.loaded.rows.find((row, i) => recordId(r, row, i) === id);
     const field = titleField(r.fields);
@@ -136,6 +152,23 @@ export function Gallery({ tokenSet, tokenSetNames, onTokenSet, persona, onPerson
         setNotice({ tone: 'danger', text: `${a.label} on ${target} was refused: ${message(e)}${rule}` });
       })
       .finally(() => { setRunning(undefined); reload(); });
+  };
+
+  const onExport = (r: Resource) => (): void => {
+    if (r.list === undefined) return;
+    gw.download(`/v1/export/${UPSTREAM}${r.list.path}`)
+      .then(({ text, filename, type }) => {
+        const url = URL.createObjectURL(new Blob([text], { type }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const rows = Math.max(0, text.split('\r\n').filter((l) => l !== '').length - 1);
+        setNotice({ tone: 'success', text: `Exported ${String(rows)} ${r.label.toLowerCase()} to ${filename}. The export is in the audit log.` });
+      })
+      .catch((e: unknown) => setNotice({ tone: 'danger', text: `Export refused: ${message(e)}` }))
+      .finally(reload);
   };
 
   const onDecide = (id: string, verdict: 'approve' | 'reject'): void => {
@@ -186,11 +219,11 @@ export function Gallery({ tokenSet, tokenSetNames, onTokenSet, persona, onPerson
         ) : state.status === 'error' ? (
           <NotAvailable title="Gateway not reachable" reason={`The Facet gateway did not answer (${state.message}). Start the stack with pnpm db:up and pnpm dev.`} />
         ) : (
-          <LoadedView data={state.data} now={now} onAction={onAction} running={running} onDecide={onDecide} deciding={deciding} targetName={targetName} />
+          <LoadedView data={state.data} now={now} onAction={onAction} onExport={onExport} running={running} onDecide={onDecide} deciding={deciding} targetName={targetName} />
         )}
 
         <Text fz="xs" c="dimmed">
-          Data: fictional Halvard Security demo API, organisation Acme Bank. <Anchor href="/" fz="xs">Back to Studio</Anchor>
+          Data: fictional Halvard Security demo API, organisation {gw.org === undefined ? 'Acme Bank' : `${gw.org.name} (${gw.org.plan} plan)`}. <Anchor href="/" fz="xs">Back to Studio</Anchor>
         </Text>
       </Stack>
     </Container>
@@ -201,14 +234,15 @@ interface LoadedViewProps {
   readonly data: Data;
   readonly now: number;
   readonly onAction: (r: Resource) => (a: Action, k: 'run' | 'request', record?: Record<string, unknown>) => void;
+  readonly onExport: (r: Resource) => () => void;
   readonly running: string | undefined;
   readonly onDecide: (id: string, verdict: 'approve' | 'reject') => void;
   readonly deciding: string | undefined;
   readonly targetName: (a: ApprovalView) => string | undefined;
 }
 
-function LoadedView({ data, now, onAction, running, onDecide, deciding, targetName }: LoadedViewProps): ReactNode {
-  const rowsOf = (id: string) => { const d = data.resources[id]; return d?.ok === true ? d.loaded.rows : []; };
+function LoadedView({ data, now, onAction, onExport, running, onDecide, deciding, targetName }: LoadedViewProps): ReactNode {
+  const rowsOf = (id: string) => { const d = data.resources[id]; return d?.ok === true && d.loaded !== undefined ? d.loaded.rows : []; };
   const alerts = rowsOf('alerts');
   const hosts = rowsOf('hosts');
   const k = useMemo(() => kpis(alerts, hosts), [alerts, hosts]);
@@ -217,9 +251,9 @@ function LoadedView({ data, now, onAction, running, onDecide, deciding, targetNa
   const graph = useMemo(() => graphOption(attackGraph(alerts)), [alerts]);
   const states: Record<string, ActionState> = running === undefined ? {} : { [running]: 'running' };
   const pending = data.approvals?.filter((a) => a.status === 'pending').length ?? 0;
-  // Every read is an audited decision too; by default the panel shows the decisions on actions.
-  const [showReads, setShowReads] = useState(false);
-  const auditShown = data.audit.ok ? data.audit.entries.filter((e) => showReads || e.action !== 'read').slice(0, AUDIT_SHOWN) : [];
+  // Every render and read is an audited decision too; by default the panel shows decisions on actions.
+  const [auditView, setAuditView] = useState<AuditView>('actions');
+  const auditShown = data.audit.ok ? data.audit.entries.filter(AUDIT_VIEWS[auditView]).slice(0, AUDIT_SHOWN) : [];
 
   return (
     <Stack gap="xl">
@@ -243,7 +277,15 @@ function LoadedView({ data, now, onAction, running, onDecide, deciding, targetNa
         <Stack gap="xs" data-testid="audit">
           <Group justify="space-between">
             <Title order={2} fz="h3">Audit log</Title>
-            {data.audit.ok ? <Switch size="xs" label="Include reads" checked={showReads} onChange={(e) => setShowReads(e.currentTarget.checked)} data-testid="audit-reads" /> : null}
+            {data.audit.ok ? (
+              <SegmentedControl
+                size="xs"
+                data-testid="audit-filter"
+                value={auditView}
+                onChange={(v) => { if (Object.hasOwn(AUDIT_VIEWS, v)) setAuditView(v as AuditView); }}
+                data={[{ value: 'actions', label: 'Actions' }, { value: 'renders', label: 'Renders' }, { value: 'all', label: 'Everything' }]}
+              />
+            ) : null}
           </Group>
           {data.audit.ok
             ? <AuditTrail verdict={data.audit.verdict} entries={auditShown} now={now} />
@@ -272,9 +314,9 @@ function LoadedView({ data, now, onAction, running, onDecide, deciding, targetNa
         return (
           <section key={r.id} data-testid={`resource-${r.id}`}>
             {d === undefined || !d.ok ? <NotAvailable reason={`${r.label} are not available: ${d?.message ?? 'not loaded'}.`} /> : (
-              <ResourceElement resource={resource} body={d.loaded.body} now={now} height={360} actionStates={states} onAction={onAction(resource)} />
+              <ResourceElement resource={resource} body={d.loaded?.body} policy={d.policy} now={now} height={360} actionStates={states} onAction={onAction(resource)} onExport={onExport(resource)} />
             )}
-            {d?.ok === true && d.loaded.truncated ? <Text fz="xs" c="dimmed" mt={4}>Showing the first {d.loaded.rows.length} records.</Text> : null}
+            {d?.ok === true && d.loaded?.truncated === true && d.policy.maxRows === undefined ? <Text fz="xs" c="dimmed" mt={4}>Showing the first {d.loaded.rows.length} records.</Text> : null}
           </section>
         );
       })}

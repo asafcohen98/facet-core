@@ -1,0 +1,286 @@
+{
+  "manifestVersion": 1,
+  "element": "halvard.hosts",
+  "upstream": "halvard",
+  "resource": "hosts",
+  "title": "Hosts",
+  "purpose": "See every device running the Halvard agent, how risky it is, and whether it is contained.",
+  "whenToUse": [
+    "Triage: find the hosts behind open alerts and judge their risk.",
+    "Containment: isolate a compromised host during an active incident, and release it once it is clean."
+  ],
+  "businessContext": "Each host is a device running the Halvard agent in the customer organisation. The risk score (0 to 100) combines open alerts, unpatched vulnerabilities and exposure. A host is either online (normal network access) or isolated: network-contained by Halvard, with only the connection to the Halvard cloud allowed so the agent stays manageable.",
+  "fields": [
+    {
+      "path": "id",
+      "label": "ID",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "hostname",
+      "label": "Hostname",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: the device name is how analysts talk about a host; customer-internal."
+    },
+    {
+      "path": "os",
+      "label": "OS",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "owner",
+      "label": "Owner",
+      "classification": "pii",
+      "review": "approved",
+      "basis": "Reviewed: identifies a person."
+    },
+    {
+      "path": "risk_score",
+      "label": "Risk score",
+      "classification": "security-sensitive",
+      "review": "approved",
+      "basis": "Reviewed: tells an attacker where the weak points are."
+    },
+    {
+      "path": "ip",
+      "label": "IP",
+      "classification": "security-sensitive",
+      "review": "approved",
+      "basis": "Reviewed: tells an attacker where the weak points are."
+    },
+    {
+      "path": "status",
+      "label": "Status",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "last_seen",
+      "label": "Last seen",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "agent_version",
+      "label": "Agent version",
+      "classification": "security-sensitive",
+      "review": "approved",
+      "basis": "Reviewed: tells an attacker where the weak points are."
+    },
+    {
+      "path": "open_alert_count",
+      "label": "Open alert count",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "tags",
+      "label": "Tags",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer labels such as \"pci\" and \"tier-0\"; used for row scoping."
+    }
+  ],
+  "actions": [
+    {
+      "operationId": "isolateHost",
+      "label": "Isolate host",
+      "purpose": "Cut a compromised host off the network while keeping it manageable from Halvard.",
+      "preconditions": [
+        "An active incident on this host, or strong signs it is compromised.",
+        "The host is online (not already isolated)."
+      ],
+      "sideEffects": [
+        "All inbound and outbound traffic is blocked except the connection to the Halvard cloud.",
+        "Everyone using the host loses network access immediately, including remote sessions."
+      ],
+      "reversibility": {
+        "reversible": "yes",
+        "undoWith": "releaseHost",
+        "note": "Release host restores normal network access."
+      },
+      "blastRadius": "One host and everyone using it: their work on that device stops until it is released.",
+      "policy": {
+        "decision": "approval",
+        "requesters": [
+          "analyst",
+          "soc-lead",
+          "mssp-partner"
+        ],
+        "approvers": [
+          "soc-lead"
+        ],
+        "audience": {
+          "allow": [
+            {
+              "tiers": [
+                "enterprise"
+              ]
+            }
+          ],
+          "reason": "Containing hosts from your own tools is part of the Enterprise plan."
+        },
+        "reason": "Isolating a host cuts all its network traffic except to Halvard. Reversible with Release host."
+      },
+      "review": "approved"
+    },
+    {
+      "operationId": "releaseHost",
+      "label": "Release host",
+      "purpose": "End network isolation and restore normal network access.",
+      "preconditions": [
+        "The incident on the host is contained and the host is clean.",
+        "The host is isolated."
+      ],
+      "sideEffects": [
+        "Normal network access is restored at once."
+      ],
+      "reversibility": {
+        "reversible": "yes",
+        "undoWith": "isolateHost",
+        "note": "Isolate host again if needed."
+      },
+      "blastRadius": "One host. If it is not clean, an attacker regains network access through it.",
+      "policy": {
+        "decision": "approval",
+        "requesters": [
+          "analyst",
+          "soc-lead",
+          "mssp-partner"
+        ],
+        "approvers": [
+          "soc-lead"
+        ],
+        "audience": {
+          "allow": [
+            {
+              "tiers": [
+                "enterprise"
+              ]
+            }
+          ],
+          "reason": "Containing hosts from your own tools is part of the Enterprise plan."
+        },
+        "reason": "Releasing a host restores its network access."
+      },
+      "review": "approved"
+    }
+  ],
+  "render": {
+    "residency": {
+      "id": "residency",
+      "regions": [
+        "eu-west",
+        "us-east"
+      ],
+      "reason": "Halvard processes customer data in EU West and US East only."
+    },
+    "masks": [
+      {
+        "id": "partners-no-pii",
+        "when": {
+          "roles": [
+            "mssp-partner"
+          ]
+        },
+        "classifications": [
+          "pii"
+        ],
+        "treatment": "mask",
+        "reason": "MSSP partners work incidents but do not see who owns a device."
+      }
+    ],
+    "rowScopes": [
+      {
+        "id": "partners-no-tier-0",
+        "when": {
+          "roles": [
+            "mssp-partner"
+          ]
+        },
+        "keep": [
+          {
+            "field": "tags",
+            "op": "not-contains",
+            "value": "tier-0"
+          }
+        ],
+        "reason": "Tier-0 hosts (domain controllers) stay with the customer's own SOC."
+      }
+    ],
+    "volume": [
+      {
+        "id": "standard-plan-rows",
+        "when": {
+          "tiers": [
+            "standard"
+          ]
+        },
+        "maxRows": 25,
+        "reason": "The Standard plan shows up to 25 hosts per view."
+      },
+      {
+        "id": "partner-read-rate",
+        "when": {
+          "roles": [
+            "mssp-partner"
+          ]
+        },
+        "readsPerMinute": 120,
+        "reason": "Partners read at most 120 times a minute."
+      }
+    ],
+    "export": [
+      {
+        "id": "enterprise-leads-export",
+        "when": {
+          "tiers": [
+            "enterprise"
+          ],
+          "roles": [
+            "soc-lead"
+          ]
+        }
+      }
+    ],
+    "copy": [
+      {
+        "id": "customer-staff-copy",
+        "when": {
+          "roles": [
+            "analyst",
+            "soc-lead",
+            "auditor"
+          ]
+        }
+      }
+    ]
+  },
+  "lifecycle": {
+    "version": "1.0.0",
+    "status": "approved",
+    "owner": "Halvard Security product team (pm@halvard.example)",
+    "approvedBy": "lena.ortiz@halvard.example",
+    "approvedAt": "2026-12-17T09:00:00Z",
+    "changelog": [
+      {
+        "version": "0.1.0",
+        "date": "2026-12-17",
+        "note": "Drafted from the OpenAPI spec."
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-17",
+        "note": "Reviewed and approved: business context, field classes, containment on Enterprise only, partner masking and scoping."
+      }
+    ]
+  }
+}

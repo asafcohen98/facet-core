@@ -1016,7 +1016,8 @@
           "risk_score",
           "ip",
           "status",
-          "last_seen"
+          "last_seen",
+          "tags"
         ],
         "properties": {
           "id": {
@@ -1072,6 +1073,13 @@
             "type": "string",
             "format": "date-time",
             "description": "Last time the agent reported in."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels set by the customer, e.g. \"pci\" or \"tier-0\"."
           }
         }
       },
@@ -1085,8 +1093,7 @@
             "type": "object",
             "required": [
               "agent_version",
-              "open_alert_count",
-              "tags"
+              "open_alert_count"
             ],
             "properties": {
               "agent_version": {
@@ -1097,13 +1104,6 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Number of alerts on this host that are still open."
-              },
-              "tags": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Labels set by the customer, e.g. \"pci\" or \"tier-0\"."
               }
             }
           }

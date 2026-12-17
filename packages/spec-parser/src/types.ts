@@ -99,6 +99,8 @@ export interface Resource {
   readonly read?: Operation;
   /** Fields of one record (detail schema if present, else list item schema). */
   readonly fields: readonly Field[];
+  /** Fields one list item carries (often fewer than the detail record). Absent without a list. */
+  readonly listFields?: readonly Field[];
   /** The field that identifies a record (matches the detail id param), if found. */
   readonly idField?: string;
   readonly actions: readonly Action[];

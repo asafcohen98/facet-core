@@ -1,0 +1,181 @@
+{
+  "manifestVersion": 1,
+  "element": "halvard.alerts",
+  "upstream": "halvard",
+  "resource": "alerts",
+  "title": "Alerts",
+  "purpose": "Review the detections Halvard raised on your hosts and close the ones you have triaged.",
+  "whenToUse": [
+    "Daily triage of new detections, newest first.",
+    "Closing an alert after investigation, with a note of what was found."
+  ],
+  "businessContext": "An alert is a detection Halvard raised on one host, tagged with its MITRE ATT&CK technique and a severity. Open alerts count toward the host's risk score. Alert text can quote attacker-controlled content; it is always shown as plain text.",
+  "fields": [
+    {
+      "path": "id",
+      "label": "ID",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "severity",
+      "label": "Severity",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "title",
+      "label": "Title",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "technique",
+      "label": "Technique",
+      "classification": "security-sensitive",
+      "review": "approved",
+      "basis": "Reviewed: shows what was detected and how."
+    },
+    {
+      "path": "hostname",
+      "label": "Hostname",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "created_at",
+      "label": "Created at",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "description",
+      "label": "Description",
+      "classification": "security-sensitive",
+      "review": "approved",
+      "basis": "Reviewed: may quote attacker-controlled content (file names, commands, email text)."
+    },
+    {
+      "path": "status",
+      "label": "Status",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "resolved_at",
+      "label": "Resolved at",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: customer-internal operational data."
+    },
+    {
+      "path": "resolution_note",
+      "label": "Resolution note",
+      "classification": "internal",
+      "review": "approved",
+      "basis": "Reviewed: analyst notes; may be sensitive but not personal."
+    }
+  ],
+  "actions": [
+    {
+      "operationId": "resolveAlert",
+      "label": "Resolve alert",
+      "purpose": "Close an alert after triage and record what was found.",
+      "preconditions": [
+        "The alert has been investigated.",
+        "The alert is open."
+      ],
+      "sideEffects": [
+        "The alert stops counting toward the host's risk score.",
+        "The resolution note is stored with the alert."
+      ],
+      "reversibility": {
+        "reversible": "no",
+        "note": "Resolved alerts cannot be reopened; a repeat detection raises a new alert."
+      },
+      "blastRadius": "One alert. A wrong resolution hides a real detection from the host's risk score.",
+      "policy": {
+        "decision": "allow",
+        "requesters": [
+          "analyst",
+          "soc-lead",
+          "mssp-partner"
+        ],
+        "reason": "Analysts close alerts they have triaged."
+      },
+      "review": "approved"
+    }
+  ],
+  "render": {
+    "residency": {
+      "id": "residency",
+      "regions": [
+        "eu-west",
+        "us-east"
+      ],
+      "reason": "Halvard processes customer data in EU West and US East only."
+    },
+    "export": [
+      {
+        "id": "enterprise-leads-export",
+        "when": {
+          "tiers": [
+            "enterprise"
+          ],
+          "roles": [
+            "soc-lead"
+          ]
+        }
+      }
+    ],
+    "copy": [
+      {
+        "id": "customer-staff-copy",
+        "when": {
+          "roles": [
+            "analyst",
+            "soc-lead",
+            "auditor"
+          ]
+        }
+      }
+    ],
+    "volume": [
+      {
+        "id": "standard-plan-rows",
+        "when": {
+          "tiers": [
+            "standard"
+          ]
+        },
+        "maxRows": 50,
+        "reason": "The Standard plan shows up to 50 alerts per view."
+      }
+    ]
+  },
+  "lifecycle": {
+    "version": "1.0.0",
+    "status": "approved",
+    "owner": "Halvard Security product team (pm@halvard.example)",
+    "approvedBy": "lena.ortiz@halvard.example",
+    "approvedAt": "2026-12-17T09:00:00Z",
+    "changelog": [
+      {
+        "version": "0.1.0",
+        "date": "2026-12-17",
+        "note": "Drafted from the OpenAPI spec."
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-17",
+        "note": "Reviewed and approved."
+      }
+    ]
+  }
+}

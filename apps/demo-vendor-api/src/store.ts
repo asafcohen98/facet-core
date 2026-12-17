@@ -15,7 +15,7 @@ export interface PageRequest {
   cursor?: string | undefined;
 }
 
-export type HostView = Omit<Host, 'agent_version' | 'tags'>;
+export type HostView = Omit<Host, 'agent_version'>;
 export type HostDetailView = Host & { open_alert_count: number };
 
 export type ActionResult<T> =
@@ -51,7 +51,7 @@ export function paginate<T>(items: readonly T[], req: PageRequest): Page<T> {
   return { data, next_cursor: next };
 }
 
-const hostView = ({ agent_version: _a, tags: _t, ...rest }: Host): HostView => ({ ...rest });
+const hostView = ({ agent_version: _a, ...rest }: Host): HostView => copy(rest);
 
 /** Every read returns a copy: callers can never hold or mutate the store's own records. */
 const copy = <T>(x: T): T => structuredClone(x);

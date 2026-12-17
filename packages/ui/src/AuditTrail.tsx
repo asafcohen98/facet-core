@@ -26,7 +26,7 @@ export interface AuditTrailProps {
   readonly now?: number;
 }
 
-const DECISION_TONE: Record<string, string> = { allow: 'success', approval: 'warning', block: 'danger', deny: 'danger' };
+const DECISION_TONE: Record<string, string> = { allow: 'success', mask: 'info', approval: 'warning', block: 'danger', deny: 'danger' };
 
 const targetText = (t: AuditEntryView['target']): string => {
   if (t === undefined) return '';
@@ -70,7 +70,7 @@ export function AuditTrail({ verdict, entries, now = Date.now() }: AuditTrailPro
                   <Text fz="xs" c="dimmed" ff="monospace">{targetText(e.target)}</Text>
                 </Table.Td>
                 <Table.Td style={{ whiteSpace: 'nowrap' }}>{e.decision === undefined ? null : <Badge styles={{ root: { maxWidth: 'none', overflow: 'visible' }, label: { overflow: 'visible' } }} size="sm" variant="light" radius="sm" tt="none" color={DECISION_TONE[e.decision] ?? 'gray'}>{e.decision}</Badge>}</Table.Td>
-                <Table.Td><Text ff="monospace" fz="xs">{e.rule ?? ''}</Text></Table.Td>
+                <Table.Td><Text ff="monospace" fz="xs" style={{ wordBreak: 'break-all' }}>{e.rule ?? ''}</Text></Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
