@@ -31,6 +31,7 @@ Record every deviation from this plan here: date, decision, reason.
 | 2026-12-17 | Tenant-escape suite is a route-inventory guard, not just an empty file: every Fastify route must be public (justified allowlist) or have a cross-tenant case. | Makes "later milestones must extend it" enforceable: adding a route without a case fails CI. Servers register routes inside a plugin so the guard sees all of them. |
 | 2026-12-17 | `pnpm test` = unit tests (incl. tenant-escape); Playwright runs as `pnpm e2e`. Both run in CI. | e2e boots the whole stack; keeping it separate keeps `pnpm test` fast. |
 | 2026-12-17 | Redis 8 and Postgres 17 (alpine) in compose, ports bound to 127.0.0.1, Redis password required. Initial schema has `tenants.data_residency` and a `current_tenant()` RLS predicate. | "Data residency tag per tenant in the schema from the start." |
+| 2026-12-17 | No Turborepo: plain pnpm workspaces (`pnpm -r`) as the task runner. Revisit around M5. | Packages export TS source with no build step, so caching saves almost nothing yet. Turborepo's default remote cache (Vercel) would also conflict with self-hosting. Reconsider when wrapper/iframe bundles (M5) and images (M8) add real builds. |
 | 2026-12-17 | Dev ports: gateway 4000, mcp-server 4100, demo-vendor-api 4200, studio 5173, demo-vendor-ui 5174, demo-customer 5175. | Fixed ports make e2e and docs predictable. |
 
 Goal: a POC that holds up in a 5-minute investor meeting **and** in a technical follow-up.
