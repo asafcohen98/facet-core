@@ -3,7 +3,7 @@
 Method: STRIDE per component. Updated at the end of every milestone (CLAUDE.md, Security).
 Each mitigation names the milestone that delivers it and its state: **done**, **planned**, or **gap**.
 
-Last updated: M1b (real upstreams: Wazuh, DefectDojo), 2026-12-17.
+Last updated: M3 (gateway: sessions, proxy, policy, approvals, audit), 2026-12-17.
 
 ## 1. What we protect
 
@@ -33,18 +33,21 @@ Last updated: M1b (real upstreams: Wazuh, DefectDojo), 2026-12-17.
 ### Gateway (`packages/gateway`)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
-| **S**poofing | Forged or replayed element JWT | Short-lived (5–15 min) signed JWT bound to tenant, audience, element list, surface; revocation list in Redis; `jti` replay check | M3, M8a | planned |
-| **S**poofing | Vendor backend impersonation at session exchange | API key per vendor tenant, hashed at rest, constant-time compare | M3 | planned |
-| **T**ampering | Client changes tenant id or element name in a request | Tenant id read only from the verified token, never from the request; every query scoped server-side | M3 | planned |
-| **T**ampering | Policy or audit rows edited in the database | Hash-chained audit with verify endpoint; policy versions signed and audited | M3, M3b | planned |
-| **R**epudiation | "I never approved that isolation" | Approvals signed by the approver identity; every allow/mask/deny/approve logged with rule id; chain export to SIEM | M3, M3b | planned |
-| **I**nformation disclosure | Cross-tenant read | Tenant-escape suite: every route must be public (with a written reason) or have a cross-tenant case; every non-public route must refuse unauthenticated calls. Enforced in CI | M0 (guard), M1 (upstream cases), M3+ (gateway cases) | **done** (guard), planned (gateway) |
-| **I**nformation disclosure | Upstream credentials in logs or responses | Envelope encryption per tenant behind KMS interface; redaction in logger; never serialised to clients | M3 | planned |
+| **S**poofing | Forged element JWT | Ed25519 signature checked against the gateway's key (`kid` must match), fixed `alg`, `typ`, issuer and audience; lifetime 5–15 min enforced at issue and at verify. Tests: wrong key, edited claims, `alg: none`, expired, vendor key used as a session → 401 (unit + Playwright) | M3 | **done** |
+| **S**poofing | Stolen element JWT replayed | Short lifetime; revocation list in Redis (`POST /v1/sessions/revoke`, vendor-only); per-session rate limits. No per-request `jti` replay check: a session is a bearer credential for its lifetime by design | M3 | **done** (sender-constrained tokens: M8a) |
+| **S**poofing | Vendor backend impersonation at session exchange | Vendor key `fct_sk_…` stored as SHA-256 only, looked up by hash; the vendor must own the tenant (404 otherwise); `/v1/sessions*` have no CORS, so no browser can call them | M3 | **done** |
+| **T**ampering | Client changes tenant id or element name in a request | Tenant, user, role and elements come only from the verified token. Reads must match a read operation in the spec (literal segments first, parameters `^[A-Za-z0-9._~:@-]{1,200}$`, no `.`/`..`), only declared query parameters are forwarded, element must be granted; unknown body fields are rejected (ajv `removeAdditional: false`) | M3 | **done** |
+| **T**ampering | Audit rows edited, removed or reordered in the database | Per-tenant SHA-256 hash chain over canonical JSON; `GET /v1/audit/verify` reports the first broken entry (tested with an edited entry); `audit_entries` is append-only for the app role (trigger + grants, tested on Postgres) | M3 | **done** (head anchoring: open risk) |
+| **T**ampering | Approved request swapped for another before it runs | Approval stores a hash of the request; the approver's decision is signed (Ed25519 over id, request hash, approver, time) and re-verified right before the upstream call; a request edited after approval is refused (409) and audited | M3 | **done** |
+| **R**epudiation | "I never approved that isolation" | Approver identity and role in the signed record and in the audit chain; no self-approval; role must be a listed approver; every allow / approval / block / deny / refused decision is logged with its rule id | M3 | **done** (SIEM export: M8a) |
+| **I**nformation disclosure | Cross-tenant read | Tenant-escape suite: every route must be public (with a written reason) or have a cross-tenant case. 12 gateway cases (sessions, revoke, reads, actions, approvals, audit) prove tenant A cannot see or act on tenant B; Postgres row-level security as a second wall | M0, M1, M3 | **done** |
+| **I**nformation disclosure | Upstream credentials in logs or responses | Per-tenant envelope encryption (AES-256-GCM, fresh data key per secret, AAD bound to tenant and upstream, 16-byte tag pinned) behind a `Kms` interface; decrypted per call and never returned; logger redacts `authorization`, `cookie` and token bodies; checked on a live run (logs and `tenant_secrets` hold no key) | M3 | **done** |
 | **I**nformation disclosure | Response headers leak, framing, MIME sniffing, caching of sensitive JSON | Baseline headers on every response (CSP `default-src 'none'`, nosniff, DENY, no-store, no-referrer, CORP, HSTS); ZAP baseline in CI | M0 | **done** |
-| **D**enial of service | Many embeds hammer one upstream | Per-upstream limits from a registry that records each number's source (published or measured); sliding-window limiter at 90 % of the limit with a FIFO queue and backpressure (property test: 1,000 embeds × 10 requests never exceed the limit; against real Wazuh 400 requests got 101 × 429 without it and 0 with it). Coalescing, short-TTL cache, circuit breaker and Redis-shared limiter state in M3/M8a | M1b (limiter), M3, M8a | **done** (limiter), planned (rest) |
-| **D**enial of service | An upstream that counts by client IP (Wazuh) is exhausted by one noisy tenant, starving the others behind the same gateway address | Registry scope `per-client-ip` marks the budget as shared; per-tenant fair share inside that budget | M1b (model), M3 (fair share) | partial |
-| **D**enial of service | Oversized bodies | Fastify `bodyLimit` 1 MiB default on every server | M0 | **done** |
-| **E**levation of privilege | Destructive action without approval | Deny by default; destructive verbs default to `approval`; labels and calls derived from one operation definition | M3 | planned |
+| **I**nformation disclosure | Audit log read by any user of a tenant | `facet.audit` element plus a role in the policy's `audit_readers`; refusals are themselves audited | M3 | **done** |
+| **D**enial of service | Many embeds hammer one upstream | Per-upstream sliding-window limiter at 90 % of the registry limit with FIFO queue and backpressure (property test from M1b), per tenant for per-credential budgets and shared otherwise; per-session limits in Redis (reads 300/min, writes 20/min); ETag pass-through. Coalescing, short-TTL cache, circuit breaker and cross-replica upstream budgets in M8a | M1b, M3, M8a | partial |
+| **D**enial of service | A hostile or broken upstream stalls or floods the gateway | 10 s timeout, redirects refused, JSON only, body capped at 5 MB while streaming (the stream is cancelled past the cap; tested with an endless body) | M3 | **done** |
+| **D**enial of service | Oversized bodies | Fastify `bodyLimit` 1 MiB default on every server; schemas cap every string and array | M0, M3 | **done** |
+| **E**levation of privilege | Destructive action without approval | Deny by default; destructive verbs default to `approval`; unlisted writes `block`; requester roles per action; buttons show the gateway's decision (`GET /v1/actions`) and the gateway re-decides on every call. Playwright: analyst's isolate waits for the SOC lead; analyst's revoke is blocked in the UI and at the API | M3 | **done** |
 
 ### Element runtime and wrappers (`packages/runtime`, `packages/wrappers`, `packages/ui`)
 | Threat | Example | Mitigation | Milestone | State |
@@ -119,8 +122,8 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 |---|---|---|---|---|
 | **E**levation of privilege | API text rendered as markup in a table, card or chart | Every value is a React text node; ESLint bans HTML sinks; ECharts tooltips use `renderMode: 'richText'` (no HTML formatter); unit tests render Halvard's `alr_hostile01` and DefectDojo's hostile finding (recorded from the real tool) and assert no `img`/`script`/`on*`; Playwright asserts no dialog and no request leaves the origin | M2 | **done** |
 | **T**ampering | A button says one thing and calls another | Labels come from the operation that the button calls (`data-operation`); duplicate labels on one element are made unique from the spec itself (PUT → "Replace", else the path segment, else the method); tested on all four specs | M2 | **done** |
-| **E**levation of privilege | A write runs without a policy | Inferred policy is deny by default: destructive verbs → `approval`, every other write → `block` with its reason. Approval opens a request and never runs; destructive actions confirm even when allowed. M2 sends no writes at all | M2, M3 | partial (enforcement moves to the gateway in M3) |
-| **I**nformation disclosure | The Halvard API key reaches the browser | The M2 preview reads through a Vite dev-server proxy that adds the key server-side, strips cookies and refuses non-GET (405). Playwright asserts no `authorization` header from the page and no key in the DOM. Replaced by gateway sessions in M3 | M2 → M3 | **done** for M2 |
+| **E**levation of privilege | A write runs without a policy | Inferred policy is deny by default: destructive verbs → `approval`, every other write → `block` with its reason. From M3 the gateway decides and enforces; the UI only shows its decision | M2, M3 | **done** |
+| **I**nformation disclosure | The Halvard API key reaches the browser | From M3 the gallery holds only an element session minted server-side by a dev "vendor backend"; Playwright asserts the only `authorization` header the page sends is a session JWT, the page never contacts the Halvard API, and no `hv_demo_` or `fct_sk_` value is in the DOM. The M2 proxy is gone | M2, M3 | **done** |
 | **I**nformation disclosure | Secret-looking fields shown | Fields that are `writeOnly`, `format: password`, or named like secrets (`password`, `token`, `secret`, `api_key`, `private_key`, `credential`) are flagged `sensitive` by the parser and masked by every component; classification from the manifest replaces this heuristic in M3b | M2, M3b | partial |
 | **T**ampering | CSS injection through a vendor's token file | Tokens are parsed and validated: colours must be hex, sizes in range, font names from a safe character set (`x; } body {…}` is rejected); only generated CSS variables reach the page | M2 | **done** |
 | **I**nformation disclosure | Object paths from a spec read inherited properties (`__proto__`, `constructor`) | `getPath` reads own properties only (unit test) | M2 | **done** |
@@ -130,7 +133,8 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
 | **I**nformation disclosure | Stores reachable from the network | Compose binds ports to `127.0.0.1` only; Redis requires a password; `no-new-privileges` | M0 | **done** |
-| **I**nformation disclosure | Query forgets tenant filter | `current_tenant()` predicate for row-level security from the first schema; RLS policies on every tenant-owned table | M0 (function), M3 (policies) | partial |
+| **I**nformation disclosure | Query forgets tenant filter | RLS enabled and forced on every tenant-owned table, keyed on `current_tenant()` set per transaction; the gateway serves requests as `facet_app` (no superuser, no BYPASSRLS), because superusers skip RLS even when forced. Live tests: a query with no tenant or another tenant set sees nothing (a one-off run with the superuser pool swapped in failed 5 of them, so the tests do guard RLS) | M0, M3 | **done** |
+| **T**ampering | App role rewrites history | `facet_app` has no UPDATE or DELETE on `audit_entries`, and a trigger refuses both for everyone; tested on Postgres | M3 | **done** |
 | **T**ampering | Default passwords used outside local dev | Local-only defaults; `.env.example` documents overrides; production deploy (M8) requires secrets | M8 | gap until M8 |
 | **I**nformation disclosure | Data residency violated | `tenants.data_residency` tag in schema from M0; enforced by policy in M3b | M0, M3b | partial |
 
@@ -146,11 +150,17 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 | **T**ampering | Tampered container image | Non-root distroless images signed with cosign | M8 | planned |
 
 ## 4. Open risks
-- Wazuh counts its 300 requests per minute per client address. Until the limiter state is shared in Redis (M3), two gateway replicas behind one NAT could each spend the full budget.
-- DefectDojo publishes no API limit. Facet's 500 per minute comes from one measurement on a 4 vCPU host; a slower vendor deployment needs its own measurement (per-deployment setting in M3).
+- Wazuh counts its 300 requests per minute per client address. The upstream limiter is still per gateway process: two replicas behind one NAT could each spend the full budget. Redis-shared upstream budgets move to M8a.
+- DefectDojo publishes no API limit. Facet's 500 per minute comes from one measurement on a 4 vCPU host; a slower vendor deployment needs its own measurement (per-deployment setting, still open).
 - Docker images in `docker-compose.yml` are pinned by tag, not digest. Dependabot watches them. Digest pinning lands with the production compose in M8.
-- Servers share copy-pasted bootstrap code (headers, health probes). Acceptable for three stubs; extract once the gateway adds real middleware (M3) so headers cannot drift.
+- Servers share copy-pasted bootstrap code (headers, health probes). The gateway now has its own; extract a shared module before M6 adds the MCP server's real routes.
 - The Halvard mock's default API keys are public demo values. `main.ts` warns at boot when `HALVARD_API_KEYS` is unset; they must never be used outside local demos.
-- Rate limiting in the mock is per process (in memory). Fine for a mock; the gateway's own limits (M3) use Redis.
+- Rate limiting in the mock is per process (in memory). Fine for a mock; the gateway's per-session limits use Redis.
 - Sensitive-field detection in M2 is a name heuristic. A field it misses is shown in clear until the manifest's field classification (M3b) is in place.
-- The M2 dev proxy holds a demo API key in the Vite process. It is a development convenience for the gallery only, read-only, and goes away when the gateway lands (M3).
+- The Studio's dev "vendor backend" (`apps/studio/vendor-backend.ts`) holds the demo vendor key in the Vite process. Development only; a real vendor runs this exchange on its own server.
+- Audit chain head is not anchored outside the database. Someone with database admin rights could rewrite a whole tenant chain and recompute every hash. Plan: sign each head with the gateway key and ship heads to the SIEM export (M8a).
+- Every proxied read is an audited decision, so audit volume grows with page views (about 6 to 8 entries per gallery load). Fine for the POC; M3b/M8a need sampling or batching for reads and a retention policy.
+- Wazuh (`jwt-login`) credentials are not supported by the gateway yet: calls fail closed with `unsupported_auth`. Login exchange and token caching arrive with the first Wazuh element.
+- Sessions carry a surface (`web`, `iframe`, `mcp`) but no rule uses it yet; surface restrictions arrive with render policies (M3b).
+- The approval signature is made by the gateway's key on the approver's behalf, not by the approver's own key. It proves the gateway saw that approver decide; approver-held keys (WebAuthn) are a later option.
+- Development keys live in `.facet/` (mode 0600, gitignored). A local gitleaks `dir` scan flags the signing key there; CI scans git history, which never contains it.

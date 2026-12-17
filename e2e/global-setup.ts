@@ -11,7 +11,10 @@ export default async function globalSetup(): Promise<void> {
       } catch {
         // not up yet
       }
-      if (Date.now() > deadline) throw new Error(`${s.name} did not become ready at ${s.url}`);
+      if (Date.now() > deadline) {
+        const hint = s.name === 'gateway' ? ' The gateway needs Postgres and Redis: run `pnpm db:up` first.' : '';
+        throw new Error(`${s.name} did not become ready at ${s.url}.${hint}`);
+      }
       await new Promise((r) => setTimeout(r, 500));
     }
   }

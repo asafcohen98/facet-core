@@ -34,10 +34,15 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Lockfile policy
         run: pnpm security:lockfile
+      - name: Start Postgres and Redis (gateway state; live store tests)
+        run: pnpm db:up
       - run: pnpm typecheck
       - run: pnpm lint
-      - name: Unit tests
+      - name: Unit tests (including the gateway stores against real Postgres and Redis)
         run: pnpm test
+        env:
+          FACET_TEST_DATABASE_ADMIN_URL: postgres://facet:facet_local_dev@127.0.0.1:5432/facet
+          FACET_TEST_REDIS_URL: redis://:facet_local_dev@127.0.0.1:6379
       - name: Build (front ends and Storybook)
         run: pnpm build
       - name: Validate docker compose (default stack and the optional real upstreams)
@@ -148,6 +153,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - name: Start Postgres and Redis
+        run: pnpm db:up
       - name: Start HTTP services
         run: |
           pnpm start:servers > servers.log 2>&1 &

@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/server.ts",
-    "./upstream": "./src/upstream/index.ts"
+    "./upstream": "./src/upstream/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
@@ -14,6 +15,15 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "fastify": "5.12.10"
+    "@facet/spec-parser": "workspace:*",
+    "@fastify/cors": "11.4.3",
+    "fastify": "5.12.10",
+    "jose": "6.3.1",
+    "pg": "8.23.1",
+    "redis": "6.4.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }

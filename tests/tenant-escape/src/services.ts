@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { buildServer as buildGateway } from '@facet/gateway';
+import { ALL_TEST_ELEMENTS, createTestGateway } from '@facet/gateway/testing';
 import { buildServer as buildMcpServer } from '@facet/mcp-server';
 import { buildServer as buildDemoVendorApi } from '@facet-app/demo-vendor-api';
 import { DEMO_API_KEYS } from '@facet-app/demo-vendor-api/auth';
@@ -18,12 +19,28 @@ const probes = {
   'GET /readyz': 'readiness probe, static body',
 };
 
+// One test gateway (memory stores, fake upstream) shared by every build, so these tokens stay valid.
+const gw = await createTestGateway();
+const acmeLead = await gw.mint('acme', 'acme-lead', 'soc-lead', ALL_TEST_ELEMENTS);
+const borealisLead = await gw.mint('borealis', 'bcu-lead', 'soc-lead', ALL_TEST_ELEMENTS);
+
 /**
  * Every HTTP service in the repo. Adding a service without listing it here
  * means its routes escape the inventory check: add it here first.
  */
 export const services: Record<string, ServiceUnderTest> = {
-  gateway: { build: () => buildGateway(), publicRoutes: probes },
+  gateway: {
+    build: () => buildGateway(gw.deps),
+    publicRoutes: {
+      ...probes,
+      'GET /.well-known/jwks.json': 'the public signing key; no tenant data',
+      'OPTIONS *': 'CORS preflight; answers with headers only',
+    },
+    tenants: {
+      a: { name: 'Acme Bank', headers: { authorization: `Bearer ${acmeLead}` } },
+      b: { name: 'Borealis Credit Union', headers: { authorization: `Bearer ${borealisLead}` } },
+    },
+  },
   'mcp-server': { build: () => buildMcpServer(), publicRoutes: probes },
   'demo-vendor-api': {
     build: () => buildDemoVendorApi(),

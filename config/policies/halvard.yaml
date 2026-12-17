@@ -1,0 +1,26 @@
+# Write policy for the Halvard Security upstream (fictional demo vendor).
+# Every write the spec defines is either listed here or falls back to deny by default:
+# destructive verbs need approval, every other write is blocked.
+version: 1
+upstream: halvard
+defaults:
+  approvers: [soc-lead]
+  approval_ttl_seconds: 86400
+  audit_readers: [soc-lead, auditor]
+actions:
+  isolateHost:
+    decision: approval
+    requesters: [analyst, soc-lead]
+    approvers: [soc-lead]
+    reason: Isolating a host cuts all its network traffic except to Halvard. Reversible with Release host.
+  releaseHost:
+    decision: approval
+    requesters: [analyst, soc-lead]
+    reason: Releasing a host restores its network access.
+  resolveAlert:
+    decision: allow
+    requesters: [analyst, soc-lead]
+  revokeUserSessions:
+    decision: approval
+    requesters: [soc-lead]
+    reason: Revoking sessions signs the user out of every device.

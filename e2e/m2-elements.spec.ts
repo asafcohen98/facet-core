@@ -105,7 +105,8 @@ test('hostile API text renders as inert text', async ({ page }) => {
   const dialogs: string[] = [];
   page.on('dialog', (d) => { dialogs.push(d.message()); void d.dismiss(); });
   const outbound: string[] = [];
-  page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:5173') && !r.url().startsWith('data:')) outbound.push(r.url()); });
+  // Only the Studio itself and the Facet gateway; never the upstream API or anything else.
+  page.on('request', (r) => { if (!/^http:\/\/127\.0\.0\.1:(5173|4000)\//.test(r.url()) && !r.url().startsWith('data:')) outbound.push(r.url()); });
 
   await open(page, 'halvard');
   const row = page.locator('[data-resource="alerts"] [data-row-id="alr_hostile01"]');
@@ -122,41 +123,34 @@ test('hostile API text renders as inert text', async ({ page }) => {
   expect(outbound).toEqual([]);
 });
 
-test('every Halvard resource renders with its actions in their policy states, and nothing writes', async ({ page }) => {
-  const writes: string[] = [];
-  const authHeaders: string[] = [];
+test('every Halvard resource renders with its actions in the states the gateway decides, and no upstream key reaches the browser', async ({ page }) => {
+  const upstreamCalls: string[] = [];
+  const authHeaders = new Set<string>();
   page.on('request', (r) => {
-    if (r.url().includes('/upstream/')) {
-      if (r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`);
-      const auth = r.headers().authorization;
-      if (auth !== undefined) authHeaders.push(auth);
-    }
+    if (r.url().startsWith('http://127.0.0.1:4200')) upstreamCalls.push(r.url());
+    const auth = r.headers().authorization;
+    if (auth !== undefined) authHeaders.add(auth.replace(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/, 'Bearer <session jwt>'));
   });
   await open(page, 'facet');
   for (const r of RESOURCES) {
     await expect(page.locator(`[data-facet-element="detail"][data-resource="${r}"]`)).toBeVisible();
     expect(await page.locator(`[data-resource="${r}"] tbody tr`).count(), r).toBeGreaterThan(0);
   }
-  // Destructive → approval; non-destructive without a policy → blocked (deny by default).
+  // Signed in as an analyst: states from config/policies/halvard.yaml, evaluated by the gateway.
   await expect(page.locator('[data-operation="isolateHost"]')).toHaveAttribute('data-state', 'approval');
-  await expect(page.locator('[data-operation="revokeUserSessions"]')).toHaveAttribute('data-state', 'approval');
-  await expect(page.locator('[data-operation="resolveAlert"]')).toHaveAttribute('data-state', 'block');
-  await expect(page.locator('[data-operation="releaseHost"]')).toHaveAttribute('data-state', 'block');
+  await expect(page.locator('[data-operation="releaseHost"]')).toHaveAttribute('data-state', 'approval');
+  await expect(page.locator('[data-operation="resolveAlert"]')).toHaveAttribute('data-state', 'allow');
+  await expect(page.locator('[data-operation="revokeUserSessions"]')).toHaveAttribute('data-state', 'block');
 
   await page.locator('[data-operation="isolateHost"]').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.screenshot({ path: 'docs/shots/m2-approval-request.png' });
-  await dialog.getByRole('button', { name: /request/i }).click();
-  await expect(page.getByTestId('action-notice')).toContainText('not sent yet');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-  expect(writes).toEqual([]);
-  // The API key is added by the server-side proxy and never seen by the browser.
-  expect(authHeaders).toEqual([]);
+  // The browser talks to the gateway with a scoped session JWT only, never to the upstream.
+  expect(upstreamCalls).toEqual([]);
+  expect([...authHeaders]).toEqual(['Bearer <session jwt>']);
   expect(await page.content()).not.toContain('hv_demo_');
-});
-
-test('the preview proxy is read-only', async ({ request }) => {
-  const res = await request.post('http://127.0.0.1:5173/upstream/halvard/hosts/hst_1/isolate', { data: { reason: 'test' } });
-  expect(res.status()).toBe(405);
+  expect(await page.content()).not.toContain('fct_sk_');
 });

@@ -10,3 +10,5 @@ export { ResourceElement, type ResourceElementProps } from './ResourceElement';
 export { EChart, echartsThemeFor, type EChartProps } from './charts/EChart';
 export { graphOption, heatmapOption, timelineOption, tooltipsOf, type ChartOption, type GraphData, type HeatmapData, type TimeSeries } from './charts/options';
 export * from './format';
+export { ApprovalInbox, type ApprovalInboxProps, type ApprovalView, type ApprovalState } from './ApprovalInbox';
+export { AuditTrail, type AuditTrailProps, type AuditEntryView, type ChainVerdictView } from './AuditTrail';

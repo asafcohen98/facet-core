@@ -15,7 +15,7 @@
     "test:watch": "vitest",
     "test:tenant-escape": "vitest run --project tenant-escape",
     "e2e": "playwright test",
-    "db:up": "docker compose up -d postgres redis",
+    "db:up": "docker compose up -d --wait postgres redis",
     "db:down": "docker compose down",
     "security:semgrep": "semgrep scan --config p/typescript --config p/nodejs --config p/secrets --config .semgrep/rules/facet.yml --error --metrics=off",
     "security:audit": "pnpm audit --audit-level high",
