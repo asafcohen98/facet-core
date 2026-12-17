@@ -1,0 +1,13 @@
+{
+  "name": "@facet/wrappers",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Generated React / Vue / Angular / mount.js / iframe entry points",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

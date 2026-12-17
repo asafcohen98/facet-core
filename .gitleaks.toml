@@ -1,0 +1,9 @@
+title = "facet gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented local-only development defaults"
+regexes = ['''facet_local_dev''']
+paths = ['''pnpm-lock\.yaml''']

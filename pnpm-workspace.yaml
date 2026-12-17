@@ -1,0 +1,11 @@
+packages:
+  - packages/*
+  - apps/*
+  - tests/*
+
+# Supply chain: only these dependencies may run install scripts.
+onlyBuiltDependencies:
+  - esbuild
+
+# Supply chain: do not resolve versions published less than 24 h ago.
+minimumReleaseAge: 1440

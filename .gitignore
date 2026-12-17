@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.turbo/
+*.log
+.env
+.env.*
+!.env.example
+sbom.cdx.json
+playwright-report/
+test-results/
+storybook-static/
+.DS_Store
+.kms/
+zap-report/

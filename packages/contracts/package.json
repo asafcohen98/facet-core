@@ -1,0 +1,13 @@
+{
+  "name": "@facet/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Extract component contracts (props, events) from TS / react-docgen / Storybook",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

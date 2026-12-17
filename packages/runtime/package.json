@@ -1,0 +1,13 @@
+{
+  "name": "@facet/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Element core: fetch via gateway, bind with mapping.json, render, emit actions",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

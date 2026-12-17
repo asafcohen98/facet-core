@@ -3,7 +3,7 @@
 ## Status
 | Milestone | Status | Notes |
 |---|---|---|
-| M0 Repo skeleton | not started | |
+| M0 Repo skeleton | done | 15 workspaces, 28 unit + 6 e2e tests, 7 CI jobs (6 security) |
 | M1 Demo vendor | not started | |
 | M1b Real upstreams | not started | |
 | M2 Spec parser + neutral elements | not started | |
@@ -20,6 +20,18 @@
 
 ## Decisions log
 Record every deviation from this plan here: date, decision, reason.
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-12-17 | Node `>=22` (engines, `.nvmrc`), `@types/node` 22. | Node 20 reached end of life in April 2026; 22 is the active LTS line and still satisfies "Node 20+". Types match the runtime major, not the newest types. |
+| 2026-12-17 | TypeScript 7 `tsc` side by side with the TS 6 API: `@typescript/native` → `typescript@7`, `typescript` → `@typescript/typescript6`. | TS 7 ships no JS API yet and typescript-eslint refuses it (typescript-eslint#10940). This is the setup the TS 7 release notes recommend. Revisit when TS 7.1 ships its API. |
+| 2026-12-17 | Workspace packages export TypeScript source (`exports: ./src/index.ts`); `moduleResolution: Bundler`. | No build step between packages during the POC; Vite, Vitest and tsx consume TS directly. Servers get bundled for images in M8. |
+| 2026-12-17 | Supply-chain hardening beyond the brief: `minimumReleaseAge: 1440`, `onlyBuiltDependencies` allowlist, lockfile policy script, OSV scan, Actions pinned to SHAs, Dependabot. | Cheap now, expensive to retrofit; directly serves "pinned lockfile, dependency scanning". |
+| 2026-12-17 | DAST baseline (OWASP ZAP, image pinned by digest) runs from M0 against the three HTTP services; API servers send baseline security headers. | CLAUDE.md lists DAST in the day-one baseline. FAIL-level rules: missing nosniff, anti-clickjacking, CSP, HSTS, X-Powered-By. |
+| 2026-12-17 | Tenant-escape suite is a route-inventory guard, not just an empty file: every Fastify route must be public (justified allowlist) or have a cross-tenant case. | Makes "later milestones must extend it" enforceable: adding a route without a case fails CI. Servers register routes inside a plugin so the guard sees all of them. |
+| 2026-12-17 | `pnpm test` = unit tests (incl. tenant-escape); Playwright runs as `pnpm e2e`. Both run in CI. | e2e boots the whole stack; keeping it separate keeps `pnpm test` fast. |
+| 2026-12-17 | Redis 8 and Postgres 17 (alpine) in compose, ports bound to 127.0.0.1, Redis password required. Initial schema has `tenants.data_residency` and a `current_tenant()` RLS predicate. | "Data residency tag per tenant in the schema from the start." |
+| 2026-12-17 | Dev ports: gateway 4000, mcp-server 4100, demo-vendor-api 4200, studio 5173, demo-vendor-ui 5174, demo-customer 5175. | Fixed ports make e2e and docs predictable. |
 
 Goal: a POC that holds up in a 5-minute investor meeting **and** in a technical follow-up.
 Estimated effort: 26 to 32 working days, part-time friendly. Each milestone is shippable on its own.

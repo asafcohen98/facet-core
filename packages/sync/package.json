@@ -1,0 +1,13 @@
+{
+  "name": "@facet/sync",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watch spec + component versions, diff contracts, re-map, classify breaking changes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

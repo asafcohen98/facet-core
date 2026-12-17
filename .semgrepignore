@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+.semgrep/
+pnpm-lock.yaml
+specs/
+docs/shots/

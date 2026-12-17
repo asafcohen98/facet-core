@@ -1,0 +1,13 @@
+{
+  "name": "@facet/spec-parser",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenAPI 3.x → resource model (lists, details, actions, field kinds)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

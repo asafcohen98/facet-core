@@ -1,0 +1,52 @@
+# Facet-specific SAST rules. Each rule enforces a principle from CLAUDE.md.
+rules:
+  - id: facet-no-html-sink
+    message: >-
+      Principle 5 (API data is data): render text with textContent or JSX children,
+      never as HTML.
+    severity: ERROR
+    languages: [typescript, javascript]
+    pattern-either:
+      - pattern: $EL.innerHTML = $X
+      - pattern: $EL.outerHTML = $X
+      - pattern: $EL.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+      - pattern: $R.createContextualFragment(...)
+      - pattern: <$C dangerouslySetInnerHTML={...} />
+
+  - id: facet-no-dynamic-code
+    message: Dynamic code execution is forbidden.
+    severity: ERROR
+    languages: [typescript, javascript]
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: facet-postmessage-wildcard-origin
+    message: >-
+      Elements must use postMessage with an explicit target origin, never '*'
+      (CLAUDE.md, Security: postMessage origin checks).
+    severity: ERROR
+    languages: [typescript, javascript]
+    pattern: $W.postMessage($MSG, "*", ...)
+
+  - id: facet-message-listener-needs-origin-check
+    message: >-
+      A 'message' listener must check event.origin against an allowlist before using event.data.
+    severity: ERROR
+    languages: [typescript, javascript]
+    patterns:
+      - pattern: $T.addEventListener("message", $H, ...)
+      - pattern-not: '$T.addEventListener("message", ($E) => { ... if (<... $E.origin ...>) $S; ... }, ...)'
+      - pattern-not: '$T.addEventListener("message", function ($E) { ... if (<... $E.origin ...>) $S; ... }, ...)'
+
+  - id: facet-no-insecure-random-for-secrets
+    message: Use crypto.randomUUID / crypto.getRandomValues for ids and secrets, not Math.random.
+    severity: WARNING
+    languages: [typescript, javascript]
+    pattern: Math.random()
+    paths:
+      include:
+        - packages/gateway/
+        - packages/mcp-server/
+        - packages/runtime/
