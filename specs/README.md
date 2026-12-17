@@ -9,8 +9,7 @@ OpenAPI descriptions used by Facet's tests and demos. Each entry records where i
 | `wazuh-5.0.0.json` | The same spec as JSON. **What Facet reads.** | Derived from the YAML with PyYAML by `python3 -I apps/real-targets/scripts/wazuh-spec-to-json.py`, because the YAML is not valid YAML 1.2 (see `docs/upstreams.md`). `info.x-facet-derived-from` names the YAML's SHA-256; a test checks it. |
 | `defectdojo-3.6.100.json` | DefectDojo API v2, OpenAPI 3.0.3, 190 paths, 371 operations, as served | `GET /api/v2/oa3/schema/?format=json` from the local `defectdojo/defectdojo-django:3.6.100` (2026-12-17). BSD-3-Clause, like DefectDojo. |
 | `recordings/{wazuh,defectdojo}/` | Read responses from the seeded local tools (fictional Acme Bank data) | `pnpm --filter @facet-app/real-targets record`. Used by tests so CI never needs the real tools. A test checks every recorded path is in the stored spec and that no credential appears. |
-
-Planned: a large real public OpenAPI description (M2).
+| `keycloak-26.8.3.json` | Keycloak Admin REST API 26.8.3, OpenAPI 3.0.3, 274 paths, 415 operations, verbatim. **The large real public spec** the parser is tested against (M2). | `https://www.keycloak.org/docs-api/26.8.3/rest-api/openapi.json` (identical to `latest` on 2026-12-17), SHA-256 `64d48f2309475ddf5805406b43290dcd0f198a277f189395653a4825d21b1d42`. Apache-2.0, like Keycloak. Used only as parser input; Keycloak is not a demo upstream. |
 
 ## Things in `halvard.json` the spec parser (M2) must handle
 - `$ref` to `#/components/schemas`, `#/components/responses`.

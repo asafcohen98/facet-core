@@ -1,5 +1,12 @@
-/** Facet's neutral element kit: Mantine + ECharts + TanStack Table, token-themed. Implemented in a later milestone; see PLAN.md. */
-export const packageInfo = {
-  name: '@facet/ui',
-  milestone: 'M0',
-} as const;
+/** Facet's neutral element kit ("no design system" mode): Mantine + TanStack Table + ECharts, themed only by tokens. */
+export { FacetThemeProvider, useFacetTokens, type FacetThemeProviderProps } from './theme';
+export { FieldValue, type FieldValueProps } from './FieldValue';
+export { DataTable, type DataTableProps } from './DataTable';
+export { DetailCard, type DetailCardProps } from './DetailCard';
+export { ActionButton, type ActionButtonProps, type ActionState } from './ActionButton';
+export { KpiStat, type KpiStatProps } from './KpiStat';
+export { NotAvailable, type NotAvailableProps } from './NotAvailable';
+export { ResourceElement, type ResourceElementProps } from './ResourceElement';
+export { EChart, echartsThemeFor, type EChartProps } from './charts/EChart';
+export { graphOption, heatmapOption, timelineOption, tooltipsOf, type ChartOption, type GraphData, type HeatmapData, type TimeSeries } from './charts/options';
+export * from './format';

@@ -1,0 +1,39 @@
+{
+  "$description": "Facet default",
+  "color": {
+    "$type": "color",
+    "accent": { "$value": "#3b5bdb", "$description": "Indigo" },
+    "on-accent": { "$value": "#ffffff" },
+    "neutral": { "$value": "#868e96" },
+    "background": { "$value": "#ffffff" },
+    "surface": { "$value": "#f8f9fa" },
+    "text": { "$value": "#1a1b1e" },
+    "text-muted": { "$value": "#5c636a" },
+    "border": { "$value": "#dee2e6" },
+    "status": {
+      "danger": { "$value": "#c92a2a" },
+      "warning": { "$value": "#b35c00" },
+      "success": { "$value": "#2b8a3e" },
+      "info": { "$value": "{color.accent}" }
+    },
+    "chart": {
+      "1": { "$value": "{color.accent}" },
+      "2": { "$value": "#0c8599" },
+      "3": { "$value": "#e8590c" },
+      "4": { "$value": "#7048e8" },
+      "5": { "$value": "#2f9e44" },
+      "6": { "$value": "#c2255c" }
+    }
+  },
+  "radius": { "base": { "$type": "dimension", "$value": "6px" } },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "body": { "$value": ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"] },
+      "mono": { "$value": ["JetBrains Mono", "ui-monospace", "Menlo", "monospace"] }
+    },
+    "size": { "base": { "$type": "dimension", "$value": "14px" } }
+  },
+  "density": { "scale": { "$type": "number", "$value": 1 } },
+  "mode": { "color-scheme": { "$type": "string", "$value": "light" } }
+}

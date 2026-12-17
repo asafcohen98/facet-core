@@ -5,8 +5,8 @@
 |---|---|---|
 | M0 Repo skeleton | done | 15 workspaces, 28 unit + 6 e2e tests, 7 CI jobs (6 security) |
 | M1 Demo vendor | done | 12-operation OpenAPI 3.1 API, 2 seeded orgs, 4 Carbon components, 16 stories; 117 unit + 16 e2e tests; 24 tenant-escape tests |
-| M1b Real upstreams | done; the two "Done when" items that need M2/M3 are proposed to move there (awaiting approval) | Wazuh 5.0.0 + DefectDojo 3.6.100 in compose profile `real`, seeded (22 agents, 33 findings); both specs stored; registry limits with sources; real Wazuh: 101 × 429 without limiter, 0 with; 17 recordings for CI; 167 unit + 16 e2e (+2 local-only); 24 tenant-escape |
-| M2 Spec parser + neutral elements | not started | |
+| M1b Real upstreams | done; "Done when" part 1 (parser + elements on both tools) now met through stored specs and recordings; part 2 (load never exceeds limits) proposed for M3 (awaiting approval) | Wazuh 5.0.0 + DefectDojo 3.6.100 in compose profile `real`, seeded (22 agents, 33 findings); both specs stored; registry limits with sources; real Wazuh: 101 × 429 without limiter, 0 with; 17 recordings for CI; 167 unit + 16 e2e (+2 local-only); 24 tenant-escape |
+| M2 Spec parser + neutral elements | done | Parser: Halvard 12 ops, Wazuh 100, DefectDojo 371, Keycloak 415 (large public spec), each under 1 s, all labels unique; tokens: 2 DTCG sets → Mantine, ECharts, CSS vars; ui: table (virtualised), detail, action states, KPI, timeline, heatmap, graph; Studio `/gallery` live on Halvard; same elements under 2 token sets: 99.7% of pixels differ, structure identical; renders recorded Wazuh and DefectDojo data; 320 unit + 21 e2e (+2 local-only); 24 tenant-escape |
 | M3 Gateway | not started | |
 | M3b Manifest + render policies | not started | |
 | M4 Contracts + mapper | not started | |
@@ -51,6 +51,15 @@ Record every deviation from this plan here: date, decision, reason.
 | 2026-12-17 | CI tests M1b through stored specs and 17 sanitized recordings; the M1b Playwright test runs only with `FACET_REAL_TARGETS=1`. | The real tools are too heavy and stateful for CI (default stated after M1; not yet confirmed by the user). |
 | 2026-12-17 | `apps/real-targets/compose.yaml` is included from the root compose file; CI validates both with `config -q`. | One compose project; `docker compose --profile real up` works from the root. |
 | 2026-12-17 | No DefectDojo UI screenshots in `docs/shots/`. | They show DefectDojo's logo and branding; CLAUDE.md forbids a real vendor's branding in our content. M1b has no Facet UI to capture. |
+| 2026-12-17 | Large public spec: **Keycloak Admin REST API 26.8.3** (415 operations, Apache-2.0). | Large, real, permissively licensed, deeply nested paths and many near-duplicate summaries: a hard test for resource grouping and labels. Not a security vendor's product, so no branding issue. |
+| 2026-12-17 | TanStack Table **v9** (new `tableFeatures` / `useTable` API) with TanStack Virtual 3. | Current stable major; v8 examples do not apply. Features and columns kept stable (module scope / memo), as v9 requires. |
+| 2026-12-17 | Inferred policy when no manifest exists: destructive verb → `approval`, every other write → `block`, with a human-readable reason. | Principle 3 (deny by default). The vendor PM turns actions on per tier in M3b/M7b. |
+| 2026-12-17 | Action labels unique per element, derived from the spec: PUT/PATCH pair → "Replace X" / "Update X"; else the distinguishing path segment; else the method. | DefectDojo had 45 duplicate labels on one element (PUT and PATCH both "Update finding"). Principle 4: the text must say what the call does. |
+| 2026-12-17 | Token files: two DTCG sets (`facet` light/indigo/6px/Inter, `halvard` dark/ember/0px/IBM Plex/compact). Validation rejects out-of-range sizes, non-hex colours and unsafe font names. | Tokens are a customer-supplied input that becomes CSS; validating them closes CSS injection. |
+| 2026-12-17 | M2 gallery reads Halvard through a read-only Vite dev proxy that adds the API key server-side. | The gateway (M3) does not exist yet; the browser must still never hold a token (principle 2). Removed in M3. |
+| 2026-12-17 | Gallery charts (timeline, MITRE heatmap, host–technique graph) use field names chosen in code for now. | Chart bindings are mappings; from M4 they come from the approved `mapping.json`. Tables and cards already need no per-API code. |
+| 2026-12-17 | Charts render with ECharts' SVG renderer; graph uses `initLayout: 'circular'`. | SVG is crisp in screenshots and accessible; a circular start makes the force layout reproducible. |
+| 2026-12-17 | Demo text "opened in Outlook" changed to "opened in the mail client". | A real vendor's product name in demo content (CLAUDE.md). |
 
 Goal: a POC that holds up in a 5-minute investor meeting **and** in a technical follow-up.
 Estimated effort: 26 to 32 working days, part-time friendly. Each milestone is shippable on its own.

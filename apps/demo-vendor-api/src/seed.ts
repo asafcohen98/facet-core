@@ -317,7 +317,7 @@ function addDemoAlerts(data: OrgData, now: number): void {
     technique: 'T1566.001',
     hostname: victim.hostname,
     created_at: iso(now - 2 * HOUR),
-    description: `Halvard extracted this text from an attachment opened in Outlook: "${INJECTION_ALERT.text}". No code execution was observed.`,
+    description: `Halvard extracted this text from an attachment opened in the mail client: "${INJECTION_ALERT.text}". No code execution was observed.`,
     status: 'open',
     resolved_at: null,
     resolution_note: null,

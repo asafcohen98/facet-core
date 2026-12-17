@@ -1,0 +1,40 @@
+{
+  "$description": "Halvard Security (fictional vendor) brand",
+  "color": {
+    "$type": "color",
+    "accent": { "$value": "#ff8a3d", "$description": "Halvard ember" },
+    "on-accent": { "$value": "#141414" },
+    "neutral": { "$value": "#7a7f87" },
+    "background": { "$value": "#121417" },
+    "surface": { "$value": "#1c2026" },
+    "text": { "$value": "#e9ecef" },
+    "text-muted": { "$value": "#a3a9b2" },
+    "border": { "$value": "#343a42" },
+    "status": {
+      "danger": { "$value": "#ff6b6b" },
+      "warning": { "$value": "#ffd43b" },
+      "success": { "$value": "#51cf66" },
+      "info": { "$value": "#4dabf7" }
+    },
+    "chart": {
+      "1": { "$value": "{color.accent}" },
+      "2": { "$value": "#4dabf7" },
+      "3": { "$value": "#ffd43b" },
+      "4": { "$value": "#b197fc" },
+      "5": { "$value": "#51cf66" },
+      "6": { "$value": "#ff6b6b" }
+    }
+  },
+  "radius": { "base": { "$type": "dimension", "$value": { "value": 0, "unit": "px" } } },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "body": { "$value": ["IBM Plex Sans", "Helvetica Neue", "Arial", "sans-serif"] },
+      "heading": { "$value": ["IBM Plex Mono", "ui-monospace", "monospace"] },
+      "mono": { "$value": ["IBM Plex Mono", "ui-monospace", "monospace"] }
+    },
+    "size": { "base": { "$type": "dimension", "$value": "13px" } }
+  },
+  "density": { "scale": { "$type": "number", "$value": 0.7 } },
+  "mode": { "color-scheme": { "$type": "string", "$value": "dark" } }
+}

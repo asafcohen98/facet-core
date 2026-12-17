@@ -114,6 +114,18 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 | **T**ampering | Destructive click by mistake | `ActionButton` supports a confirmation step; Facet's own approval policy (M3) is the real control | M1, M3 | partial |
 | **I**nformation disclosure | Dev tooling phones home | Storybook telemetry and crash reports disabled in config and on the CLI | M1 | **done** |
 
+### Neutral elements and the M2 gallery (packages/spec-parser, tokens, ui; Studio `/gallery`)
+| Threat | Example | Mitigation | Milestone | State |
+|---|---|---|---|---|
+| **E**levation of privilege | API text rendered as markup in a table, card or chart | Every value is a React text node; ESLint bans HTML sinks; ECharts tooltips use `renderMode: 'richText'` (no HTML formatter); unit tests render Halvard's `alr_hostile01` and DefectDojo's hostile finding (recorded from the real tool) and assert no `img`/`script`/`on*`; Playwright asserts no dialog and no request leaves the origin | M2 | **done** |
+| **T**ampering | A button says one thing and calls another | Labels come from the operation that the button calls (`data-operation`); duplicate labels on one element are made unique from the spec itself (PUT → "Replace", else the path segment, else the method); tested on all four specs | M2 | **done** |
+| **E**levation of privilege | A write runs without a policy | Inferred policy is deny by default: destructive verbs → `approval`, every other write → `block` with its reason. Approval opens a request and never runs; destructive actions confirm even when allowed. M2 sends no writes at all | M2, M3 | partial (enforcement moves to the gateway in M3) |
+| **I**nformation disclosure | The Halvard API key reaches the browser | The M2 preview reads through a Vite dev-server proxy that adds the key server-side, strips cookies and refuses non-GET (405). Playwright asserts no `authorization` header from the page and no key in the DOM. Replaced by gateway sessions in M3 | M2 → M3 | **done** for M2 |
+| **I**nformation disclosure | Secret-looking fields shown | Fields that are `writeOnly`, `format: password`, or named like secrets (`password`, `token`, `secret`, `api_key`, `private_key`, `credential`) are flagged `sensitive` by the parser and masked by every component; classification from the manifest replaces this heuristic in M3b | M2, M3b | partial |
+| **T**ampering | CSS injection through a vendor's token file | Tokens are parsed and validated: colours must be hex, sizes in range, font names from a safe character set (`x; } body {…}` is rejected); only generated CSS variables reach the page | M2 | **done** |
+| **I**nformation disclosure | Object paths from a spec read inherited properties (`__proto__`, `constructor`) | `getPath` reads own properties only (unit test) | M2 | **done** |
+| **D**enial of service | 100k-row lists freeze the page | Tables are virtualised (TanStack Virtual); the gallery reads at most 5 pages per resource and says when it truncated | M2 | **done** |
+
 ### Data stores (Postgres, Redis)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
@@ -140,3 +152,5 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 - Servers share copy-pasted bootstrap code (headers, health probes). Acceptable for three stubs; extract once the gateway adds real middleware (M3) so headers cannot drift.
 - The Halvard mock's default API keys are public demo values. `main.ts` warns at boot when `HALVARD_API_KEYS` is unset; they must never be used outside local demos.
 - Rate limiting in the mock is per process (in memory). Fine for a mock; the gateway's own limits (M3) use Redis.
+- Sensitive-field detection in M2 is a name heuristic. A field it misses is shown in clear until the manifest's field classification (M3b) is in place.
+- The M2 dev proxy holds a demo API key in the Vite process. It is a development convenience for the gallery only, read-only, and goes away when the gateway lands (M3).
