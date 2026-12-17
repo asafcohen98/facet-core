@@ -1,0 +1,77 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v2/tests/?ordering=id"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "allow": "GET, POST, HEAD, OPTIONS"
+    },
+    "body": {
+      "count": 2,
+      "next": null,
+      "previous": null,
+      "results": [
+        {
+          "id": 1,
+          "test_type_name": "Generic Findings Import",
+          "deduplication_algorithm": "hash_code",
+          "hash_code_fields": null,
+          "scan_type": "Generic Findings Import",
+          "title": "Facet demo import",
+          "description": null,
+          "target_start": "2026-12-17T13:56:40.891953Z",
+          "target_end": "2026-12-17T13:56:40.891953Z",
+          "percent_complete": 100,
+          "updated": "2026-12-17T13:56:41.019026Z",
+          "created": "2026-12-17T13:56:40.906857Z",
+          "version": "",
+          "build_id": "",
+          "commit_hash": "",
+          "branch_tag": "",
+          "archived_at": null,
+          "archive_batch": null,
+          "engagement": 1,
+          "lead": null,
+          "test_type": 216,
+          "environment": 1,
+          "notes": [],
+          "files": [],
+          "tags": [],
+          "finding_groups": []
+        },
+        {
+          "id": 2,
+          "test_type_name": "Generic Findings Import",
+          "deduplication_algorithm": "hash_code",
+          "hash_code_fields": null,
+          "scan_type": "Generic Findings Import",
+          "title": "Facet demo import",
+          "description": null,
+          "target_start": "2026-12-17T13:56:42.874358Z",
+          "target_end": "2026-12-17T13:56:42.874358Z",
+          "percent_complete": 100,
+          "updated": "2026-12-17T13:56:42.995164Z",
+          "created": "2026-12-17T13:56:42.891161Z",
+          "version": "",
+          "build_id": "",
+          "commit_hash": "",
+          "branch_tag": "",
+          "archived_at": null,
+          "archive_batch": null,
+          "engagement": 2,
+          "lead": null,
+          "test_type": 216,
+          "environment": 1,
+          "notes": [],
+          "files": [],
+          "tags": [],
+          "finding_groups": []
+        }
+      ],
+      "prefetch": {}
+    }
+  }
+}

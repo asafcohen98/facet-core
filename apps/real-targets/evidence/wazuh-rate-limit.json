@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-17",
+  "upstream": "Wazuh 5.0.0 (local, default access.max_request_per_minute = 300)",
+  "requests": 400,
+  "concurrency": 20,
+  "naive": {
+    "statuses": {
+      "200": 299,
+      "429": 101
+    },
+    "ms": 1844
+  },
+  "limited": {
+    "statuses": {
+      "200": 400
+    },
+    "ms": 60839,
+    "effectiveLimitPerMinute": 270
+  }
+}

@@ -3,7 +3,7 @@
 Method: STRIDE per component. Updated at the end of every milestone (CLAUDE.md, Security).
 Each mitigation names the milestone that delivers it and its state: **done**, **planned**, or **gap**.
 
-Last updated: M1 (demo vendor API and components), 2026-12-17.
+Last updated: M1b (real upstreams: Wazuh, DefectDojo), 2026-12-17.
 
 ## 1. What we protect
 
@@ -41,7 +41,8 @@ Last updated: M1 (demo vendor API and components), 2026-12-17.
 | **I**nformation disclosure | Cross-tenant read | Tenant-escape suite: every route must be public (with a written reason) or have a cross-tenant case; every non-public route must refuse unauthenticated calls. Enforced in CI | M0 (guard), M1 (upstream cases), M3+ (gateway cases) | **done** (guard), planned (gateway) |
 | **I**nformation disclosure | Upstream credentials in logs or responses | Envelope encryption per tenant behind KMS interface; redaction in logger; never serialised to clients | M3 | planned |
 | **I**nformation disclosure | Response headers leak, framing, MIME sniffing, caching of sensitive JSON | Baseline headers on every response (CSP `default-src 'none'`, nosniff, DENY, no-store, no-referrer, CORP, HSTS); ZAP baseline in CI | M0 | **done** |
-| **D**enial of service | Many embeds hammer one upstream | Per-upstream rate limits matching upstream limits, coalescing, short-TTL cache, circuit breaker, backpressure | M3, M1b, M8a | planned |
+| **D**enial of service | Many embeds hammer one upstream | Per-upstream limits from a registry that records each number's source (published or measured); sliding-window limiter at 90 % of the limit with a FIFO queue and backpressure (property test: 1,000 embeds × 10 requests never exceed the limit; against real Wazuh 400 requests got 101 × 429 without it and 0 with it). Coalescing, short-TTL cache, circuit breaker and Redis-shared limiter state in M3/M8a | M1b (limiter), M3, M8a | **done** (limiter), planned (rest) |
+| **D**enial of service | An upstream that counts by client IP (Wazuh) is exhausted by one noisy tenant, starving the others behind the same gateway address | Registry scope `per-client-ip` marks the budget as shared; per-tenant fair share inside that budget | M1b (model), M3 (fair share) | partial |
 | **D**enial of service | Oversized bodies | Fastify `bodyLimit` 1 MiB default on every server | M0 | **done** |
 | **E**levation of privilege | Destructive action without approval | Deny by default; destructive verbs default to `approval`; labels and calls derived from one operation definition | M3 | planned |
 
@@ -91,7 +92,22 @@ and the gateway is tested against those behaviours.
 | **D**enial of service | One org exhausts the API | 600 req/min per key, `429` + `Retry-After`; 1 MiB body limit | M1 | **done** |
 | **E**levation of privilege | Hostile text in alerts (HTML, prompt injection) | Returned only as JSON strings; fixtures `alr_inject01` and `alr_hostile01` exist so every downstream surface can prove it renders them inert | M1 (fixtures), M5, M6, M8a | **done** (fixtures) |
 
-### Vendor component library (`apps/demo-vendor-ui`)
+### Upstreams: real open-source tools (`apps/real-targets`)
+Local, optional (`real` profile). They hold no real data, but they model what Facet faces in production.
+
+| Threat | Example | Mitigation | Milestone | State |
+|---|---|---|---|---|
+| **S**poofing | Default credentials shipped by the upstream's own compose (DefectDojo's fixed `DD_SECRET_KEY`, AES key, DB password) | One-shot init containers generate every secret per install into a volume; services read them via `*_FILE`; nothing committed; admin password never printed | M1b | **done** |
+| **S**poofing | Facet talks to a fake Wazuh API (MITM on the HTTPS hop) | Wazuh API certificate from a per-install CA; clients pin that CA (`WAZUH_CA_FILE`); verification never disabled | M1b (setup), M3 (gateway client) | partial |
+| **S**poofing | A leaked agent enrollment token enrolls a rogue agent | Seed mints tokens with a 15 min lifetime and exactly as many uses as agents; passed in one command's environment only, never written to disk | M1b | **done** |
+| **I**nformation disclosure | Recordings committed to the repo contain a token or password | Recorder refuses to write a file containing the session token or either password; CI test scans recordings for JWTs, 40-hex tokens and secret-named keys; data is the fictional seed | M1b | **done** |
+| **I**nformation disclosure | Upstream ports reachable from the network | All published ports bind `127.0.0.1`; agents and DefectDojo internals have no published ports | M1b | **done** |
+| **I**nformation disclosure | Pulling images reports the operator's IP to a vendor registry | DefectDojo images pulled from Docker Hub instead of its default logged registry | M1b | **done** |
+| **E**levation of privilege | Hostile scanner text (HTML, prompt injection) arrives through a real tool | Two hostile findings seeded through DefectDojo's real import path and kept in recordings, for M2/M5/M6 render tests | M1b (fixtures) | **done** (fixtures) |
+| **T**ampering | Upstream treats errors as success (Wazuh: missing agent = `200` with `failed_items`) and Facet reports a failed action as done | Recorded error shapes; the mapper and gateway must read the envelope, not only the status | M2, M3 | planned |
+| **T**ampering | Third-party images change under the same tag | Tags pinned to exact versions; DefectDojo's Postgres and Valkey pinned by digest; Wazuh and DefectDojo app images by tag only | M1b, M8 | partial |
+
+
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
 | **E**levation of privilege | Alert text rendered as markup | Components render text children only; unit test and Playwright test render the hostile fixtures and assert no `img`/`script`/`iframe`, no dialogs, no request to the exfil host | M1 | **done** |
@@ -118,6 +134,8 @@ and the gateway is tested against those behaviours.
 | **T**ampering | Tampered container image | Non-root distroless images signed with cosign | M8 | planned |
 
 ## 4. Open risks
+- Wazuh counts its 300 requests per minute per client address. Until the limiter state is shared in Redis (M3), two gateway replicas behind one NAT could each spend the full budget.
+- DefectDojo publishes no API limit. Facet's 500 per minute comes from one measurement on a 4 vCPU host; a slower vendor deployment needs its own measurement (per-deployment setting in M3).
 - Docker images in `docker-compose.yml` are pinned by tag, not digest. Dependabot watches them. Digest pinning lands with the production compose in M8.
 - Servers share copy-pasted bootstrap code (headers, health probes). Acceptable for three stubs; extract once the gateway adds real middleware (M3) so headers cannot drift.
 - The Halvard mock's default API keys are public demo values. `main.ts` warns at boot when `HALVARD_API_KEYS` is unset; they must never be used outside local demos.

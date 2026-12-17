@@ -13,7 +13,7 @@ const spec = buildOpenApi() as { paths: Record<string, Record<string, { descript
 describe('Halvard OpenAPI document', () => {
   it('is a valid OpenAPI 3.1 document', async () => {
     const v = new Validator();
-    const res = await v.validate(structuredClone(spec) as object);
+    const res = await v.validate(structuredClone(spec) as Parameters<Validator["validate"]>[0]);
     expect(res.errors ?? []).toEqual([]);
     expect(res.valid).toBe(true);
   });

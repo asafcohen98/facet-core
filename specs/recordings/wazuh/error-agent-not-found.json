@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/agents?agents_list=999"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": {
+        "affected_items": [],
+        "total_affected_items": 0,
+        "total_failed_items": 1,
+        "failed_items": [
+          {
+            "error": {
+              "code": 1701,
+              "message": "Agent does not exist",
+              "remediation": "Please, use `GET /agents?select=id,name` to find all available agents"
+            },
+            "id": [
+              "999"
+            ]
+          }
+        ]
+      },
+      "message": "No agent information was returned",
+      "error": 1
+    }
+  }
+}

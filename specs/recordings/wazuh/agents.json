@@ -1,0 +1,331 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/agents?limit=500&sort=%2Bname"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": {
+        "affected_items": [
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "atm-fleet"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-atm-nyc-001",
+            "id": "013",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "atm-fleet"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-atm-nyc-002",
+            "id": "014",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "atm-fleet"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-atm-nyc-003",
+            "id": "015",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "atm-fleet"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-atm-nyc-004",
+            "id": "016",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "atm-fleet"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-atm-nyc-005",
+            "id": "017",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "os": {
+              "arch": "x86_64",
+              "major": "2023",
+              "minor": "",
+              "name": "Amazon Linux",
+              "platform": "amzn",
+              "type": "linux",
+              "version": "2023"
+            },
+            "status": "active",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "servers"
+            ],
+            "dateAdd": "2026-12-17T13:56:34+00:00",
+            "name": "acme-db-07",
+            "id": "021",
+            "lastKeepAlive": "2026-12-17T13:56:35+00:00",
+            "version": "v5.0.0",
+            "status_code": 0,
+            "ip": "172.18.0.11"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "branch-kiosks"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-kiosk-bos-01",
+            "id": "018",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "branch-kiosks"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-kiosk-bos-02",
+            "id": "019",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "branch-kiosks"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-kiosk-bos-03",
+            "id": "020",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "servers"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-srv-app-01",
+            "id": "009",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "servers"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-srv-app-02",
+            "id": "010",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "servers"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-srv-app-03",
+            "id": "011",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "servers"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-srv-app-04",
+            "id": "012",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0101",
+            "id": "001",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0102",
+            "id": "002",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0103",
+            "id": "003",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0104",
+            "id": "004",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0105",
+            "id": "005",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0106",
+            "id": "006",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0107",
+            "id": "007",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "status": "never_connected",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:33+00:00",
+            "name": "acme-ws-0108",
+            "id": "008",
+            "status_code": 0,
+            "ip": "any"
+          },
+          {
+            "os": {
+              "arch": "x86_64",
+              "major": "2023",
+              "minor": "",
+              "name": "Amazon Linux",
+              "platform": "amzn",
+              "type": "linux",
+              "version": "2023"
+            },
+            "status": "active",
+            "registerIP": "any",
+            "group": [
+              "default",
+              "workstations"
+            ],
+            "dateAdd": "2026-12-17T13:56:34+00:00",
+            "name": "acme-ws-0142",
+            "id": "022",
+            "lastKeepAlive": "2026-12-17T13:56:35+00:00",
+            "version": "v5.0.0",
+            "status_code": 0,
+            "ip": "172.18.0.12"
+          }
+        ],
+        "total_affected_items": 22,
+        "total_failed_items": 0,
+        "failed_items": []
+      },
+      "message": "All selected agents information was returned",
+      "error": 0
+    }
+  }
+}

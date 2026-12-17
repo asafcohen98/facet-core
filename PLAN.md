@@ -5,7 +5,7 @@
 |---|---|---|
 | M0 Repo skeleton | done | 15 workspaces, 28 unit + 6 e2e tests, 7 CI jobs (6 security) |
 | M1 Demo vendor | done | 12-operation OpenAPI 3.1 API, 2 seeded orgs, 4 Carbon components, 16 stories; 117 unit + 16 e2e tests; 24 tenant-escape tests |
-| M1b Real upstreams | not started | |
+| M1b Real upstreams | done; the two "Done when" items that need M2/M3 are proposed to move there (awaiting approval) | Wazuh 5.0.0 + DefectDojo 3.6.100 in compose profile `real`, seeded (22 agents, 33 findings); both specs stored; registry limits with sources; real Wazuh: 101 × 429 without limiter, 0 with; 17 recordings for CI; 167 unit + 16 e2e (+2 local-only); 24 tenant-escape |
 | M2 Spec parser + neutral elements | not started | |
 | M3 Gateway | not started | |
 | M3b Manifest + render policies | not started | |
@@ -41,6 +41,16 @@ Record every deviation from this plan here: date, decision, reason.
 | 2026-12-17 | `demo-vendor-ui` also gets the TS 7 / TS 6-API side-by-side pair. | Storybook (and M4's react-docgen-typescript) need the TypeScript compiler API, which TS 7 lacks; without it prop tables are empty. |
 | 2026-12-17 | CI now runs `pnpm build` (front ends and Storybook); the ZAP baseline also covers `/openapi.json` and an authenticated route's 401 path. | Catch build breakage and keep DAST coverage in step with new routes. |
 | 2026-12-17 | Dev ports: gateway 4000, mcp-server 4100, demo-vendor-api 4200, studio 5173, demo-vendor-ui 5174, demo-customer 5175. | Fixed ports make e2e and docs predictable. |
+| 2026-12-17 | M1b runs **Wazuh 5.0.0** (latest release), not 4.x. | Current release; its API differs from 4.x (enrollment tokens, no `/active-response`, inventory moved to the indexer). |
+| 2026-12-17 | Wazuh runs **without the indexer and dashboard**: server API only. | The server API needs neither; they triple memory. Consequence: no alerts, vulnerabilities or inventory from Wazuh in the demo; Wazuh elements cover fleet management (agents, groups, restart, enrollment). Alerts stay with Halvard, findings with DefectDojo. |
+| 2026-12-17 | Wazuh has no containment action in 5.0; destructive verbs are agent delete and restart. | No `/active-response` endpoint exists in the 5.0 API. |
+| 2026-12-17 | One-shot init containers (`wazuh-init`, `dd-init`) generate every secret per install; DefectDojo images come from Docker Hub. | DefectDojo's own compose ships fixed secrets and defaults to a registry that logs pulls; Wazuh needs certs and a CA before it starts. |
+| 2026-12-17 | Rate-limit registry records `basis` (published or measured) and `scope`, adding `per-client-ip`. | Wazuh counts per client address, so all tenants behind one gateway share 300/min; DefectDojo publishes no API limit. |
+| 2026-12-17 | DefectDojo limit 500/min and 4 in flight, from a measurement (~17 req/s sustainable on 4 vCPU, halved). | No published limit to match; the limit protects the server. Per-deployment setting from M3. |
+| 2026-12-17 | Store Wazuh's spec verbatim (YAML) plus a PyYAML-derived JSON that Facet reads. | The YAML is not valid YAML 1.2 (121 errors in strict parsers); PyYAML, which Wazuh itself uses, accepts it. A test ties the JSON to the YAML's SHA-256. |
+| 2026-12-17 | CI tests M1b through stored specs and 17 sanitized recordings; the M1b Playwright test runs only with `FACET_REAL_TARGETS=1`. | The real tools are too heavy and stateful for CI (default stated after M1; not yet confirmed by the user). |
+| 2026-12-17 | `apps/real-targets/compose.yaml` is included from the root compose file; CI validates both with `config -q`. | One compose project; `docker compose --profile real up` works from the root. |
+| 2026-12-17 | No DefectDojo UI screenshots in `docs/shots/`. | They show DefectDojo's logo and branding; CLAUDE.md forbids a real vendor's branding in our content. M1b has no Facet UI to capture. |
 
 Goal: a POC that holds up in a 5-minute investor meeting **and** in a technical follow-up.
 Estimated effort: 26 to 32 working days, part-time friendly. Each milestone is shippable on its own.

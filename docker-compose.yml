@@ -2,6 +2,11 @@
 # Ports bind to 127.0.0.1 only. Real deployments must set their own secrets (see .env.example).
 name: facet
 
+# Optional real open-source upstreams (Wazuh, DefectDojo): `docker compose --profile real up -d`.
+# Not started by a plain `docker compose up`. See apps/real-targets/README.md.
+include:
+  - path: apps/real-targets/compose.yaml
+
 services:
   postgres:
     image: postgres:17-alpine

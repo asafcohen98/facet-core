@@ -4,6 +4,12 @@ title = "facet gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Documented local-only development defaults"
+description = "Documented local-only development defaults; upstream specs stored verbatim"
 regexes = ['''facet_local_dev''', '''hv_demo_[a-z_]+_local_only''']
-paths = ['''pnpm-lock\.yaml''']
+paths = [
+  '''pnpm-lock\.yaml''',
+  # Wazuh's published OpenAPI spec (verbatim, and its JSON derivation) contains documentation
+  # examples of agent keys and enrollment tokens (`example:` blocks), not credentials.
+  # Only these exact files; recordings stay scanned.
+  '''(^|/)specs/wazuh-5\.0\.0\.(yaml|json)$''',
+]

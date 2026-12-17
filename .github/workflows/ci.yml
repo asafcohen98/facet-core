@@ -40,8 +40,10 @@ jobs:
         run: pnpm test
       - name: Build (front ends and Storybook)
         run: pnpm build
-      - name: Validate docker compose
-        run: docker compose config -q
+      - name: Validate docker compose (default stack and the optional real upstreams)
+        run: |
+          docker compose config -q
+          docker compose --profile real --profile real-agents config -q
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
       - name: End-to-end tests

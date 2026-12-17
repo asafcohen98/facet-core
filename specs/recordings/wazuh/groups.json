@@ -1,0 +1,53 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/groups"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": {
+        "affected_items": [
+          {
+            "name": "atm-fleet",
+            "count": 5,
+            "mergedSum": "cd1959e12e1b46de25eb3a98947be391",
+            "configSum": "1dc8ea877ad2ec7f25d8a392c11a4a3e"
+          },
+          {
+            "name": "branch-kiosks",
+            "count": 3,
+            "mergedSum": "517e9646386a0334d64ec895ee88debf",
+            "configSum": "1dc8ea877ad2ec7f25d8a392c11a4a3e"
+          },
+          {
+            "name": "default",
+            "count": 22,
+            "mergedSum": "7b70f9d7a08271628f24cc7fbfc74145",
+            "configSum": "1dc8ea877ad2ec7f25d8a392c11a4a3e"
+          },
+          {
+            "name": "servers",
+            "count": 5,
+            "mergedSum": "86606e1e60fb87de7571a93f7dcdf267",
+            "configSum": "1dc8ea877ad2ec7f25d8a392c11a4a3e"
+          },
+          {
+            "name": "workstations",
+            "count": 9,
+            "mergedSum": "e4c746bfa4732c1b4d5cfd37b89ad04a",
+            "configSum": "1dc8ea877ad2ec7f25d8a392c11a4a3e"
+          }
+        ],
+        "total_affected_items": 5,
+        "total_failed_items": 0,
+        "failed_items": []
+      },
+      "message": "All selected groups information was returned",
+      "error": 0
+    }
+  }
+}

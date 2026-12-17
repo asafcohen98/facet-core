@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/agents/summary/status"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": {
+        "connection": {
+          "active": 2,
+          "disconnected": 0,
+          "never_connected": 20,
+          "pending": 0,
+          "total": 22
+        }
+      },
+      "error": 0
+    }
+  }
+}

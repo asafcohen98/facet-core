@@ -5,7 +5,8 @@
   "description": "Sessions, proxy, policy engine, approvals, hash-chained audit log",
   "type": "module",
   "exports": {
-    ".": "./src/server.ts"
+    ".": "./src/server.ts",
+    "./upstream": "./src/upstream/index.ts"
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",

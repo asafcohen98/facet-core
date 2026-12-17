@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/agents/summary/os"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "data": {
+        "affected_items": [
+          "amzn"
+        ],
+        "total_affected_items": 1,
+        "total_failed_items": 0,
+        "failed_items": []
+      },
+      "message": "Showing the operative system of all specified agents",
+      "error": 0
+    }
+  }
+}
