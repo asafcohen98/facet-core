@@ -7,11 +7,13 @@ TARGETS=(
   "http://127.0.0.1:4000/healthz"
   "http://127.0.0.1:4100/healthz"
   "http://127.0.0.1:4200/healthz"
+  "http://127.0.0.1:4200/openapi.json"
+  "http://127.0.0.1:4200/hosts"
 )
 mkdir -p zap-report && chmod 777 zap-report
 status=0
 for t in "${TARGETS[@]}"; do
-  name=$(echo "$t" | sed -E 's#https?://[^:]+:([0-9]+).*#\1#')
+  name=$(echo "$t" | sed -E 's#https?://[^:]+:([0-9]+)/?([^?]*).*#\1-\2#; s#[^A-Za-z0-9-]#_#g')
   echo "::group::ZAP baseline $t"
   docker run --rm --network host -v "$PWD/.zap:/zap/wrk/cfg:ro" -v "$PWD/zap-report:/zap/wrk:rw" \
     "$ZAP_IMAGE" zap-baseline.py -t "$t" -c cfg/rules.tsv -r "zap-$name.html" -I || status=$?

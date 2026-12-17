@@ -5,14 +5,23 @@
   "description": "Mock security vendor API (fictional Halvard Security)",
   "type": "module",
   "exports": {
-    ".": "./src/server.ts"
+    ".": "./src/server.ts",
+    "./seed": "./src/seed.ts",
+    "./auth": "./src/auth.ts"
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "spec:generate": "tsx scripts/generate-spec.ts"
   },
   "dependencies": {
+    "@fastify/etag": "6.2.2",
     "fastify": "5.12.10"
+  },
+  "devDependencies": {
+    "@seriousme/openapi-schema-validator": "2.12.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
   }
 }

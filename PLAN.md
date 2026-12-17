@@ -4,7 +4,7 @@
 | Milestone | Status | Notes |
 |---|---|---|
 | M0 Repo skeleton | done | 15 workspaces, 28 unit + 6 e2e tests, 7 CI jobs (6 security) |
-| M1 Demo vendor | not started | |
+| M1 Demo vendor | done | 12-operation OpenAPI 3.1 API, 2 seeded orgs, 4 Carbon components, 16 stories; 117 unit + 16 e2e tests; 24 tenant-escape tests |
 | M1b Real upstreams | not started | |
 | M2 Spec parser + neutral elements | not started | |
 | M3 Gateway | not started | |
@@ -32,6 +32,14 @@ Record every deviation from this plan here: date, decision, reason.
 | 2026-12-17 | `pnpm test` = unit tests (incl. tenant-escape); Playwright runs as `pnpm e2e`. Both run in CI. | e2e boots the whole stack; keeping it separate keeps `pnpm test` fast. |
 | 2026-12-17 | Redis 8 and Postgres 17 (alpine) in compose, ports bound to 127.0.0.1, Redis password required. Initial schema has `tenants.data_residency` and a `current_tenant()` RLS predicate. | "Data residency tag per tenant in the schema from the start." |
 | 2026-12-17 | No Turborepo: plain pnpm workspaces (`pnpm -r`) as the task runner. Revisit around M5. | Packages export TS source with no build step, so caching saves almost nothing yet. Turborepo's default remote cache (Vercel) would also conflict with self-hosting. Reconsider when wrapper/iframe bundles (M5) and images (M8) add real builds. |
+| 2026-12-17 | Halvard mock is multi-tenant: API keys belong to customer orgs (Acme Bank, Borealis Credit Union). Cross-org ids return 404. | Makes the tenant-escape suite meaningful from M1 and mirrors real vendor APIs, which Facet must never let one customer use to reach another. |
+| 2026-12-17 | Added a `users` resource (list, detail) to the Halvard API. | "Revoke sessions" needs a target; users also carry PII (email) that M3b and M7b need for masking rules. |
+| 2026-12-17 | Added a second hostile fixture, `alr_hostile01` (HTML/script payloads), next to the prompt-injection alert. | Gives M5, M6 and M8a a concrete XSS case, not only prompt injection. |
+| 2026-12-17 | `specs/halvard.json` is generated from the route table and schemas in code, not hand-written. A test fails on drift; the server serves the same document. | One source of truth: the spec can never describe a different API from the one running. |
+| 2026-12-17 | The mock adds per-key rate limits (600/min), ETags and `private` caching. | Realistic upstream behaviour that the gateway's caching and rate-limit work (M3, M8a) will be tested against. |
+| 2026-12-17 | Storybook 11 with CSF Factories; the vendor UI's `pnpm dev` is its Storybook on port 5174 (the M0 placeholder page was removed). Telemetry and crash reports off. | A component library's dev surface is its Storybook. Telemetry off keeps principle 6 (nothing leaves the machine). |
+| 2026-12-17 | `demo-vendor-ui` also gets the TS 7 / TS 6-API side-by-side pair. | Storybook (and M4's react-docgen-typescript) need the TypeScript compiler API, which TS 7 lacks; without it prop tables are empty. |
+| 2026-12-17 | CI now runs `pnpm build` (front ends and Storybook); the ZAP baseline also covers `/openapi.json` and an authenticated route's 401 path. | Catch build breakage and keep DAST coverage in step with new routes. |
 | 2026-12-17 | Dev ports: gateway 4000, mcp-server 4100, demo-vendor-api 4200, studio 5173, demo-vendor-ui 5174, demo-customer 5175. | Fixed ports make e2e and docs predictable. |
 
 Goal: a POC that holds up in a 5-minute investor meeting **and** in a technical follow-up.

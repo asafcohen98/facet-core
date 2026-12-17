@@ -3,7 +3,7 @@
 Method: STRIDE per component. Updated at the end of every milestone (CLAUDE.md, Security).
 Each mitigation names the milestone that delivers it and its state: **done**, **planned**, or **gap**.
 
-Last updated: M0 (repo skeleton), 2026-12-17.
+Last updated: M1 (demo vendor API and components), 2026-12-17.
 
 ## 1. What we protect
 
@@ -38,7 +38,7 @@ Last updated: M0 (repo skeleton), 2026-12-17.
 | **T**ampering | Client changes tenant id or element name in a request | Tenant id read only from the verified token, never from the request; every query scoped server-side | M3 | planned |
 | **T**ampering | Policy or audit rows edited in the database | Hash-chained audit with verify endpoint; policy versions signed and audited | M3, M3b | planned |
 | **R**epudiation | "I never approved that isolation" | Approvals signed by the approver identity; every allow/mask/deny/approve logged with rule id; chain export to SIEM | M3, M3b | planned |
-| **I**nformation disclosure | Cross-tenant read | Tenant-escape suite: every route must be public or have a cross-tenant case, enforced in CI | M0 (guard), M3+ (cases) | **done** (guard) |
+| **I**nformation disclosure | Cross-tenant read | Tenant-escape suite: every route must be public (with a written reason) or have a cross-tenant case; every non-public route must refuse unauthenticated calls. Enforced in CI | M0 (guard), M1 (upstream cases), M3+ (gateway cases) | **done** (guard), planned (gateway) |
 | **I**nformation disclosure | Upstream credentials in logs or responses | Envelope encryption per tenant behind KMS interface; redaction in logger; never serialised to clients | M3 | planned |
 | **I**nformation disclosure | Response headers leak, framing, MIME sniffing, caching of sensitive JSON | Baseline headers on every response (CSP `default-src 'none'`, nosniff, DENY, no-store, no-referrer, CORP, HSTS); ZAP baseline in CI | M0 | **done** |
 | **D**enial of service | Many embeds hammer one upstream | Per-upstream rate limits matching upstream limits, coalescing, short-TTL cache, circuit breaker, backpressure | M3, M1b, M8a | planned |
@@ -75,6 +75,29 @@ Last updated: M0 (repo skeleton), 2026-12-17.
 | **T**ampering | Model suggests a binding that maps a label to the wrong action | Labels come from the spec (principle 4); LLM output strict-JSON + zod; human approval below threshold | M4 | planned |
 | **T**ampering | Malicious spec change upstream silently widens exposure | Breaking or low-confidence changes open a review item; old version keeps serving | M4b | planned |
 
+### Upstream: Halvard mock (`apps/demo-vendor-api`)
+Not part of Facet, but it stands in for every real upstream, so it behaves like a well-built vendor API
+and the gateway is tested against those behaviours.
+
+| Threat | Example | Mitigation | Milestone | State |
+|---|---|---|---|---|
+| **S**poofing | Request without or with a guessed API key | Bearer key per org, compared in constant time per key; 401 with `WWW-Authenticate` | M1 | **done** |
+| **I**nformation disclosure | One customer org reads another's hosts, alerts, users | Org id comes only from the key; every store call takes it first; 12 routes × cross-org cases in the tenant-escape suite (lists, filters by B-only names, detail by id, actions) | M1 | **done** |
+| **I**nformation disclosure | Existence oracle: 409 on another org's isolated host | Cross-org ids always 404, tested with B records in the state where the action would succeed | M1 | **done** |
+| **I**nformation disclosure | API keys in logs | Logger redacts `authorization` and `cookie` | M1 | **done** |
+| **I**nformation disclosure | Shared caches store org data | `Cache-Control: private, no-cache` on org data; ETags differ per org | M1 | **done** |
+| **T**ampering | Caller mutates records it was handed | Store returns copies on every read; test proves it | M1 | **done** |
+| **T**ampering | Unknown fields or bad ids reach handlers | Schema validation on params, query and body; responses serialised to the schema (extra fields dropped) | M1 | **done** |
+| **D**enial of service | One org exhausts the API | 600 req/min per key, `429` + `Retry-After`; 1 MiB body limit | M1 | **done** |
+| **E**levation of privilege | Hostile text in alerts (HTML, prompt injection) | Returned only as JSON strings; fixtures `alr_inject01` and `alr_hostile01` exist so every downstream surface can prove it renders them inert | M1 (fixtures), M5, M6, M8a | **done** (fixtures) |
+
+### Vendor component library (`apps/demo-vendor-ui`)
+| Threat | Example | Mitigation | Milestone | State |
+|---|---|---|---|---|
+| **E**levation of privilege | Alert text rendered as markup | Components render text children only; unit test and Playwright test render the hostile fixtures and assert no `img`/`script`/`iframe`, no dialogs, no request to the exfil host | M1 | **done** |
+| **T**ampering | Destructive click by mistake | `ActionButton` supports a confirmation step; Facet's own approval policy (M3) is the real control | M1, M3 | partial |
+| **I**nformation disclosure | Dev tooling phones home | Storybook telemetry and crash reports disabled in config and on the CLI | M1 | **done** |
+
 ### Data stores (Postgres, Redis)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
@@ -94,7 +117,8 @@ Last updated: M0 (repo skeleton), 2026-12-17.
 | **T**ampering | Unknown components shipped | CycloneDX SBOM per build, kept 90 days | M0 | **done** |
 | **T**ampering | Tampered container image | Non-root distroless images signed with cosign | M8 | planned |
 
-## 4. Open risks (M0)
+## 4. Open risks
 - Docker images in `docker-compose.yml` are pinned by tag, not digest. Dependabot watches them. Digest pinning lands with the production compose in M8.
 - Servers share copy-pasted bootstrap code (headers, health probes). Acceptable for three stubs; extract once the gateway adds real middleware (M3) so headers cannot drift.
-- No authentication exists yet, so no authenticated route exists either; the tenant-escape guard makes the first one impossible to add without a cross-tenant test.
+- The Halvard mock's default API keys are public demo values. `main.ts` warns at boot when `HALVARD_API_KEYS` is unset; they must never be used outside local demos.
+- Rate limiting in the mock is per process (in memory). Fine for a mock; the gateway's own limits (M3) use Redis.

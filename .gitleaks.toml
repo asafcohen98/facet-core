@@ -5,5 +5,5 @@ useDefault = true
 
 [allowlist]
 description = "Documented local-only development defaults"
-regexes = ['''facet_local_dev''']
+regexes = ['''facet_local_dev''', '''hv_demo_[a-z_]+_local_only''']
 paths = ['''pnpm-lock\.yaml''']

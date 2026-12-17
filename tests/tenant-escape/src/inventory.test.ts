@@ -12,7 +12,7 @@ describe('route inventory guard', () => {
       });
       return app;
     });
-    expect(uncoveredRoutes(routes, new Set(['GET /healthz', 'HEAD /healthz']), new Set())).toEqual([
+    expect(uncoveredRoutes(routes, new Set(['GET /healthz']), new Set())).toEqual([
       'GET /hosts/:id',
       'HEAD /hosts/:id',
     ]);
@@ -20,5 +20,12 @@ describe('route inventory guard', () => {
 
   it('passes once the route has a case', () => {
     expect(uncoveredRoutes(['GET /hosts/:id'], new Set(), new Set(['GET /hosts/:id']))).toEqual([]);
+  });
+});
+
+describe('HEAD routes', () => {
+  it('are covered by their GET route', () => {
+    expect(uncoveredRoutes(['HEAD /hosts', 'GET /hosts'], new Set(), new Set(['GET /hosts']))).toEqual([]);
+    expect(uncoveredRoutes(['HEAD /healthz'], new Set(['GET /healthz']), new Set())).toEqual([]);
   });
 });

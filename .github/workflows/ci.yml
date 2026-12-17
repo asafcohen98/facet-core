@@ -38,6 +38,8 @@ jobs:
       - run: pnpm lint
       - name: Unit tests
         run: pnpm test
+      - name: Build (front ends and Storybook)
+        run: pnpm build
       - name: Validate docker compose
         run: docker compose config -q
       - name: Install Playwright browser

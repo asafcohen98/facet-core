@@ -19,9 +19,9 @@ pnpm e2e          # Playwright end-to-end; boots `pnpm dev` itself
 |---|---|
 | Gateway | http://127.0.0.1:4000/healthz |
 | MCP server | http://127.0.0.1:4100/healthz |
-| Demo vendor API (Halvard) | http://127.0.0.1:4200/healthz |
+| Demo vendor API (Halvard) | http://127.0.0.1:4200/openapi.json (key: `Bearer hv_demo_acme_bank_local_only`) |
 | Studio | http://127.0.0.1:5173 |
-| Demo vendor UI | http://127.0.0.1:5174 |
+| Demo vendor UI (Storybook) | http://127.0.0.1:5174 |
 | Demo customer | http://127.0.0.1:5175 |
 
 ## Security checks (also run in CI on every push)

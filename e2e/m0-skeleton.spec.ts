@@ -22,10 +22,11 @@ test('studio renders', async ({ page }) => {
   await page.screenshot({ path: 'docs/shots/m0-studio.png', fullPage: true });
 });
 
-test('demo vendor UI renders', async ({ page }) => {
-  await page.goto('http://127.0.0.1:5174/');
-  await expect(page.getByRole('heading', { name: 'Halvard Security UI' })).toBeVisible();
-  await expect(page.getByTestId('component-catalog').getByRole('listitem')).toHaveCount(4);
+test('demo vendor UI (Storybook) is up', async ({ request }) => {
+  // Since M1 the vendor UI's dev server is its Storybook; M1's spec checks the components.
+  const res = await request.get('http://127.0.0.1:5174/index.json');
+  expect(res.ok()).toBe(true);
+  expect(Object.keys((await res.json()).entries).length).toBeGreaterThan(0);
 });
 
 test('demo customer renders', async ({ page }) => {
