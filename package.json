@@ -24,7 +24,10 @@
     "security:semgrep-test": "semgrep --test .semgrep/rules",
     "start:servers": "pnpm --parallel --filter @facet/gateway --filter @facet/mcp-server --filter @facet-app/demo-vendor-api run start",
     "security:dast": "bash scripts/dast-baseline.sh",
-    "manifests:draft": "tsx packages/runtime/scripts/draft-manifests.ts"
+    "manifests:draft": "tsx packages/runtime/scripts/draft-manifests.ts",
+    "contracts:extract": "tsx packages/contracts/scripts/extract.ts",
+    "mapping:generate": "tsx packages/mapper/scripts/generate.ts",
+    "mapping:eval": "tsx packages/mapper/scripts/eval.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

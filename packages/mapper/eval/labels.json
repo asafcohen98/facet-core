@@ -1,0 +1,78 @@
+{
+  "$comment": "Hand-labelled ground truth for the mapper evaluation. Halvard pairs come from apps/demo-vendor-ui/README.md. The Wazuh pair is held out: it was labelled before the heuristics were tuned and is never used to tune them. `unbound` lists targets/events that must stay unbound; binding them counts as a false positive. `sources` lists every acceptable source for a target.",
+  "cases": [
+    {
+      "id": "halvard.hosts→HostsTable",
+      "spec": "specs/halvard.json",
+      "resource": "hosts",
+      "component": "HostsTable",
+      "split": "tune",
+      "bindings": [
+        { "target": "rows[].id", "sources": ["id"] },
+        { "target": "rows[].name", "sources": ["hostname"] },
+        { "target": "rows[].platform", "sources": ["os"] },
+        { "target": "rows[].assignee", "sources": ["owner"] },
+        { "target": "rows[].risk", "sources": ["risk_score"] },
+        { "target": "rows[].address", "sources": ["ip"] },
+        { "target": "rows[].state", "sources": ["status"], "enum": { "online": "active", "isolated": "contained" } },
+        { "target": "rows[].lastCheckIn", "sources": ["last_seen"] }
+      ],
+      "events": [
+        { "event": "onContain", "action": "isolateHost" },
+        { "event": "onRelease", "action": "releaseHost" }
+      ],
+      "unbound": []
+    },
+    {
+      "id": "halvard.alerts→AlertFeed",
+      "spec": "specs/halvard.json",
+      "resource": "alerts",
+      "component": "AlertFeed",
+      "split": "tune",
+      "bindings": [
+        { "target": "items[].key", "sources": ["id"] },
+        { "target": "items[].level", "sources": ["severity"], "enum": { "critical": "sev1", "high": "sev2", "medium": "sev3", "low": "sev4", "informational": "sev5" } },
+        { "target": "items[].heading", "sources": ["title"] },
+        { "target": "items[].mitreId", "sources": ["technique"] },
+        { "target": "items[].asset", "sources": ["hostname"] },
+        { "target": "items[].raisedAt", "sources": ["created_at"] },
+        { "target": "items[].summary", "sources": ["description"] },
+        { "target": "items[].open", "sources": ["status"], "enum": { "open": true, "resolved": false } }
+      ],
+      "events": [
+        { "event": "onAcknowledge", "action": "resolveAlert" }
+      ],
+      "unbound": []
+    },
+    {
+      "id": "halvard.hosts→RiskCard",
+      "spec": "specs/halvard.json",
+      "resource": "hosts",
+      "component": "RiskCard",
+      "split": "tune",
+      "bindings": [
+        { "target": "name", "sources": ["hostname"] },
+        { "target": "score", "sources": ["risk_score"] },
+        { "target": "caption", "sources": ["os"] }
+      ],
+      "events": [],
+      "unbound": ["trend", "onInvestigate"]
+    },
+    {
+      "id": "wazuh.agents→HostsTable",
+      "spec": "specs/wazuh-5.0.0.json",
+      "resource": "agents",
+      "component": "HostsTable",
+      "split": "held-out",
+      "bindings": [
+        { "target": "rows[].id", "sources": ["id"] },
+        { "target": "rows[].name", "sources": ["name"] },
+        { "target": "rows[].platform", "sources": ["os.name", "os.platform"] },
+        { "target": "rows[].address", "sources": ["ip"] },
+        { "target": "rows[].lastCheckIn", "sources": ["lastKeepAlive"] }
+      ],
+      "events": [],
+      "unbound": ["rows[].assignee", "rows[].risk", "rows[].state", "onContain", "onRelease"]
+    }
+  ]
+}

@@ -11,6 +11,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@facet-app/demo-vendor-ui": "workspace:*",
+    "@facet/runtime": "workspace:*",
     "@facet/spec-parser": "workspace:*",
     "@facet/tokens": "workspace:*",
     "@facet/ui": "workspace:*",

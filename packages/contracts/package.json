@@ -9,5 +9,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "react-docgen-typescript": "2.4.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

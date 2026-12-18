@@ -1,5 +1,3 @@
-/** Extract component contracts (props, events) from TS / react-docgen / Storybook. Implemented in a later milestone; see PLAN.md. */
-export const packageInfo = {
-  name: '@facet/contracts',
-  milestone: 'M0',
-} as const;
+export * from './types';
+export { extractContracts, type ExtractOptions } from './extract';
+export { mergeArgTypes, type ArgType, type ArgTypes } from './storybook';

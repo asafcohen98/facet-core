@@ -123,7 +123,10 @@ test('every decision is in the audit log with the rule that made it', async ({ p
   expect(borealis.filter((e) => e.action === 'read' && e.actor.id === 'bea.soc-lead' && e.target.element === 'halvard.hosts').at(-1)).toMatchObject({ rule: ref('standard-plan-rows') });
   expect(acme.some((e) => e.actor.id === 'bea.soc-lead')).toBe(false);
 
-  // What a SOC lead sees in the gallery's audit panel.
+  // What a SOC lead sees in the gallery's audit panel. The panel shows the latest renders only, and other
+  // tests render in parallel: render Max's view once more right before looking.
+  const maxToken = await session(request, 'partner');
+  expect((await request.get(`${GATEWAY}/v1/elements/halvard.hosts`, { headers: { authorization: `Bearer ${maxToken}` } })).status()).toBe(200);
   await open(page, 'soc-lead');
   const audit = page.getByTestId('audit');
   await audit.getByTestId('audit-filter').getByText('Renders').click();

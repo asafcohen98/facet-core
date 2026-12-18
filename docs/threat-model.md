@@ -3,7 +3,7 @@
 Method: STRIDE per component. Updated at the end of every milestone (CLAUDE.md, Security).
 Each mitigation names the milestone that delivers it and its state: **done**, **planned**, or **gap**.
 
-Last updated: M3 (gateway: sessions, proxy, policy, approvals, audit), 2026-12-17.
+Last updated: M4 (component contracts, mapper with a build-time model stage, runtime binding), 2026-12-18.
 
 ## 1. What we protect
 
@@ -81,8 +81,11 @@ Last updated: M3 (gateway: sessions, proxy, policy, approvals, audit), 2026-12-1
 ### Mapper and sync (`packages/mapper`, `packages/sync`)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
-| **I**nformation disclosure | Customer data sent to the LLM | Schema-only input; test that fails if any response data reaches the model client | M4 | planned |
-| **T**ampering | Model suggests a binding that maps a label to the wrong action | Labels come from the spec (principle 4); LLM output strict-JSON + zod; human approval below threshold | M4 | planned |
+| **I**nformation disclosure | Customer data sent to the LLM | The mapper has no input for data: it reads the parsed spec and `contracts.json` only. `schemaOnly()` copies an allowlist of keys (path, type, format, enum, required, description), so spec `examples` and `default` values never cross. The model runs only at build time (`mapping:generate --model`), only for low-confidence or unbound targets, never in the runtime or gateway (the runtime depends on the mapping's zod schema, not on `@facet/mapper`). Tests: every value in the seeded Halvard data (3,461 distinct values: hostnames, IPs, emails, ids, alert text, the prompt-injection alert included) is absent from every request; a canary in `examples`/`default` never reaches the request; requests carry only allowlisted field keys | M4 | **done** |
+| **T**ampering | Model suggests a binding that maps a label to the wrong action, or invents a field | Labels come from the spec (principle 4). The answer is structured output validated by zod, then re-checked: open targets only, existing fields only, compatible types only, enum maps must cover every source value with real target values, item actions only. Model confidence is capped at 0.9 and every binding below 0.6 is flagged for human review. Tests for each rejection | M4 | **done** (human review UI: M7) |
+| **T**ampering / **E**oP | Prompt injection in vendor spec descriptions steers the model | Descriptions are the vendor's own documentation (its spec), sent inside a delimited block with an instruction to treat them as data; whatever the model answers can only pick among existing fields and actions (validation above) and is reviewed by a person before approval | M4 | **done** (bounded) |
+| **I**nformation disclosure | A binding routes a secret field into a visible prop | Fields the parser flags `sensitive` (writeOnly, `format: password`, secret-like names) are never candidates, in stage 1 or stage 2. The gateway's manifest projection still decides what data leaves (M3b) | M4 | **done** |
+| **T**ampering | A crafted mapping.json reads prototype keys or injects markup | The runtime parses mapping.json with a strict zod schema (paths are plain dotted identifiers), reads own properties only, passes scalars only (objects become empty), and unknown enum values render empty instead of guessed. Components render text as text | M4 | **done** |
 | **T**ampering | Malicious spec change upstream silently widens exposure | Breaking or low-confidence changes open a review item; old version keeps serving | M4b | planned |
 
 ### Upstream: Halvard mock (`apps/demo-vendor-api`)
@@ -170,6 +173,8 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 - The Studio's dev "vendor backend" (`apps/studio/vendor-backend.ts`) holds the demo vendor key in the Vite process. Development only; a real vendor runs this exchange on its own server.
 - Audit chain head is not anchored outside the database. Someone with database admin rights could rewrite a whole tenant chain and recompute every hash. Plan: sign each head with the gateway key and ship heads to the SIEM export (M8a).
 - Every proxied read and every render is an audited decision, so audit volume grows with page views (about 10 to 15 entries per gallery load since M3b). Fine for the POC; M8a needs sampling or batching for reads and a retention policy.
+- The mapper's evaluation set is small (4 resource→component pairs, 27 labelled bindings), and the stage-1 vocabulary (a short synonym list) was written while looking at the Halvard labels; the held-out Wazuh pair was labelled before tuning, but its field list had been seen. 100% on this set does not predict 100% elsewhere. Every binding is still reviewed by a person before approval (M7), and M4b re-runs the mapper on changes.
+- Stage 2 (the model) has not been measured: this environment has no model credentials. CI runs stage 1 and its ablations; `FACET_EVAL_MODEL=1 pnpm mapping:eval` measures stage 2 where credentials exist.
 - Wazuh (`jwt-login`) credentials are not supported by the gateway yet: calls fail closed with `unsupported_auth`. Login exchange and token caching arrive with the first Wazuh element.
 - The approval signature is made by the gateway's key on the approver's behalf, not by the approver's own key. It proves the gateway saw that approver decide; approver-held keys (WebAuthn) are a later option.
 - Development keys live in `.facet/` (mode 0600, gitignored). A local gitleaks `dir` scan flags the signing key there; CI scans git history, which never contains it.

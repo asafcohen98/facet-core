@@ -38,6 +38,13 @@ jobs:
         run: pnpm db:up
       - run: pnpm typecheck
       - run: pnpm lint
+      - name: Mapper evaluation (precision and recall per stage; fails under 80%)
+        run: pnpm mapping:eval --verbose
+      - name: Contracts and mapping are up to date
+        run: |
+          pnpm contracts:extract apps/demo-vendor-ui config/components/halvard/contracts.json
+          pnpm mapping:generate specs/halvard.json config/components/halvard/contracts.json config/mappings/halvard/mapping.json hosts:HostsTable alerts:AlertFeed hosts:RiskCard
+          git diff --exit-code config/components config/mappings
       - name: Unit tests (including the gateway stores against real Postgres and Redis)
         run: pnpm test
         env:

@@ -1,7 +1,16 @@
 # @facet/runtime
 
 Element core. Today: the **element manifest**, the single source of truth that the gateway, the elements, Studio and
-the MCP server read. Fetching, binding with `mapping.json` and wrappers arrive in M5.
+the MCP server read, and **binding** records to component props with an approved `mapping.json` (M4).
+Fetching through the gateway and wrappers arrive in M5.
+
+## Binding (`src/bind.ts`)
+
+`parseMapping(json)` validates mapping.json with a strict zod schema. `bindList(records, mapping)` returns
+`{ [dataProp]: items }` for list components; `bindRecord(record, mapping)` returns props for one record.
+Deterministic only: the runtime depends on the mapping's schema, not on `@facet/mapper`, so no model code
+can reach an element bundle. Paths read own properties only; only scalars reach props; an enum value the
+mapping does not know, or a date that does not parse, becomes empty rather than guessed.
 
 ## The manifest (`src/manifest.ts`)
 

@@ -4,6 +4,13 @@ Vendor console.
 
 Dev: http://127.0.0.1:5173
 
+## Mapping preview (M4)
+<http://127.0.0.1:5173/mapping> shows what the mapper proposed for Halvard (`config/mappings/halvard/mapping.json`):
+each binding in business words with its conversion, confidence and a "Review" flag below 0.6, next to the
+vendor's own Carbon components rendering live Halvard data read through the gateway (as Sam, SOC lead).
+There is no Halvard-specific glue on the page. Carbon's CSS loads only on this route. Approving or changing
+bindings is the Studio's job in M7.
+
 ## Element gallery
 `pnpm db:up && pnpm dev`, then open <http://127.0.0.1:5173/gallery>. Every element on the page is generated from
 `specs/halvard.json`. Switch the look with `?tokens=facet` or `?tokens=halvard` (or the switch on the page); no

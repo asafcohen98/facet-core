@@ -1,5 +1,5 @@
 import '@mantine/core/styles.css';
-import { StrictMode, useState } from 'react';
+import { StrictMode, Suspense, lazy, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MantineProvider } from '@mantine/core';
 import { tokenSets } from '@facet/tokens';
@@ -8,12 +8,20 @@ import { App } from './App';
 import { Gallery } from './gallery/Gallery';
 import { PERSONAS, type Persona } from './gallery/gateway';
 
+// Loaded only on /mapping, so the vendor's Carbon CSS never reaches other Studio pages.
+const MappingPreview = lazy(() => import('./mapping/MappingPreview').then((m) => ({ default: m.MappingPreview })));
+
 const container = document.getElementById('root');
 if (!container) throw new Error('#root not found');
 
 type TokenSetName = keyof typeof tokenSets;
 const names = Object.keys(tokenSets) as TokenSetName[];
 const isName = (v: string | null): v is TokenSetName => v !== null && (names as string[]).includes(v);
+
+function pinnedNow(): { now?: number } {
+  const pinned = Number(new URLSearchParams(window.location.search).get('now'));
+  return Number.isFinite(pinned) && pinned > 0 ? { now: pinned } : {};
+}
 
 function GalleryRoute() {
   const params = new URLSearchParams(window.location.search);
@@ -49,6 +57,12 @@ createRoot(container).render(
   <StrictMode>
     {window.location.pathname.startsWith('/gallery') ? (
       <GalleryRoute />
+    ) : window.location.pathname.startsWith('/mapping') ? (
+      <MantineProvider defaultColorScheme="light">
+        <Suspense fallback={null}>
+          <MappingPreview {...pinnedNow()} />
+        </Suspense>
+      </MantineProvider>
     ) : (
       <MantineProvider defaultColorScheme="light">
         <App />

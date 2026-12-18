@@ -28,6 +28,7 @@
     "vite": "8.4.4"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
   }
 }

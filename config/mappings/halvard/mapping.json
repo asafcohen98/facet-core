@@ -1,0 +1,367 @@
+{
+  "version": 1,
+  "spec": {
+    "title": "Halvard Security API",
+    "version": "1.0.0"
+  },
+  "library": {
+    "name": "@facet-app/demo-vendor-ui",
+    "version": "0.0.0"
+  },
+  "mappings": [
+    {
+      "resource": "hosts",
+      "component": "HostsTable",
+      "mode": "list",
+      "dataProp": "rows",
+      "bindings": [
+        {
+          "target": "rows[].id",
+          "source": "id",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.47",
+            "text → text",
+            "runner-up 0.04"
+          ]
+        },
+        {
+          "target": "rows[].name",
+          "source": "hostname",
+          "confidence": 0.99,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.43",
+            "text → text"
+          ]
+        },
+        {
+          "target": "rows[].platform",
+          "source": "os",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.56",
+            "text → text"
+          ]
+        },
+        {
+          "target": "rows[].assignee",
+          "source": "owner",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.71",
+            "text → text",
+            "runner-up 0.05"
+          ]
+        },
+        {
+          "target": "rows[].risk",
+          "source": "risk_score",
+          "confidence": 0.99,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.43",
+            "number → number"
+          ]
+        },
+        {
+          "target": "rows[].address",
+          "source": "ip",
+          "confidence": 0.99,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.31",
+            "text → text",
+            "runner-up 0.07"
+          ]
+        },
+        {
+          "target": "rows[].state",
+          "source": "status",
+          "transform": {
+            "kind": "enum",
+            "map": {
+              "isolated": "contained",
+              "online": "active"
+            }
+          },
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.31",
+            "enum map: isolated→contained (documented), online→active (only value left)"
+          ]
+        },
+        {
+          "target": "rows[].lastCheckIn",
+          "source": "last_seen",
+          "transform": {
+            "kind": "date",
+            "to": "iso8601"
+          },
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.61",
+            "date → time prop",
+            "runner-up 0.03"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "event": "onContain",
+          "action": "isolateHost",
+          "args": [
+            {
+              "param": "id",
+              "source": "id"
+            }
+          ],
+          "confidence": 0.86,
+          "stage": "heuristic",
+          "reasons": [
+            "verb 0.7",
+            "description 0.13"
+          ]
+        },
+        {
+          "event": "onRelease",
+          "action": "releaseHost",
+          "args": [
+            {
+              "param": "id",
+              "source": "id"
+            }
+          ],
+          "confidence": 0.76,
+          "stage": "heuristic",
+          "reasons": [
+            "verb 1",
+            "description 0.19"
+          ]
+        }
+      ],
+      "unbound": {
+        "targets": [],
+        "events": []
+      },
+      "review": []
+    },
+    {
+      "resource": "alerts",
+      "component": "AlertFeed",
+      "mode": "list",
+      "dataProp": "items",
+      "bindings": [
+        {
+          "target": "items[].key",
+          "source": "id",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.4",
+            "text → text",
+            "runner-up 0.06"
+          ]
+        },
+        {
+          "target": "items[].level",
+          "source": "severity",
+          "transform": {
+            "kind": "enum",
+            "map": {
+              "informational": "sev5",
+              "critical": "sev1",
+              "high": "sev2",
+              "medium": "sev3",
+              "low": "sev4"
+            }
+          },
+          "confidence": 0.85,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.15",
+            "enum map: informational→sev5 (documented), critical→sev1 (same position), high→sev2 (same position), medium→sev3 (same position), low→sev4 (same position)"
+          ]
+        },
+        {
+          "target": "items[].heading",
+          "source": "title",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.75",
+            "text → text",
+            "runner-up 0.05"
+          ]
+        },
+        {
+          "target": "items[].mitreId",
+          "source": "technique",
+          "confidence": 0.83,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.75",
+            "text → text",
+            "runner-up 0.41"
+          ]
+        },
+        {
+          "target": "items[].asset",
+          "source": "hostname",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.6",
+            "text → text",
+            "runner-up 0.06"
+          ]
+        },
+        {
+          "target": "items[].raisedAt",
+          "source": "created_at",
+          "transform": {
+            "kind": "date",
+            "to": "iso8601"
+          },
+          "confidence": 0.92,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.5",
+            "date → time prop",
+            "runner-up 0.3"
+          ]
+        },
+        {
+          "target": "items[].summary",
+          "source": "description",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.16",
+            "text → text"
+          ]
+        },
+        {
+          "target": "items[].open",
+          "source": "status",
+          "transform": {
+            "kind": "enum",
+            "map": {
+              "open": true,
+              "resolved": false
+            }
+          },
+          "confidence": 0.92,
+          "stage": "heuristic",
+          "reasons": [
+            "name 1",
+            "description 0.12",
+            "enum → boolean: open→true, others→false (value named like the prop)"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "event": "onAcknowledge",
+          "action": "resolveAlert",
+          "args": [
+            {
+              "param": "key",
+              "source": "id"
+            }
+          ],
+          "confidence": 0.55,
+          "stage": "heuristic",
+          "reasons": [
+            "verb 0",
+            "description 0.05",
+            "only item action on this resource"
+          ]
+        }
+      ],
+      "unbound": {
+        "targets": [],
+        "events": []
+      },
+      "review": [
+        "onAcknowledge"
+      ]
+    },
+    {
+      "resource": "hosts",
+      "component": "RiskCard",
+      "mode": "record",
+      "bindings": [
+        {
+          "target": "name",
+          "source": "hostname",
+          "confidence": 0.8,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.24",
+            "text → text",
+            "runner-up 0.11"
+          ]
+        },
+        {
+          "target": "score",
+          "source": "risk_score",
+          "confidence": 1,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0.67",
+            "description 0.63",
+            "number → number"
+          ]
+        },
+        {
+          "target": "caption",
+          "source": "os",
+          "confidence": 0.37,
+          "stage": "heuristic",
+          "reasons": [
+            "name 0",
+            "description 0.41",
+            "text → text"
+          ]
+        }
+      ],
+      "events": [],
+      "unbound": {
+        "targets": [
+          {
+            "target": "trend",
+            "required": false
+          }
+        ],
+        "events": [
+          "onInvestigate"
+        ]
+      },
+      "review": [
+        "caption"
+      ]
+    }
+  ]
+}
