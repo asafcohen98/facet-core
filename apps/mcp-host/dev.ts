@@ -6,8 +6,12 @@ import { createServer, type Plugin } from 'vite';
 
 const HOST_PORT = Number(process.env.FACET_MCP_HOST_PORT ?? 5177);
 const SANDBOX_PORT = Number(process.env.FACET_MCP_SANDBOX_PORT ?? 5178);
-const HOST = `http://127.0.0.1:${String(HOST_PORT)}`;
-const SANDBOX = `http://127.0.0.1:${String(SANDBOX_PORT)}`;
+/** Where the two servers listen, and the origins a browser reaches them at (they differ behind a preview's public URLs). */
+const LISTEN = process.env.FACET_MCP_HOST_LISTEN ?? '127.0.0.1';
+const HOST = process.env.FACET_MCP_HOST_ORIGIN ?? `http://127.0.0.1:${String(HOST_PORT)}`;
+const SANDBOX = process.env.FACET_MCP_SANDBOX_ORIGIN ?? `http://127.0.0.1:${String(SANDBOX_PORT)}`;
+/** Extra Host headers Vite accepts (a preview's public hostnames, e.g. `.vercel.run`). */
+const ALLOWED_HOSTS = process.env.FACET_ALLOWED_HOSTS?.split(',').filter(Boolean) ?? [];
 const MCP = process.env.FACET_MCP_URL ?? `http://127.0.0.1:${process.env.MCP_SERVER_PORT ?? '4100'}/mcp`;
 const PROXY = process.env.FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
 /** The console embeds this host in its harness. */
@@ -58,17 +62,18 @@ const host = await createServer({
   configFile: false,
   root: here('.'),
   plugins: [headers(hostCsp)],
-  server: { host: '127.0.0.1', port: HOST_PORT, strictPort: true, hmr: false },
+  server: { host: LISTEN, port: HOST_PORT, strictPort: true, hmr: false, allowedHosts: ALLOWED_HOSTS },
   define: {
     'import.meta.env.VITE_FACET_MCP_URL': JSON.stringify(MCP),
     'import.meta.env.VITE_FACET_MCP_SANDBOX_URL': JSON.stringify(`${SANDBOX}/`),
+    'import.meta.env.VITE_FACET_PROXY_URL': JSON.stringify(PROXY),
   },
 });
 const sandbox = await createServer({
   configFile: false,
   root: here('sandbox'),
   plugins: [headers(sandboxCsp)],
-  server: { host: '127.0.0.1', port: SANDBOX_PORT, strictPort: true, hmr: false, fs: { allow: [here('.')] } },
+  server: { host: LISTEN, port: SANDBOX_PORT, strictPort: true, hmr: false, allowedHosts: ALLOWED_HOSTS, fs: { allow: [here('.')] } },
   define: { 'import.meta.env.VITE_FACET_MCP_HOST_ORIGINS': JSON.stringify(HOST) },
 });
 await host.listen();
