@@ -202,12 +202,12 @@ export function App() {
                 {approvals.length === 0 && <p className="text-muted-foreground text-sm">None.</p>}
                 {approvals.map((a) => (
                   <div key={a.id} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm">
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-medium">{a.label} ${String(a.input.amount)} · {a.recordId}</div>
                       <div className="text-muted-foreground">by {a.requestedBy.userId} · {a.reason}</div>
                     </div>
                     {a.status === 'pending'
-                      ? <Button size="sm" onClick={() => token !== undefined && void api.decide(token, a.id, 'approve').then((o) => { setAttack({ name: 'Approve', status: 200, outcome: o }); void render(); })} data-testid="approve">Approve</Button>
+                      ? <Button size="sm" className="shrink-0" onClick={() => token !== undefined && void api.decide(token, a.id, 'approve').then((o) => { setAttack({ name: 'Approve', status: 200, outcome: o }); void render(); })} data-testid="approve">Approve</Button>
                       : <Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge>}
                   </div>
                 ))}
