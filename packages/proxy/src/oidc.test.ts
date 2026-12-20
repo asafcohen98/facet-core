@@ -1,0 +1,80 @@
+// The proxy in production mode: tokens from a real OIDC IdP (served locally over HTTP), no demo routes.
+import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { SignJWT, exportJWK, generateKeyPair, type CryptoKey, type JWK } from 'jose';
+import { DEMO_FLAGS, DEMO_PERMISSIONS, createMockBilling, createMockFlags, createOidcAuth } from '@facet/adapters';
+import type { UiView } from '@facet/contract';
+import { createEngine, createMemoryStore, generatePem, loadSigningKeys } from '@facet/engine';
+import { loadManifest } from '@facet/manifest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { oidcOptionsFromEnv, parsePermissions } from './config';
+import { buildProxy } from './index';
+
+const manifest = loadManifest(readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8'));
+const AUD = 'cordon';
+let idp: Server;
+let issuer: string;
+let key: { privateKey: CryptoKey; jwk: JWK };
+let app: Awaited<ReturnType<typeof buildProxy>>;
+
+beforeAll(async () => {
+  const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
+  key = { privateKey, jwk: { ...(await exportJWK(publicKey)), kid: 'idp-1', alg: 'ES256' } };
+  idp = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(req.url === '/keys' ? JSON.stringify({ keys: [key.jwk] }) : JSON.stringify({ issuer, jwks_uri: `${issuer}/keys` }));
+  });
+  await new Promise<void>((r) => idp.listen(0, '127.0.0.1', r));
+  issuer = `http://127.0.0.1:${String((idp.address() as AddressInfo).port)}`;
+  const { privatePem, publicPem } = generatePem();
+  const engine = createEngine({
+    manifest,
+    auth: await createOidcAuth({ issuer, audience: AUD, allowInsecure: true, claims: { tenant: 'org_id', roles: 'groups' }, permissions: DEMO_PERMISSIONS }),
+    flags: createMockFlags(DEMO_FLAGS),
+    backend: createMockBilling(),
+    keys: await loadSigningKeys(privatePem, publicPem),
+    store: createMemoryStore(),
+  });
+  app = await buildProxy({ engine });
+});
+afterAll(() => new Promise<void>((r) => idp.close(() => r())));
+
+const tokenFor = (sub: string, org: string, groups: string[], iss = issuer) =>
+  new SignJWT({ org_id: org, groups }).setProtectedHeader({ alg: 'ES256', kid: 'idp-1' }).setIssuer(iss).setAudience(AUD).setSubject(sub).setIssuedAt().setExpirationTime('5m').sign(key.privateKey);
+const render = (token: string) => app.inject({ method: 'POST', url: '/v1/render', headers: { authorization: `Bearer ${token}` }, payload: { widget: 'invoices', params: { customer: 'ACME-114' } } });
+
+describe('proxy with the company’s OIDC IdP', () => {
+  it('renders per the roles in the IdP token, and runs an action on its capability', async () => {
+    const support = await tokenFor('00u-support', 'orbitly', ['support']);
+    const view = (await render(support)).json() as { payload: UiView };
+    expect(view.payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
+    const cap = view.payload.rows.find((r) => r.values.number === 'ORB-1002')!.actions[0]!.capability;
+    const act = await app.inject({ method: 'POST', url: '/v1/actions', headers: { authorization: `Bearer ${support}` }, payload: { capability: cap, input: { amount: 20 } } });
+    expect(act.json()).toMatchObject({ outcome: 'executed' });
+
+    const viewer = (await render(await tokenFor('00u-viewer', 'orbitly', ['viewer']))).json() as { payload: UiView };
+    expect(viewer.payload.rows[0]!.values.contact_email).toBe('••••••');
+  });
+
+  it('refuses a token from another issuer, and has no demo routes', async () => {
+    expect((await render(await tokenFor('00u-x', 'orbitly', ['support'], 'https://evil.example'))).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@orbitly' } })).statusCode).toBe(404);
+  });
+});
+
+describe('configuration from the environment', () => {
+  it('reads the OIDC settings and the role → permission file', () => {
+    const o = oidcOptionsFromEnv({
+      FACET_OIDC_ISSUER: 'https://acme.okta.com/oauth2/default', FACET_OIDC_AUDIENCE: 'api://cordon', FACET_OIDC_PERMISSIONS: '/etc/cordon/permissions.json',
+      FACET_OIDC_TENANT_CLAIM: 'org_id', FACET_OIDC_ROLES_CLAIM: 'groups', FACET_OIDC_ATTRIBUTES: 'department, region',
+    }, () => '{"support":["invoices:read"]}');
+    expect(o).toMatchObject({ issuer: 'https://acme.okta.com/oauth2/default', audience: 'api://cordon', permissions: { support: ['invoices:read'] }, claims: { tenant: 'org_id', roles: 'groups', attributes: ['department', 'region'] }, allowInsecure: false });
+  });
+
+  it('names what is missing or malformed', () => {
+    expect(() => oidcOptionsFromEnv({ FACET_OIDC_AUDIENCE: 'x', FACET_OIDC_PERMISSIONS: 'p' }, () => '{}')).toThrow('FACET_OIDC_ISSUER is required');
+    expect(() => parsePermissions('{"support":"invoices:read"}')).toThrow('permissions.support');
+  });
+});

@@ -31,3 +31,13 @@ writes that file when you flip a flag (flagd picks the change up within a few se
 Tenants Orbitly and Kestrel Labs; roles Viewer, Support, Finance Manager; refunds over $500 need a
 finance manager; a third refund for a customer within 24 hours goes to approval by the backend's own
 velocity check. See the demo script in [PLAN.md](PLAN.md).
+
+The Manifest tab edits the mapping manifest live: who sees which field, rule decisions and thresholds,
+or the YAML itself. The proxy applies a valid change to the next render and action and records it,
+with the full text, in each tenant's audit chain.
+
+## Your own stack
+`FACET_AUTH=oidc` connects the proxy to your IdP (Okta, Auth0, Entra ID, Keycloak or any OpenID Connect
+provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come
+from your flagd file or service through OpenFeature, and business operations from your REST API
+(`BILLING_URL`, mapped in `packages/adapters/src/mock/stack.ts` for the demo).

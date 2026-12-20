@@ -1,10 +1,15 @@
-// Runs Facet's proxy for the demo: the demo company's mocked IdP/policy engine, OpenFeature backed by a
-// flagd flag file, and the billing backend's real REST endpoints (apps/billing-api).
+// Runs Cordon's proxy. FACET_AUTH=demo (the default) runs the live demo: the demo company's mocked IdP and
+// policy engine, OpenFeature backed by a flagd flag file it writes, and the /demo routes the console uses.
+// FACET_AUTH=oidc connects to the company's own IdP (see docs/connect-your-idp.md): no demo routes, and
+// the flag file (or a flagd service) is the company's.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
-import { BILLING_REST_OPS, DEMO_FLAGS, createOpenFeatureFlags, createRestBackend } from '@facet/adapters';
+import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend } from '@facet/adapters';
+import { createEngine, createMemoryStore, signingKeysFromFile } from '@facet/engine';
+import { loadManifest } from '@facet/manifest';
+import { oidcOptionsFromEnv } from './config';
 import { buildProxy } from './server';
 import { createDemoStack, flagdFileWriter } from './demo';
 
@@ -12,22 +17,39 @@ const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = (k: string, d: string) => process.env[k] ?? d;
 const manifestText = readFileSync(env('FACET_MANIFEST', join(root, 'config/manifest.billing.yaml')), 'utf8');
 const billingUrl = env('BILLING_URL', 'http://127.0.0.1:4200');
-const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
+const serviceKey = env('BILLING_SERVICE_KEY', 'billing_service_key_local_only');
+const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177').split(',');
+const authMode = env('FACET_AUTH', 'demo');
+if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
 
-const write = flagdFileWriter(flagFile);
-await write(DEMO_FLAGS);
-const flags = await createOpenFeatureFlags(new FlagdProvider({ resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
+const backend = createRestBackend({ baseUrl: billingUrl, serviceKey, ops: BILLING_REST_OPS });
 
-const backend = Object.assign(
-  createRestBackend({ baseUrl: billingUrl, serviceKey: env('BILLING_SERVICE_KEY', 'billing_service_key_local_only'), ops: BILLING_REST_OPS }),
-  { reset: async () => void (await fetch(new URL('/demo/reset', billingUrl), { method: 'POST', headers: { authorization: `Bearer ${env('BILLING_SERVICE_KEY', 'billing_service_key_local_only')}`, 'x-tenant-id': 'orbitly' } })) },
-);
+async function build() {
+  if (authMode === 'oidc') {
+    const flagFile = process.env.FACET_FLAGD_FILE;
+    // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
+    const flags = await createOpenFeatureFlags(new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
+    const engine = createEngine({
+      manifest: loadManifest(manifestText),
+      auth: await createOidcAuth(oidcOptionsFromEnv(process.env)),
+      flags,
+      backend,
+      keys: await signingKeysFromFile(env('FACET_SIGNING_KEY', join(root, '.facet/signing')), { create: true }),
+      store: createMemoryStore(),
+    });
+    return buildProxy({ engine, allowedOrigins, logger: true });
+  }
 
-const { engine, demo } = await createDemoStack({ manifestText, backend, flags: { adapter: flags, write } });
-const app = await buildProxy({
-  engine,
-  ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}),
-  allowedOrigins: env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177').split(','),
-  logger: true,
-});
+  const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
+  const write = flagdFileWriter(flagFile);
+  await write(DEMO_FLAGS);
+  const flags = await createOpenFeatureFlags(new FlagdProvider({ resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
+  const demoBackend = Object.assign(backend, {
+    reset: async () => void (await fetch(new URL('/demo/reset', billingUrl), { method: 'POST', headers: { authorization: `Bearer ${serviceKey}`, 'x-tenant-id': 'orbitly' } })),
+  });
+  const { engine, demo } = await createDemoStack({ manifestText, backend: demoBackend, flags: { adapter: flags, write } });
+  return buildProxy({ engine, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true });
+}
+
+const app = await build();
 await app.listen({ host: env('FACET_HOST', '127.0.0.1'), port: Number(env('FACET_PORT', '4000')) });

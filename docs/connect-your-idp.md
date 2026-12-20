@@ -1,0 +1,38 @@
+# Connect Cordon to your IdP
+
+Cordon verifies each end user's access token with your IdP's published keys (OpenID Connect discovery
+and JWKS), then reads who they are from claims you name. It stores no users, roles or passwords.
+
+```bash
+FACET_AUTH=oidc
+FACET_OIDC_ISSUER=…          # exactly the token's `iss`
+FACET_OIDC_AUDIENCE=…        # the API identifier in `aud` (comma-separated for several)
+FACET_OIDC_PERMISSIONS=/etc/cordon/permissions.json
+FACET_OIDC_TENANT_CLAIM=…    # default tid
+FACET_OIDC_ROLES_CLAIM=…     # default roles
+# optional
+FACET_OIDC_FIXED_TENANT=acme           # one organisation (an internal copilot): ignore the tenant claim
+FACET_OIDC_ATTRIBUTES=department,region # claims a manifest condition may read as user.<name>
+FACET_OIDC_SCOPES_ARE_PERMISSIONS=1    # an OAuth scope also grants the permission of the same name
+```
+
+`permissions.json` maps your roles to the permissions the manifest asks for:
+
+```json
+{ "viewer": ["invoices:read"], "support": ["invoices:read", "refunds:create"], "finance_manager": ["invoices:read", "refunds:create", "credits:read"] }
+```
+
+What is checked on every call: the signature against the IdP's current keys (rotated keys are picked up
+without a restart), the issuer, the audience, expiry (30 s of clock skew), an asymmetric algorithm (never
+`none` or a shared secret), and a tenant. Discovery must come from the issuer itself over https.
+
+| IdP | Issuer | Audience | Roles claim | Tenant claim |
+|---|---|---|---|---|
+| Okta (custom authorization server) | `https://{domain}/oauth2/{server}` | the server's audience, e.g. `api://cordon` | add a `groups` claim (Groups claim filter) | a custom claim such as `org_id`, or `FACET_OIDC_FIXED_TENANT` |
+| Auth0 | `https://{tenant}.auth0.com/` (with the trailing slash) | the API identifier | a namespaced claim set by an Action, e.g. `https://acme.com/roles` | `org_id` (Auth0 Organizations) |
+| Microsoft Entra ID | `https://login.microsoftonline.com/{tenant-id}/v2.0` | the app's `api://{app-id}` or client id | `roles` (app roles) | `tid` |
+| Keycloak | `https://{host}/realms/{realm}` | add an audience mapper for `cordon` | `realm_access.roles` (a dotted path is followed) | a user-attribute mapper, e.g. `org` |
+
+Roles still change only when the user gets a new token. To make a role change apply to the very next
+call, as in the demo, put a policy engine (Permit, OPA, Cerbos) behind the `check` side of the
+`AuthAdapter`.
