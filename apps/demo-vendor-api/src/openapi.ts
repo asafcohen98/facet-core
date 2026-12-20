@@ -1,8 +1,8 @@
 /** Builds the Halvard OpenAPI 3.1 document from the operation table and schemas. */
 import { operations, toOpenApiPath, type OperationDef } from './routes';
-import { schemas, toComponentRefs, type JsonSchema } from './schemas';
+import { toComponentRefs, type JsonSchema } from './schemas';
+import { RELEASES, schemasFor, type Release } from './release';
 
-export const API_VERSION = '1.0.0';
 export const RATE_LIMIT_PER_MINUTE = 600;
 
 const errorResponse = (description: string) => ({
@@ -59,7 +59,8 @@ function operation(op: OperationDef): JsonSchema {
   };
 }
 
-export function buildOpenApi(): JsonSchema {
+export function buildOpenApi(release: Release = 'current'): JsonSchema {
+  const schemas = schemasFor(release);
   const paths: Record<string, Record<string, unknown>> = {};
   for (const op of operations) {
     const p = toOpenApiPath(op.path);
@@ -69,7 +70,7 @@ export function buildOpenApi(): JsonSchema {
     openapi: '3.1.0',
     info: {
       title: 'Halvard Security API',
-      version: API_VERSION,
+      version: RELEASES[release],
       summary: 'Endpoint detection and response for mid-size enterprises.',
       description:
         'Halvard Security is a fictional security vendor used to demonstrate Facet. ' +

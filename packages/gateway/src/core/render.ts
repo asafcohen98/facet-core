@@ -238,7 +238,7 @@ export function shapeList(body: unknown, itemsPath: readonly string[], d: Render
   return shaped;
 }
 
-function replaceAt(body: unknown, path: readonly string[], value: unknown): unknown {
+export function replaceAt(body: unknown, path: readonly string[], value: unknown): unknown {
   const [head, ...rest] = path;
   if (head === undefined) return value;
   const obj = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};

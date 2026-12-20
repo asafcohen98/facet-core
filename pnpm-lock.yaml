@@ -238,7 +238,20 @@ importers:
 
   packages/spec-parser: {}
 
-  packages/sync: {}
+  packages/sync:
+    dependencies:
+      '@facet/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@facet/mapper':
+        specifier: workspace:*
+        version: link:../mapper
+      '@facet/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@facet/spec-parser':
+        specifier: workspace:*
+        version: link:../spec-parser
 
   packages/tokens:
     devDependencies:

@@ -1,5 +1,4 @@
-/** Watch spec + component versions, diff contracts, re-map, classify breaking changes. Implemented in a later milestone; see PLAN.md. */
-export const packageInfo = {
-  name: '@facet/sync',
-  milestone: 'M0',
-} as const;
+/** Contract sync (M4b): diff spec and component contracts, re-map affected bindings, version elements. */
+export { diffSpecs, diffContracts, fieldSimilarity, RENAME_THRESHOLD, type Change } from './diff';
+export { syncPair, translate, describe, type PairOutcome, type ReviewItem } from './sync';
+export { syncUpstream, type SyncInput, type SyncResult, type ElementOutcome } from './upstream';

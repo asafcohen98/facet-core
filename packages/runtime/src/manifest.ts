@@ -148,7 +148,16 @@ export const Lifecycle = z.strictObject({
   approvedBy: text(120).optional(),
   approvedAt: z.iso.datetime().optional(),
   deprecatedOn: z.iso.date().optional(),
-  changelog: z.array(z.strictObject({ version: z.string().regex(SEMVER), date: z.iso.date(), note: text(500) })).min(1).max(200),
+  changelog: z.array(z.strictObject({
+    version: z.string().regex(SEMVER),
+    date: z.iso.date(),
+    note: text(500),
+    /**
+     * Field renames that arrived with this version (written by sync, M4b). The gateway uses them to
+     * serve an embed pinned to an older version in the shape it was built for.
+     */
+    renames: z.array(z.strictObject({ from: z.string().min(1).max(200), to: z.string().min(1).max(200) })).max(100).optional(),
+  })).min(1).max(200),
 });
 
 export const Manifest = z.strictObject({

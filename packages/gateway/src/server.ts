@@ -7,7 +7,7 @@ import { verifyChain, type AuditEntry, type AuditEvent } from './core/audit';
 import { CatalogError, buildPath, filterQuery, type CatalogAction } from './core/catalog';
 import type { Kms } from './core/kms';
 import type { SigningKeys } from './core/keys';
-import { explain } from '@facet/runtime';
+import { explain, type ComponentMapping } from '@facet/runtime';
 import { decideAction, outsideWindow, type UpstreamPolicy } from './core/policy';
 import { decideRender, fieldsWith, holds, inScope, projectRecord, shapeList, toCsv, type RenderAllow, type RenderDecision, type Viewer } from './core/render';
 import type { RateLimiter } from './core/ratelimit';
@@ -17,6 +17,8 @@ import type { ListOperation } from '@facet/spec-parser';
 import type { GatewayStore, SessionState } from './stores/types';
 import { UpstreamClient, UpstreamError } from './upstream/client';
 import type { UpstreamConfig } from './upstream/registry';
+import type { PublishedMappings } from './upstreams';
+import { renamesSince, toPinnedList, toPinnedRecord, type Rename } from './core/compat';
 
 export const API_SECURITY_HEADERS = {
   'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
@@ -38,6 +40,8 @@ export interface UpstreamBinding {
   readonly baseUrl: string;
   readonly catalog: UpstreamCatalog;
   readonly policy: UpstreamPolicy;
+  /** Published mappings (M4b); absent for upstreams without component mappings. */
+  readonly mappings?: PublishedMappings;
 }
 
 export interface GatewayLimits {
@@ -123,8 +127,11 @@ function nextCursorOf(body: unknown): string | undefined {
  * ETags seen by the browser carry a hash of the render decision, so a cached body is only reused
  * while the same policy applies to the same viewer. The upstream's own ETag rides inside.
  */
-const decisionTag = (d: RenderAllow): string =>
-  createHash('sha256').update(JSON.stringify([d.fields, d.rowScopes, d.maxRows?.value ?? null])).digest('base64url').slice(0, 16);
+const decisionTag = (d: RenderAllow, pinned?: string): string =>
+  createHash('sha256').update(JSON.stringify([d.fields, d.rowScopes, d.maxRows?.value ?? null, pinned ?? null])).digest('base64url').slice(0, 16);
+
+/** The header an embed sends to pin the element version it was built for (M4b). */
+export const PIN_HEADER = 'facet-element-version';
 const wrapEtag = (upstream: string, tag: string): string => `"${tag}.${Buffer.from(upstream, 'utf8').toString('base64url')}"`;
 function unwrapEtag(header: string, tag: string): string | undefined {
   const m = /^"([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{1,400})"$/.exec(header.trim());
@@ -291,6 +298,19 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
     const binding = bindingOfElement(element);
     return decideRender(element, binding === undefined ? undefined : binding.policy.manifests[element], viewer, now());
   };
+  /**
+   * The renames to undo for an embed pinned to an older element version (principle 7).
+   * No header, or the current version: nothing to undo. A version this element never had: refused.
+   */
+  const pinOf = (req: FastifyRequest, element: string): { version?: string; renames: Rename[] } => {
+    const h = req.headers[PIN_HEADER];
+    if (h === undefined) return { renames: [] };
+    const manifest = bindingOfElement(element)?.policy.manifests[element];
+    const version = typeof h === 'string' ? h.trim() : '';
+    const renames = manifest === undefined ? undefined : renamesSince(manifest, version);
+    if (renames === undefined) throw new HttpError(404, 'version_unavailable', 'This element version is not served.');
+    return { version, renames };
+  };
   const renderDetails = (d: RenderAllow): Record<string, Json> => ({
     rules: [...d.rules], masked: fieldsWith(d, 'masked'), hidden: fieldsWith(d, 'hidden'),
     ...(d.maxRows === undefined ? {} : { maxRows: d.maxRows.value }),
@@ -333,7 +353,7 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
       cb(null, {
         origin: vendorRoute ? false : [...deps.allowedOrigins],
         methods: ['GET', 'POST'],
-        allowedHeaders: ['authorization', 'content-type', 'if-none-match'],
+        allowedHeaders: ['authorization', 'content-type', 'if-none-match', PIN_HEADER],
         exposedHeaders: ['etag', 'content-disposition', 'x-facet-truncated', 'ratelimit-limit', 'ratelimit-remaining', 'retry-after'],
         credentials: false,
         maxAge: 600,
@@ -451,6 +471,35 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
       };
     });
 
+    // ---------- element: published mapping (M4b) ----------
+    // The approved mapping an embed binds with, at its pinned version (or the current one). Mappings are
+    // schema only: field names, prop names and value conversions; no customer data.
+    r.get<{ Params: { element: string } }>('/v1/elements/:element/mapping', { onRequest: onSession('read') }, async (req) => {
+      const s = sessionOf(req);
+      const element = req.params.element;
+      await requireElement(s, element, {});
+      const binding = bindingOfElement(element);
+      const manifest = binding?.policy.manifests[element];
+      const published = binding?.mappings;
+      if (binding === undefined || manifest === undefined || published?.current === undefined) throw new HttpError(404, 'not_found', 'This element has no published mapping.');
+      const d = renderOf(element, await viewerOf(s));
+      if (d.decision === 'deny') throw new HttpError(403, 'not_available', d.reason);
+      const pin = pinOf(req, element);
+      const version = pin.version ?? manifest.lifecycle.version;
+      const resource = manifest.resource;
+      const strip = (ms: readonly ComponentMapping[]) => ms.filter((m) => m.resource === resource).map(({ bindings, events, ...m }) => ({
+        ...m,
+        bindings: bindings.map(({ reasons: _r, ...b }) => b),
+        events: events.map(({ reasons: _r, ...e }) => e),
+      }));
+      if (version === manifest.lifecycle.version) {
+        return { element, version, current: true, spec: published.current.spec, library: published.current.library, mappings: strip(published.current.mappings) };
+      }
+      const a = published.archive.get(`${element}@${version}`);
+      if (a === undefined) throw new HttpError(404, 'version_unavailable', 'This element version is not served.');
+      return { element, version, current: false, spec: a.spec, library: a.library, mappings: strip(a.mappings) };
+    });
+
     // ---------- element: reads ----------
     /** Resolves a read path to its catalog entry, checking grant and render policy. */
     const resolveRead = async (req: FastifyRequest<{ Params: { upstream: string; '*': string }; Querystring: Record<string, unknown> }>, reply: FastifyReply, action: 'read' | 'export') => {
@@ -485,8 +534,9 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
     };
 
     r.get<{ Params: { upstream: string; '*': string }; Querystring: Record<string, unknown> }>('/v1/upstreams/:upstream/*', { onRequest: onSession('read') }, async (req, reply) => {
-      const { s, client, match, target, d, query, isList, itemsPath } = await resolveRead(req, reply, 'read');
-      const tag = decisionTag(d);
+      const { s, client, match, target, d, query, isList, itemsPath, element } = await resolveRead(req, reply, 'read');
+      const pin = pinOf(req, element);
+      const tag = decisionTag(d, pin.version);
       const incoming = typeof req.headers['if-none-match'] === 'string' ? unwrapEtag(req.headers['if-none-match'], tag) : undefined;
       let res;
       try {
@@ -506,7 +556,7 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
       if (res.status !== 304) {
         if (isList) {
           const shaped = shapeList(res.body, itemsPath, d);
-          body = shaped.body;
+          body = toPinnedList(shaped.body, itemsPath, pin.renames);
           details.rowsRemoved = shaped.rowsRemoved;
           details.rowsCapped = shaped.rowsCapped;
         } else if (!inScope(res.body, d)) {
@@ -515,8 +565,9 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
           await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'read', decision: 'deny', rule, target, details: { status: 404 } });
           return reply.code(404).send({ error: 'not_found', status: 404 });
         } else {
-          body = projectRecord(res.body, d);
+          body = toPinnedRecord(projectRecord(res.body, d), pin.renames);
         }
+        if (pin.version !== undefined) details.pinnedVersion = pin.version;
       }
       await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'read', decision: d.decision, rule: d.rule, target, details });
       if (res.etag !== undefined) reply.header('etag', wrapEtag(res.etag, tag));

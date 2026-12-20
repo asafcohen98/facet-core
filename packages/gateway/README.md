@@ -102,6 +102,16 @@ again when an approver approves; outside it the request stays pending.
 - **Keys** (development: `.facet/`, created with mode 0600): the local KMS master key and the Ed25519 session
   signing key. Production supplies them; the KMS interface takes Vault or a cloud KMS later.
 
+## Element versions and pinned embeds (M4b)
+
+- `GET /v1/elements/:element/mapping`: the published mapping an embed binds with (schema only, reasons
+  stripped), for the element's current version or, with a pin, the archived one.
+- An embed sends `facet-element-version: 1.0.0` to keep the shape it was built for. After the render policy
+  projects the response with the current manifest, the gateway undoes every rename recorded in the
+  manifest's changelog since that version. Renames only; a hidden field stays hidden. Unknown versions:
+  `404 version_unavailable`.
+- `FACET_CONFIG_DIR` (manifests, policies, mappings) and `FACET_SPEC_ROOT` (root of `specs/`) default to the repo.
+
 ## Configuration
 
 See `.env.example`. In production (`NODE_ENV=production`) the database URLs, Redis URL, allowed origins and the

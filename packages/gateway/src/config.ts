@@ -8,6 +8,10 @@ export interface GatewayConfig {
   readonly host: string;
   readonly port: number;
   readonly repoRoot: string;
+  /** Manifests, policies, mappings: FACET_CONFIG_DIR, default <repo>/config. */
+  readonly configDir: string;
+  /** Root that the registry's spec paths (specs/<id>.json) are relative to: FACET_SPEC_ROOT, default the repo. */
+  readonly specRoot: string;
   readonly store: 'postgres' | 'memory';
   /** Migrations and provisioning. */
   readonly databaseAdminUrl?: string;
@@ -55,6 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     host: env.HOST ?? '127.0.0.1',
     port: Number(env.GATEWAY_PORT ?? 4000),
     repoRoot: REPO_ROOT,
+    configDir: env.FACET_CONFIG_DIR ?? join(REPO_ROOT, 'config'),
+    specRoot: env.FACET_SPEC_ROOT ?? REPO_ROOT,
     store,
     ...(adminUrl === undefined ? {} : { databaseAdminUrl: adminUrl }),
     ...(databaseUrl === undefined ? {} : { databaseUrl }),

@@ -9,5 +9,11 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/contracts": "workspace:*",
+    "@facet/mapper": "workspace:*",
+    "@facet/runtime": "workspace:*",
+    "@facet/spec-parser": "workspace:*"
   }
 }

@@ -39,3 +39,8 @@ A test fails if the names converge.
 | `resolveAlert` | `onAcknowledge` | event → action |
 
 All text props render as React text children: no component uses raw HTML.
+
+## Scripted next release (M4b)
+`@facet-app/demo-vendor-ui/next` is Halvard UI 1.1.0: `HostsTable` rows take `label` instead of `name`;
+everything else is 1.0.0. Its contracts: `pnpm contracts:extract apps/demo-vendor-ui
+specs/releases/halvard-ui-next.contracts.json --entry src/next/index.ts --version 1.1.0`.

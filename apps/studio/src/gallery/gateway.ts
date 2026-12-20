@@ -28,7 +28,11 @@ export class GatewaySession {
   #minted: Minted | undefined;
   #pending: Promise<Minted> | undefined;
 
-  constructor(readonly persona: Persona, private readonly fetchFn: FetchFn = (...a) => fetch(...a), private readonly clock: () => number = Date.now) {}
+  /**
+   * @param pin element version the embed was built for (sent as `facet-element-version`); the gateway then
+   * answers in that version's shape (M4b). Omit to follow the current version.
+   */
+  constructor(readonly persona: Persona, private readonly fetchFn: FetchFn = (...a) => fetch(...a), private readonly clock: () => number = Date.now, readonly pin?: string) {}
 
   get user(): Minted['user'] | undefined { return this.#minted?.user; }
   get org(): Minted['org'] { return this.#minted?.org; }
@@ -55,7 +59,7 @@ export class GatewaySession {
     const s = await this.#session();
     const res = await this.fetchFn(`${s.gateway}${path}`, {
       method,
-      headers: { authorization: `Bearer ${s.token}`, accept, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${s.token}`, accept, ...(this.pin === undefined ? {} : { 'facet-element-version': this.pin }), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await res.text();

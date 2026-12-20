@@ -2,7 +2,10 @@
 // which elements that user gets, and exchanges its Facet vendor key for a short-lived element session
 // on its server. This plugin does the same inside the Vite dev and preview servers, so the vendor key
 // stays in this Node process and the browser only ever sees the scoped session token (principle 2).
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
 const GATEWAY = process.env.FACET_GATEWAY_URL ?? 'http://127.0.0.1:4000';
@@ -24,6 +27,34 @@ const PERSONAS = {
 const ELEMENTS = ['halvard.alerts', 'halvard.hosts', 'halvard.users', 'halvard.vulnerabilities', 'facet.approvals', 'facet.audit'];
 
 export const SESSION_PATH = '/api/facet-session';
+export const CONFIG_PATH = '/api/studio/config';
+
+/**
+ * The vendor's own Facet configuration, as the Studio (the vendor's console) reads it: the synced spec,
+ * component contracts, element versions with their changelogs, and open sync review items.
+ * Same directories as the gateway (FACET_CONFIG_DIR, FACET_SPEC_ROOT). No customer data lives here.
+ */
+const REPO = fileURLToPath(new URL('../../', import.meta.url));
+const CONFIG_DIR = process.env.FACET_CONFIG_DIR ?? join(REPO, 'config');
+const SPEC_ROOT = process.env.FACET_SPEC_ROOT ?? REPO;
+const UPSTREAM = 'halvard';
+
+function readConfig(): unknown {
+  const read = (p: string): unknown => JSON.parse(readFileSync(p, 'utf8')) as unknown;
+  const manifestDir = join(CONFIG_DIR, 'manifests', UPSTREAM);
+  const reviews = join(CONFIG_DIR, 'sync', UPSTREAM, 'reviews.json');
+  const elements = readdirSync(manifestDir).filter((f) => f.endsWith('.json')).sort().map((f) => {
+    const m = read(join(manifestDir, f)) as { element: string; resource: string; title: string; lifecycle: { version: string; changelog: unknown[] } };
+    return { element: m.element, resource: m.resource, title: m.title, version: m.lifecycle.version, changelog: m.lifecycle.changelog };
+  });
+  return {
+    upstream: UPSTREAM,
+    spec: read(join(SPEC_ROOT, 'specs', `${UPSTREAM}.json`)),
+    contracts: read(join(CONFIG_DIR, 'components', UPSTREAM, 'contracts.json')),
+    elements,
+    reviews: existsSync(reviews) ? (read(reviews) as { items: unknown[] }).items : [],
+  };
+}
 
 async function readJson(req: IncomingMessage, max = 1024): Promise<unknown> {
   let size = 0;
@@ -80,6 +111,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 export function vendorBackend(): Plugin {
   const mount = (middlewares: { use: (path: string, fn: (req: IncomingMessage, res: ServerResponse) => void) => void }) => {
     middlewares.use(SESSION_PATH, (req, res) => { void handle(req, res); });
+    middlewares.use(CONFIG_PATH, (req, res) => {
+      if (req.method !== 'GET') return send(res, 405, { error: 'GET only' });
+      try {
+        send(res, 200, readConfig());
+      } catch {
+        send(res, 500, { error: 'configuration unreadable' });
+      }
+    });
   };
   return {
     name: 'facet-demo-vendor-backend',

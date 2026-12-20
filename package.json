@@ -27,7 +27,8 @@
     "manifests:draft": "tsx packages/runtime/scripts/draft-manifests.ts",
     "contracts:extract": "tsx packages/contracts/scripts/extract.ts",
     "mapping:generate": "tsx packages/mapper/scripts/generate.ts",
-    "mapping:eval": "tsx packages/mapper/scripts/eval.ts"
+    "mapping:eval": "tsx packages/mapper/scripts/eval.ts",
+    "sync": "tsx packages/sync/scripts/sync.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

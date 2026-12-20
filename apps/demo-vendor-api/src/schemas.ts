@@ -228,14 +228,14 @@ export const schemas: Record<SchemaName, JsonSchema> = {
 };
 
 /** Replaces every { $ref: Name } with a deep copy of the named schema (for Fastify). */
-export function inline(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(inline);
+export function inline(schema: unknown, table: Readonly<Record<SchemaName, JsonSchema>> = schemas): unknown {
+  if (Array.isArray(schema)) return schema.map((x) => inline(x, table));
   if (schema && typeof schema === 'object') {
     const obj = schema as Record<string, unknown>;
-    if (typeof obj.$ref === 'string' && obj.$ref in schemas) {
-      return inline(schemas[obj.$ref as SchemaName]);
+    if (typeof obj.$ref === 'string' && Object.hasOwn(table, obj.$ref)) {
+      return inline(table[obj.$ref as SchemaName], table);
     }
-    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, inline(v)]));
+    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, inline(v, table)]));
   }
   return schema;
 }

@@ -42,7 +42,7 @@ if (config.store === 'memory') {
 }
 if (config.demoSeed) await seedDemo(store, kms);
 
-const upstreams = loadUpstreams(config.repoRoot, config.upstreams);
+const upstreams = loadUpstreams(config.repoRoot, config.upstreams, process.env, { config: config.configDir, specs: config.specRoot });
 const app = buildServer(
   { store, sessions, rateLimiter, kms, keys, upstreams, allowedOrigins: config.allowedOrigins },
   {

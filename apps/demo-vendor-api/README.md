@@ -34,3 +34,8 @@ Dev: http://127.0.0.1:4200 (`DEMO_VENDOR_API_PORT`). Spec: `GET /openapi.json` (
 
 ## Scripts
 - `pnpm dev`: watch mode. `pnpm spec:generate`: rewrite `specs/halvard.json` after changing routes or schemas.
+
+## Scripted next release (M4b)
+`HALVARD_RELEASE=next` serves Halvard API 1.1.0 from the same data: `hostname` → `host_name` on hosts, a new
+`site` field, and no `informational` alert severity (those alerts read `low`). Its spec is
+`specs/releases/halvard-next.json` (written by `pnpm spec:generate`). Used by the contract-sync test.

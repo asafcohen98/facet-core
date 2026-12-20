@@ -93,6 +93,21 @@ export const gatewayCases: TenantEscapeCase[] = [
   },
   {
     service: SERVICE,
+    route: 'GET /v1/elements/:element/mapping',
+    description: 'a published mapping is schema only and the same for every tenant: no tenant data rides along',
+    attempt: async (app, { a, b }) => {
+      const ra = await call(app, 'GET', '/v1/elements/halvard.hosts/mapping', a);
+      const rb = await call(app, 'GET', '/v1/elements/halvard.hosts/mapping', b);
+      expect(ra.status).toBe(200);
+      expectNoLeak(ra.body, 'mapping');
+      expect(ra.body).toBe(rb.body);
+      const pinned = await call(app, 'GET', '/v1/upstreams/halvard/hosts', { ...a.headers, 'facet-element-version': '1.0.0' });
+      expect(pinned.status).toBe(200);
+      expectNoLeak(pinned.body, 'pinned host list');
+    },
+  },
+  {
+    service: SERVICE,
     route: 'GET /v1/export/:upstream/*',
     description: 'A’s export holds A’s rows only, fetched with A’s credential',
     attempt: async (app, { a }) => {

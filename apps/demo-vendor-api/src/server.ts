@@ -5,6 +5,7 @@ import { buildOpenApi, RATE_LIMIT_PER_MINUTE } from './openapi';
 import { createRateLimiter } from './rate-limit';
 import { ApiError, operations, type Ctx } from './routes';
 import { inline } from './schemas';
+import { schemasFor, toWire, type Release } from './release';
 import { seedAll, type OrgData } from './seed';
 import { HalvardStore } from './store';
 
@@ -29,6 +30,8 @@ export interface HalvardOptions {
   clock?: () => number;
   /** Requests per minute per API key. */
   rateLimit?: number;
+  /** Which API release to serve: `next` is the scripted contract change of M4b. */
+  release?: Release;
   fastify?: FastifyServerOptions;
 }
 
@@ -44,7 +47,9 @@ export function buildServer(opts: HalvardOptions = {}): FastifyInstance {
   const store = new HalvardStore(opts.data ?? seedAll(clock()), clock);
   const keys = createKeyRing(opts.apiKeys ?? DEMO_API_KEYS);
   const limiter = createRateLimiter({ limit: opts.rateLimit ?? RATE_LIMIT_PER_MINUTE, windowMs: 60_000, clock });
-  const spec = buildOpenApi();
+  const release = opts.release ?? 'current';
+  const table = schemasFor(release);
+  const spec = buildOpenApi(release);
 
   const app = Fastify({ logger: false, bodyLimit: 1_048_576, ...opts.fastify });
 
@@ -116,8 +121,8 @@ export function buildServer(opts: HalvardOptions = {}): FastifyInstance {
           ...(query.length
             ? { querystring: { type: 'object', additionalProperties: false, properties: Object.fromEntries(query.map((p) => [p.name, p.schema])) } }
             : {}),
-          ...(op.body ? { body: inline(op.body.schema) as object } : {}),
-          response: { [op.ok.status]: inline(op.ok.schema) as object },
+          ...(op.body ? { body: inline(op.body.schema, table) as object } : {}),
+          response: { [op.ok.status]: inline(op.ok.schema, table) as object },
         },
         // Request bodies are optional in the spec: treat "no body" as an empty object.
         ...(op.body
@@ -131,7 +136,7 @@ export function buildServer(opts: HalvardOptions = {}): FastifyInstance {
           // Set by the onRequest hook; absent only if the hook chain is broken. Fail closed.
           if (!req.orgId) throw new ApiError(401, 'unauthorized', 'missing or invalid API key');
           const ctx: Ctx = { store, orgId: req.orgId };
-          return op.handler(req as Parameters<typeof op.handler>[0], ctx);
+          return toWire(release, await op.handler(req as Parameters<typeof op.handler>[0], ctx));
         },
       });
     }

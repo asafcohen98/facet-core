@@ -1,11 +1,14 @@
 import { parseApiKeys } from './auth';
+import { parseRelease } from './release';
 import { buildServer } from './server';
 
 const port = Number(process.env.DEMO_VENDOR_API_PORT ?? 4200);
 const host = process.env.HOST ?? '127.0.0.1';
 const rawKeys = process.env.HALVARD_API_KEYS;
 
+const release = parseRelease(process.env.HALVARD_RELEASE);
 const app = buildServer({
+  release,
   ...(rawKeys ? { apiKeys: parseApiKeys(rawKeys) } : {}),
   fastify: {
     logger: {
@@ -26,6 +29,7 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
 try {
   await app.listen({ port, host });
+  if (release !== 'current') app.log.warn({ release }, 'serving a scripted next release of the Halvard API');
   if (!rawKeys) app.log.warn('HALVARD_API_KEYS not set: using public demo keys (local use only)');
 } catch (err) {
   app.log.error(err);

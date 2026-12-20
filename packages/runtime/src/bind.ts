@@ -61,6 +61,17 @@ export function parseMapping(doc: unknown): MappingFile {
   return MappingFileSchema.parse(doc);
 }
 
+/** An element's mappings as they were published at one version (written by sync when it publishes the next, M4b). */
+export const ArchivedMappingSchema = z.strictObject({
+  version: z.literal(1),
+  element: z.string().min(1).max(200),
+  elementVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
+  spec: z.object({ title: z.string(), version: z.string() }),
+  library: z.object({ name: z.string(), version: z.string() }),
+  mappings: z.array(ComponentMappingSchema),
+});
+export type ArchivedMapping = z.infer<typeof ArchivedMappingSchema>;
+
 /** Read a dot path; own properties only (no prototype walk), so `__proto__`-style paths read nothing. */
 export function readPath(record: unknown, path: string): unknown {
   let cur: unknown = record;
