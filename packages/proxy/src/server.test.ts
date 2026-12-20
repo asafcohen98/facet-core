@@ -88,3 +88,32 @@ describe('bypass suite: a prompt-injected agent', () => {
     expect(t.verify).toMatchObject({ ok: false, brokenAt: 2 });
   });
 });
+
+describe('manifest editor routes', () => {
+  beforeAll(async () => {
+    await app.inject({ method: 'POST', url: '/demo/reset' });
+  });
+
+  it('refuses an invalid manifest with every problem, and keeps the one in force', async () => {
+    const before = (await app.inject({ method: 'GET', url: '/demo/manifest' })).body;
+    const res = await app.inject({ method: 'PUT', url: '/demo/manifest', payload: { text: manifestText.replace('otherwise: mask', 'otherwise: blur') } });
+    expect(res.statusCode).toBe(422);
+    expect((res.json() as { problems: string[] }).problems.join('\n')).toContain('widgets.invoices.fields.contact_email.otherwise');
+    expect((await app.inject({ method: 'GET', url: '/demo/manifest' })).body).toBe(before);
+  });
+
+  it('applies a valid manifest to the next render, logs it, and reset restores the original', async () => {
+    const next = manifestText.replace('contact_email: { label: Billing contact, show: { roles: [support, finance_manager] }, otherwise: mask }', 'contact_email: { label: Billing contact, show: { roles: [viewer, support, finance_manager] }, otherwise: mask }');
+    const res = await app.inject({ method: 'PUT', url: '/demo/manifest', payload: { text: next } });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { changes: { path: string }[] }).changes.map((c) => c.path)).toEqual(['widgets.invoices.fields.contact_email.show.roles']);
+    expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
+    const audit = (await app.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { kind: string }[]; verify: { ok: boolean } };
+    expect(audit.entries.some((e) => e.kind === 'manifest.update')).toBe(true);
+    expect(audit.verify.ok).toBe(true);
+
+    await app.inject({ method: 'POST', url: '/demo/reset' });
+    expect((await app.inject({ method: 'GET', url: '/demo/manifest' })).body).toBe(manifestText);
+    expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('••••••');
+  });
+});

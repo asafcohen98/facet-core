@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadManifest, ManifestError } from './index';
+import { diffManifests, loadManifest, ManifestError } from './index';
 
 const base = `
 version: 1
@@ -70,5 +70,24 @@ describe('loadManifest', () => {
   it('rejects YAML aliases and non-mapping documents', () => {
     expect(() => loadManifest('- a\n- b')).toThrow(ManifestError);
     expect(() => loadManifest('a: &x 1\nb: *x')).toThrow(ManifestError);
+  });
+});
+
+describe('diffManifests', () => {
+  it('names every setting that changed, was added or was removed', () => {
+    const next = base
+      .replace('email: { label: Email, show: { roles: [support] }, otherwise: mask }', 'email: { label: Email, show: { roles: [support, finance_manager] }, otherwise: hide }')
+      .replace('value: 500', 'value: 300')
+      .replace('      amount_paid: { label: Paid, format: currency }\n', '');
+    expect(diffManifests(loadManifest(base), loadManifest(next))).toEqual([
+      { path: 'widgets.invoices.actions.refund.rules.big-refund.when.0.value', change: 'changed', from: 500, to: 300 },
+      { path: 'widgets.invoices.fields.amount_paid', change: 'removed' },
+      { path: 'widgets.invoices.fields.email.otherwise', change: 'changed', from: 'mask', to: 'hide' },
+      { path: 'widgets.invoices.fields.email.show.roles', change: 'changed', from: ['support'], to: ['support', 'finance_manager'] },
+    ]);
+  });
+
+  it('is empty for the same manifest written differently', () => {
+    expect(diffManifests(loadManifest(base), loadManifest(`# a comment\n${base}`))).toEqual([]);
   });
 });

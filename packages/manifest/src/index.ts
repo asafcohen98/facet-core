@@ -224,3 +224,44 @@ export function holds(c: Condition, scope: Scope): boolean {
 }
 
 export const allHold = (cs: readonly Condition[], scope: Scope): boolean => cs.every((c) => holds(c, scope));
+
+export interface ManifestChange {
+  /** Dotted path; rules are named by their id, other lists of objects by position. */
+  readonly path: string;
+  readonly change: 'added' | 'removed' | 'changed';
+  readonly from?: unknown;
+  readonly to?: unknown;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Lists of objects are compared item by item (by `id` when every item has one); lists of values as a whole. */
+const keyed = (v: unknown): Record<string, unknown> | undefined => {
+  if (isObject(v)) return v;
+  if (!Array.isArray(v) || v.length === 0 || !v.every(isObject)) return undefined;
+  const ids = v.map((x) => x.id);
+  const byId = ids.every((id) => typeof id === 'string') && new Set(ids).size === ids.length;
+  return Object.fromEntries(v.map((x, i) => [byId ? String(x.id) : String(i), x]));
+};
+
+/** What changed between two valid manifests, setting by setting, in path order. */
+export function diffManifests(before: Manifest, after: Manifest): ManifestChange[] {
+  const out: ManifestChange[] = [];
+  const walk = (a: unknown, b: unknown, path: string) => {
+    const ka = keyed(a);
+    const kb = keyed(b);
+    if (ka !== undefined && kb !== undefined) {
+      for (const k of new Set([...Object.keys(ka), ...Object.keys(kb)])) {
+        const p = path === '' ? k : `${path}.${k}`;
+        if (!Object.hasOwn(kb, k)) out.push({ path: p, change: 'removed' });
+        else if (!Object.hasOwn(ka, k)) out.push({ path: p, change: 'added' });
+        else walk(ka[k], kb[k], p);
+      }
+      return;
+    }
+    if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ path, change: 'changed', from: a, to: b });
+  };
+  const { flags: _fa, ...a } = before;
+  const { flags: _fb, ...b } = after;
+  walk(a, b, '');
+  return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+}

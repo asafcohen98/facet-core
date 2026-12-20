@@ -8,6 +8,7 @@ import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
   CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView,
 } from '@facet/ui';
+import { ManifestEditor } from './ManifestEditor';
 import { MCP_HOST, api, subscribeAudit, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
 const CUSTOMER = 'ACME-114';
@@ -109,12 +110,12 @@ export function App() {
           <h1 className="flex items-center gap-3 text-xl"><CordonWordmark /> <span className="text-muted-foreground font-normal">live enforcement harness</span></h1>
           <p className="text-muted-foreground text-sm">Same agent request: “Show invoices for {CUSTOMER} and refund $740”. Change who asks, and the company’s flags.</p>
         </div>
-        <Button variant="outline" onClick={() => void api.reset().then((s) => { setState(s); setAttack(undefined); setLastAct(undefined); void render(); })}><RotateCcw /> Reset demo</Button>
+        <Button variant="outline" onClick={() => void api.reset().then((s) => { setState(s); setAttack(undefined); setLastAct(undefined); void render(); void api.manifest().then(setManifest); })}><RotateCcw /> Reset demo</Button>
       </header>
       <Tabs defaultValue="harness">
         <TabsList>
           <TabsTrigger value="harness">Harness</TabsTrigger>
-          <TabsTrigger value="manifest">Manifest (read-only)</TabsTrigger>
+          <TabsTrigger value="manifest">Manifest</TabsTrigger>
         </TabsList>
         <TabsContent value="harness" className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)_420px]">
           {/* ---------- who asks ---------- */}
@@ -220,17 +221,23 @@ export function App() {
             onTamper={(seq) => void api.tamper(tenant, seq).then(() => refreshAudit())} onVerify={refreshAudit} />
         </TabsContent>
         <TabsContent value="manifest">
-          <Card>
-            <CardHeader><CardTitle>config/manifest.billing.yaml</CardTitle><CardDescription>Validated on load: unknown keys, rules on undeclared inputs and approval rules without approvers are rejected.</CardDescription></CardHeader>
-            <CardContent><pre className="bg-muted overflow-auto rounded-md p-3 text-xs">{manifest}</pre></CardContent>
-          </Card>
+          <ManifestEditor applied={manifest} roles={state.roles} onApply={async (text) => {
+            const r = await api.applyManifest(text);
+            if (r.ok) {
+              setManifest(text);
+              setState(await api.state());
+              void render();
+              refreshAudit();
+            }
+            return r;
+          }} />
         </TabsContent>
       </Tabs>
       {snapshot !== undefined && (
         <Dialog open onOpenChange={(o) => !o && setSnapshot(undefined)}>
           <DialogContent className="max-w-3xl">
-            <DialogHeader><DialogTitle>Entry #{snapshot.entry.seq}: exactly what was rendered</DialogTitle></DialogHeader>
-            <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs">{JSON.stringify(snapshot.body, null, 2)}</pre>
+            <DialogHeader><DialogTitle>Entry #{snapshot.entry.seq}: {snapshot.entry.kind === 'manifest.update' ? 'the manifest that took effect' : 'exactly what was rendered'}</DialogTitle></DialogHeader>
+            <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs">{isManifestSnapshot(snapshot.body) ? snapshot.body.manifest : JSON.stringify(snapshot.body, null, 2)}</pre>
           </DialogContent>
         </Dialog>
       )}
@@ -238,8 +245,8 @@ export function App() {
   );
 }
 
-const outcomeVariant = (o: string) => (o === 'executed' || o === 'rendered' || o === 'approved' ? 'allow' : o === 'pending_approval' ? 'approval' : o === 'blocked' || o === 'refused' || o === 'failed' || o === 'unavailable' ? 'deny' : 'mono');
-const outcomeLabel: Record<string, string> = { executed: 'allow', approved: 'approved', rendered: 'rendered', pending_approval: 'pending approval', blocked: 'denied', refused: 'denied', failed: 'failed', unavailable: 'denied', rejected: 'rejected' };
+const outcomeVariant = (o: string) => (o === 'updated' ? 'approval' : o === 'executed' || o === 'rendered' || o === 'approved' ? 'allow' : o === 'pending_approval' ? 'approval' : o === 'blocked' || o === 'refused' || o === 'failed' || o === 'unavailable' ? 'deny' : 'mono');
+const outcomeLabel: Record<string, string> = { executed: 'allow', approved: 'approved', rendered: 'rendered', pending_approval: 'pending approval', blocked: 'denied', refused: 'denied', failed: 'failed', unavailable: 'denied', rejected: 'rejected', updated: 'manifest changed' };
 
 function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: string; audit: { entries: AuditEntry[]; verify: Verify } | undefined; onOpen: (e: AuditEntry) => void; onTamper: (seq: number) => void; onVerify: () => void }) {
   const entries = audit?.entries ?? [];
@@ -270,12 +277,26 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
               <code className="text-muted-foreground block truncate" title={e.hash}>sha256 {e.hash.slice(0, 16)}…</code>
               {e.reason !== undefined && <div className="text-muted-foreground">{e.reason}</div>}
               {v !== undefined && !v.ok && e.seq === v.brokenAt && <div className="text-deny">This entry no longer matches its hash.</div>}
-              <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>
-              {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>View the rendered payload</Button>}
+              {e.kind === 'manifest.update'
+                ? <ManifestChanges changes={e.context.changes} />
+                : <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>}
+              {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>{e.kind === 'manifest.update' ? 'View this manifest version' : 'View the rendered payload'}</Button>}
             </li>
           ))}
         </ol>
       </CardContent>
     </Card>
+  );
+}
+
+const isManifestSnapshot = (b: unknown): b is { manifest: string } => typeof b === 'object' && b !== null && typeof (b as { manifest?: unknown }).manifest === 'string';
+
+function ManifestChanges({ changes }: { changes: unknown }) {
+  const list = Array.isArray(changes) ? (changes as { path?: unknown }[]) : [];
+  return (
+    <ul className="text-muted-foreground">
+      {list.slice(0, 6).map((c, i) => <li key={i} className="break-all">{String(c.path)}</li>)}
+      {list.length > 6 && <li>and {String(list.length - 6)} more</li>}
+    </ul>
   );
 }

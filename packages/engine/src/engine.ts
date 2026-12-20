@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
 import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
-import { allHold, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { allHold, diffManifests, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
 import type { Json } from './canonical';
@@ -70,10 +70,27 @@ export interface Engine {
   audit(tenantId: string): Promise<readonly AuditEntry[]>;
   verify(tenantId: string): Promise<ChainVerdict>;
   snapshot(hash: string): Promise<unknown>;
+  /**
+   * Swaps the manifest in place. Every later render and action, including actions on capabilities issued
+   * before the change, is checked against the new one. The change and the full new text are written to
+   * each listed tenant's audit chain.
+   */
+  updateManifest(next: Manifest, change: ManifestUpdate): Promise<{ hash: string; changes: ManifestChange[] }>;
+}
+
+export interface ManifestUpdate {
+  /** The new manifest's source text: hashed and kept as the audit snapshot. */
+  readonly text: string;
+  readonly actor: { readonly userId: string; readonly roles: readonly string[] };
+  readonly surface: string;
+  /** The tenants whose audit chains record the change. */
+  readonly tenants: readonly string[];
 }
 
 export function createEngine(d: EngineDeps): Engine {
   const now = d.clock ?? Date.now;
+  let manifest = d.manifest;
+  let manifestHash: string | undefined;
   const iso = () => new Date(now()).toISOString();
 
   const principalOf = async (token: string): Promise<Principal | undefined> => {
@@ -88,7 +105,7 @@ export function createEngine(d: EngineDeps): Engine {
   /** Fresh context: roles from the IdP/policy engine, flags from the flag service, permissions on demand. */
   const contextOf = async (principal: Principal): Promise<Ctx> => ({
     principal,
-    flags: await d.flags.evaluate({ tenantId: principal.tenantId, userId: principal.userId }, d.manifest.flags),
+    flags: await d.flags.evaluate({ tenantId: principal.tenantId, userId: principal.userId }, manifest.flags),
     permissions: new Map(),
   });
 
@@ -140,7 +157,7 @@ export function createEngine(d: EngineDeps): Engine {
     const ctx = await contextOf(principal);
     const renderId = randomUUID();
     const actor = { userId: principal.userId, roles: [...principal.roles] };
-    const w: WidgetSpec | undefined = Object.hasOwn(d.manifest.widgets, req.widget) ? d.manifest.widgets[req.widget] : undefined;
+    const w: WidgetSpec | undefined = Object.hasOwn(manifest.widgets, req.widget) ? manifest.widgets[req.widget] : undefined;
 
     const finish = async (payload: UiPayload, outcome: 'rendered' | 'unavailable', rule: string, extra: Record<string, Json>, reason?: string): Promise<RenderResult> => {
       const snapshot = { ...payload, ...(payload.kind === 'unavailable' ? {} : { rows: payload.rows.map((r) => ({ ...r, actions: r.actions.map((a) => ({ ...a, capability: `jti:${capabilityIds.get(a.capability) ?? '?'}` })) })) }) };
@@ -277,7 +294,7 @@ export function createEngine(d: EngineDeps): Engine {
         const tb = performance.now();
         let answer: unknown;
         try {
-          answer = await d.backend.read(r.delegate.op, { id: String(readPath(record, d.manifest.widgets[widget]?.recordId ?? 'id')), ...Object.fromEntries(Object.entries(input).map(([k, v]) => [k, String(v)])) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.userId });
+          answer = await d.backend.read(r.delegate.op, { id: String(readPath(record, manifest.widgets[widget]?.recordId ?? 'id')), ...Object.fromEntries(Object.entries(input).map(([k, v]) => [k, String(v)])) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.userId });
         } catch {
           return { decision: 'block', rule: ruleRef(widget, aid, `${r.id}:error`), reason: 'The service could not confirm this action.', approvers: [] };
         } finally {
@@ -320,7 +337,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (cap.userId !== principal.userId) return deny(cap.widget, 'capability:other-user', 'This action was issued to someone else.', bound);
     if (!(await d.store.consumeCapability(cap.jti, cap.expiresAt))) return deny(cap.widget, 'capability:replayed', 'This action was already used; render the widget again.', bound);
 
-    const w = d.manifest.widgets[cap.widget];
+    const w = manifest.widgets[cap.widget];
     const a = w?.actions[cap.action];
     if (w === undefined || a === undefined || w.lookup === undefined) return deny(cap.widget, 'manifest:unknown-action', 'This action no longer exists.', bound);
 
@@ -348,7 +365,7 @@ export function createEngine(d: EngineDeps): Engine {
       const requestedAt = iso();
       const req0 = {
         tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, input: v.input,
-        requestedBy: actor, requestedAt, expiresAt: new Date(now() + d.manifest.approvals.ttlSeconds * 1000).toISOString(),
+        requestedBy: actor, requestedAt, expiresAt: new Date(now() + manifest.approvals.ttlSeconds * 1000).toISOString(),
         approvers: [...verdict.approvers], rule: verdict.rule, reason: verdict.reason, renderId: cap.renderId,
       };
       const approval: Approval = { ...req0, id: randomUUID(), requestHash: requestHash(req0), status: 'pending' };
@@ -399,7 +416,7 @@ export function createEngine(d: EngineDeps): Engine {
     }
 
     // Re-check the live stack before running an approved request: flag, permission, record, blocking rules.
-    const w = d.manifest.widgets[a.widget];
+    const w = manifest.widgets[a.widget];
     const spec = w?.actions[a.action];
     if (w === undefined || spec === undefined || w.lookup === undefined) return refuse('manifest:unknown-action', 'This action no longer exists.');
     const g = await meets({ ...(spec.requires.flag === undefined ? {} : { flag: spec.requires.flag }) }, ctx);
@@ -440,7 +457,32 @@ export function createEngine(d: EngineDeps): Engine {
     audit: (tenantId) => d.store.listAudit(tenantId),
     verify: async (tenantId) => verifyChain(await d.store.listAudit(tenantId), tenantId),
     snapshot: (hash) => d.store.getSnapshot(hash),
+    updateManifest,
   };
+
+  async function updateManifest(next: Manifest, u: ManifestUpdate): Promise<{ hash: string; changes: ManifestChange[] }> {
+    const changes = diffManifests(manifest, next);
+    const hash = sha256({ manifest: u.text });
+    await d.store.putSnapshot(hash, { manifest: u.text });
+    const previous = manifestHash;
+    manifest = next;
+    manifestHash = hash;
+    for (const tenantId of u.tenants) {
+      await audit({
+        tenantId,
+        actor: { userId: u.actor.userId, roles: [...u.actor.roles] },
+        kind: 'manifest.update',
+        widget: '*',
+        outcome: 'updated',
+        rule: `manifest:version#${hash.slice(0, 12)}`,
+        reason: `${String(changes.length)} setting${changes.length === 1 ? '' : 's'} changed.`,
+        context: { changes: changes.slice(0, 50) as unknown as Json, ...(previous === undefined ? {} : { previous }) },
+        snapshot: hash,
+        surface: u.surface,
+      });
+    }
+    return { hash, changes };
+  }
 }
 
 function errorText(body: unknown): string {

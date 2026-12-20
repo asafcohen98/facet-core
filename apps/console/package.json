@@ -2,7 +2,7 @@
   "name": "@facet-app/console",
   "version": "0.0.0",
   "private": true,
-  "description": "Live demo harness and read-only manifest view",
+  "description": "Live demo harness and manifest editor",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
@@ -12,10 +12,12 @@
   },
   "dependencies": {
     "@facet/contract": "workspace:*",
+    "@facet/manifest": "workspace:*",
     "@facet/ui": "workspace:*",
     "lucide-react": "1.94.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

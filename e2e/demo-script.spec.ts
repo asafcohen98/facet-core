@@ -73,3 +73,29 @@ test('Kestrel Labs has refunds off, so no Refund button', async ({ page }) => {
   await expect(page.getByText(/Refund is not available/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
+
+test('the manifest editor changes what Support sees on the next render, and the change is logged', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await page.getByTestId('cell-invoices-card_last4-support').click();
+  await expect(page.getByTestId('manifest-status')).toHaveText('1 change');
+  await expect(page.getByTestId('manifest-changes')).toContainText('widgets.invoices.fields.card_last4.show.roles');
+  await page.getByTestId('manifest-apply').click();
+  await expect(page.getByTestId('manifest-result')).toContainText('Applied as version');
+
+  await page.getByRole('tab', { name: 'Harness' }).click();
+  await expect(page.getByText('Hidden for your role: Internal note.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: '4242' }).first()).toBeVisible();
+  await expect(page.getByTestId('audit')).toContainText('manifest.update');
+});
+
+test('the manifest editor refuses an invalid manifest before it reaches the proxy', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Manifest' }).click();
+  const yaml = page.getByTestId('manifest-yaml');
+  await yaml.fill((await yaml.inputValue()).replace('otherwise: mask', 'otherwise: blur'));
+  await expect(page.getByTestId('manifest-status')).toHaveText('invalid');
+  await expect(page.getByTestId('manifest-problems')).toContainText('widgets.invoices.fields.contact_email.otherwise');
+  await expect(page.getByTestId('manifest-apply')).toBeDisabled();
+});

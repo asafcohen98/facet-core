@@ -166,3 +166,28 @@ describe('"What they saw" audit log', () => {
     expect(await engine.verify('orbitly')).toMatchObject({ ok: false, brokenAt: 1 });
   });
 });
+
+describe('Manifest updates', () => {
+  const text = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
+  const admin = { userId: 'admin@console', roles: ['manifest_admin'] };
+
+  it('applies to the next render: Support now sees the card', async () => {
+    const next = text.replace('card_last4:    { label: Card, show: { roles: [finance_manager] }', 'card_last4:    { label: Card, show: { roles: [support, finance_manager] }');
+    await engine.updateManifest(loadManifest(next), { text: next, actor: admin, surface: 'test', tenants: ['orbitly'] });
+    expect((await invoices('sam@orbitly')).rows[0]!.values.card_last4).toBe('4242');
+  });
+
+  it('applies to a capability issued before the change, and is written to the audit chain', async () => {
+    const cap = refundOf(await invoices('sam@orbitly'), 'ORB-1002').capability;
+    const next = text.replace('value: 500 }', 'value: 100 }');
+    const { hash, changes } = await engine.updateManifest(loadManifest(next), { text: next, actor: admin, surface: 'test', tenants: ['orbitly', 'kestrel'] });
+    expect(changes).toEqual([{ path: 'widgets.invoices.actions.refund.rules.big-refund.when.0.value', change: 'changed', from: 500, to: 100 }]);
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: cap, input: { amount: 120 }, surface: 'test' })).toMatchObject({ outcome: 'pending_approval', rule: 'manifest:invoices.refund#big-refund' });
+
+    const entry = (await engine.audit('orbitly')).find((e) => e.kind === 'manifest.update');
+    expect(entry).toMatchObject({ outcome: 'updated', actor: admin, snapshot: hash, rule: `manifest:version#${hash.slice(0, 12)}` });
+    expect(await engine.snapshot(hash)).toEqual({ manifest: next });
+    expect(await engine.verify('orbitly')).toMatchObject({ ok: true });
+    expect((await engine.audit('kestrel')).some((e) => e.kind === 'manifest.update')).toBe(true);
+  });
+});

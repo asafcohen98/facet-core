@@ -41,6 +41,10 @@ export interface Approval {
   canDecide: boolean;
 }
 
+export type ManifestApplied =
+  | { ok: true; hash: string; changes: { path: string; change: string; from?: unknown; to?: unknown }[] }
+  | { ok: false; problems: string[] };
+
 export type ActResponse = ActionOutcome & { timing?: { totalMs: number; backendMs: number } };
 
 const json = async <T>(res: Response): Promise<T> => (await res.json()) as T;
@@ -58,6 +62,7 @@ export const api = {
   setFlag: async (tenant: string, flag: string, value: boolean) => json<DemoState>(await post('/demo/flags', { tenant, flag, value })),
   reset: async () => json<DemoState>(await post('/demo/reset', {})),
   manifest: async () => (await fetch(new URL('/demo/manifest', PROXY))).text(),
+  applyManifest: async (text: string) => json<ManifestApplied>(await fetch(new URL('/demo/manifest', PROXY), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })),
   audit: async (tenant: string) => json<{ entries: AuditEntry[]; verify: Verify }>(await fetch(new URL(`/demo/audit?tenant=${encodeURIComponent(tenant)}`, PROXY))),
   snapshot: async (hash: string) => json<unknown>(await fetch(new URL(`/demo/snapshot/${hash}`, PROXY))),
   tamper: async (tenant: string, seq: number) => json<{ tampered: boolean; verify: Verify }>(await post('/demo/tamper', { tenant, seq })),

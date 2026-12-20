@@ -23,7 +23,7 @@ const unauthorized = (reply: FastifyReply) => reply.code(401).send({ error: 'una
 
 export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 64 * 1024 });
-  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
+  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST', 'PUT'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
@@ -119,7 +119,14 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
     await demo.reset();
     return demo.state();
   });
-  app.get('/demo/manifest', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(demo.manifestText));
+  app.get('/demo/manifest', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(demo.manifestText()));
+  app.put<{ Body: { text: string } }>('/demo/manifest', {
+    bodyLimit: 256 * 1024,
+    schema: { body: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 100_000 } } } },
+  }, async (req, reply) => {
+    const r = await demo.applyManifest(req.body.text);
+    return r.ok ? r : reply.code(422).send(r);
+  });
   app.get<{ Querystring: { tenant: string } }>('/demo/audit', { schema: { querystring: { type: 'object', required: ['tenant'], properties: { tenant: TENANT } } } }, async (req) => ({
     entries: await engine.audit(req.query.tenant),
     verify: await engine.verify(req.query.tenant),
