@@ -135,7 +135,8 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
   app.get('/demo/audit/stream', (req, reply) => {
     reply.hijack();
     // CORS headers come from @fastify/cors (allowlisted origins), set on the reply before it was hijacked.
-    reply.raw.writeHead(200, { ...reply.getHeaders(), 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    const set = Object.fromEntries(Object.entries(reply.getHeaders()).filter((e): e is [string, string | number | string[]] => e[1] !== undefined));
+    reply.raw.writeHead(200, { ...set, 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     reply.raw.write(': connected\n\n');
     const off = demo.subscribe((e: AuditEntry) => reply.raw.write(`data: ${JSON.stringify({ tenantId: e.tenantId, seq: e.seq })}\n\n`));
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);
