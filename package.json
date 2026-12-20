@@ -13,7 +13,6 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:tenant-escape": "vitest run --project tenant-escape",
     "e2e": "playwright test",
     "db:up": "docker compose up -d --wait postgres redis",
     "db:down": "docker compose down",
@@ -22,14 +21,8 @@
     "security:sbom": "cdxgen -t js -o sbom.cdx.json --spec-version 1.6 .",
     "security:lockfile": "node scripts/check-lockfile.mjs",
     "security:semgrep-test": "semgrep --test .semgrep/rules",
-    "start:servers": "pnpm --parallel --filter @facet/gateway --filter @facet/mcp-server --filter @facet-app/demo-vendor-api run start",
-    "security:dast": "bash scripts/dast-baseline.sh",
-    "manifests:draft": "tsx packages/runtime/scripts/draft-manifests.ts",
-    "contracts:extract": "tsx packages/contracts/scripts/extract.ts",
-    "mapping:generate": "tsx packages/mapper/scripts/generate.ts",
-    "mapping:eval": "tsx packages/mapper/scripts/eval.ts",
-    "sync": "tsx packages/sync/scripts/sync.ts",
-    "wrappers:generate": "tsx packages/wrappers/scripts/generate.ts"
+    "start:servers": "pnpm --parallel --filter @facet/proxy --filter @facet/mcp-apps --filter @facet-app/billing-api run start",
+    "security:dast": "bash scripts/dast-baseline.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

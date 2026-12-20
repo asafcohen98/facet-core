@@ -1,11 +1,6 @@
-# Facet local stack. M0: state stores only. Services are added milestone by milestone (M8 completes it).
+# Facet local stack: state stores. The proxy, mock billing API and console are added as they land.
 # Ports bind to 127.0.0.1 only. Real deployments must set their own secrets (see .env.example).
 name: facet
-
-# Optional real open-source upstreams (Wazuh, DefectDojo): `docker compose --profile real up -d`.
-# Not started by a plain `docker compose up`. See apps/real-targets/README.md.
-include:
-  - path: apps/real-targets/compose.yaml
 
 services:
   postgres:

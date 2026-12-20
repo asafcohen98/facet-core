@@ -1,0 +1,98 @@
+// BackendAdapter for the company's existing REST endpoints. Each operation the manifest names maps to a
+// method and a path template; path parameters are encoded, query and body keys are allowlisted per op.
+// The proxy's service credential is sent server-side only; the agent never sees it.
+import { BackendError, type BackendAdapter } from './types';
+
+export interface RestOp {
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** e.g. `/invoices/{id}/refunds` */
+  readonly path: string;
+  readonly query?: readonly string[];
+  readonly body?: readonly string[];
+}
+
+export interface RestBackendOptions {
+  readonly baseUrl: string;
+  readonly serviceKey: string;
+  readonly ops: Readonly<Record<string, RestOp>>;
+  readonly fetch?: typeof fetch;
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
+}
+
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (res.body === null) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new BackendError('bad_response', 'backend response too large');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export function buildPath(template: string, params: Readonly<Record<string, unknown>>): { path: string; used: Set<string> } {
+  const used = new Set<string>();
+  const path = template.replace(/\{([A-Za-z0-9_]+)\}/g, (_m, name: string) => {
+    const v = params[name];
+    if (typeof v !== 'string' && typeof v !== 'number') throw new BackendError('bad_response', `missing path parameter ${name}`);
+    used.add(name);
+    return encodeURIComponent(String(v));
+  });
+  return { path, used };
+}
+
+export function createRestBackend(o: RestBackendOptions): BackendAdapter {
+  const doFetch = o.fetch ?? fetch;
+  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: { tenantId: string; userId: string }) => {
+    const op = Object.hasOwn(o.ops, opName) ? o.ops[opName] : undefined;
+    if (op === undefined) throw new BackendError('unknown_op', `unknown op ${opName}`);
+    const { path, used } = buildPath(op.path, values);
+    const url = new URL(path, o.baseUrl);
+    for (const q of op.query ?? []) {
+      const v = values[q];
+      if (!used.has(q) && (typeof v === 'string' || typeof v === 'number')) url.searchParams.set(q, String(v));
+    }
+    const body = op.body === undefined ? undefined : JSON.stringify(Object.fromEntries(op.body.filter((k) => values[k] !== undefined).map((k) => [k, values[k]])));
+    let res: Response;
+    try {
+      res = await doFetch(url, {
+        method: op.method,
+        headers: { authorization: `Bearer ${o.serviceKey}`, 'x-tenant-id': ctx.tenantId, 'x-user-id': ctx.userId, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body }),
+        signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
+        redirect: 'error',
+      });
+    } catch {
+      throw new BackendError('unavailable', 'backend unreachable');
+    }
+    const text = await readCapped(res, o.maxBytes ?? 5 * 1024 * 1024);
+    let parsed: unknown = null;
+    if (text !== '') {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new BackendError('bad_response', 'backend returned non-JSON');
+      }
+    }
+    return { status: res.status, ok: res.ok, body: parsed };
+  };
+  return {
+    async read(op, params, ctx) {
+      const r = await call(op, params, ctx);
+      if (r.status === 404) throw new BackendError('not_found', 'not found');
+      if (!r.ok) throw new BackendError('unavailable', `backend answered ${String(r.status)}`);
+      return r.body;
+    },
+    async execute(op, input, ctx) {
+      return call(op, input, ctx);
+    },
+  };
+}

@@ -1,0 +1,206 @@
+// The mapping manifest: one YAML registry that binds each widget, field and action to signals from the
+// company's own stack (permissions via the AuthAdapter, roles, flags via the FlagsAdapter), to backend
+// operations via the BackendAdapter, and to rules on the real input. Conditions are structured data
+// evaluated by `holds` (no expressions, no eval). Everything not listed is denied.
+import { parse } from 'yaml';
+import { z } from 'zod';
+
+const KEY = /^[a-z][a-z0-9_]{0,59}$/;
+const PERMISSION = /^[a-z][a-z0-9_.:-]{0,99}$/;
+const key = z.string().regex(KEY, { error: 'lowercase letters, digits and "_", starting with a letter' });
+const op = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,59}$/, { error: 'an operation name: letters, digits and "_"' });
+const ruleId = z.string().regex(/^[a-z][a-z0-9_-]{0,59}$/, { error: 'lowercase letters, digits, "_" and "-"' });
+const text = (max: number) => z.string().trim().min(1).max(max);
+const roles = z.array(key).min(1).max(20);
+
+/** A value in a condition: a literal, or a path into the evaluation scope (`record.amount_paid`). */
+export const Operand = z.union([z.number(), z.string().max(200), z.boolean(), z.strictObject({ from: z.string().regex(/^(input|record|flags|user)\.[a-z0-9_.]+$/) })]);
+export type Operand = z.infer<typeof Operand>;
+
+export const Condition = z.union([
+  z.strictObject({
+    field: z.string().regex(/^(input|record|flags|user)\.[a-z0-9_.]+$/, { error: 'a path under input., record., flags. or user.' }),
+    op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in']),
+    value: z.union([Operand, z.array(z.union([z.number(), z.string().max(200)])).max(50)]),
+  }),
+  z.strictObject({ roles: roles }),
+  z.strictObject({ notRoles: roles }),
+  z.strictObject({ flag: key }),
+]);
+export type Condition = z.infer<typeof Condition>;
+
+export const Requires = z.strictObject({
+  permission: z.string().regex(PERMISSION).optional(),
+  flag: key.optional(),
+  roles: roles.optional(),
+});
+export type Requires = z.infer<typeof Requires>;
+
+export const FieldSpec = z.strictObject({
+  label: text(120),
+  format: z.enum(['text', 'currency', 'date', 'status']).default('text'),
+  /** Who sees the clear value. Absent: everyone who sees the widget. */
+  show: z.strictObject({ roles: roles }).optional(),
+  /** What everyone else gets. */
+  otherwise: z.enum(['mask', 'hide']).default('hide'),
+  toModel: z.boolean().default(false),
+});
+export type FieldSpec = z.infer<typeof FieldSpec>;
+
+export const InputSpec = z.strictObject({
+  type: z.enum(['number', 'string']),
+  label: text(120),
+  required: z.boolean().default(true),
+  min: z.number().optional(),
+  /** A literal, or a record field resolved at render (shown as the max) and re-checked at action time. */
+  max: z.union([z.number(), z.strictObject({ from: z.string().regex(/^record\.[a-z0-9_.]+$/) })]).optional(),
+  maxLength: z.number().int().min(1).max(10_000).optional(),
+});
+export type InputSpec = z.infer<typeof InputSpec>;
+
+export const Rule = z.strictObject({
+  id: ruleId,
+  when: z.array(Condition).min(1).max(10),
+  decision: z.enum(['allow', 'approval', 'block']),
+  approvers: roles.optional(),
+  reason: text(300),
+});
+export type Rule = z.infer<typeof Rule>;
+
+export const ActionSpec = z.strictObject({
+  label: text(120),
+  execute: z.strictObject({ op }),
+  requires: Requires.default({}),
+  input: z.record(key, InputSpec).default({}),
+  /** First match wins. */
+  rules: z.array(Rule).max(20).default([]),
+  default: z.enum(['allow', 'approval', 'block']).default('block'),
+  approvers: roles.optional(),
+});
+export type ActionSpec = z.infer<typeof ActionSpec>;
+
+export const WidgetSpec = z.strictObject({
+  title: text(120),
+  kind: z.enum(['table', 'detail']),
+  source: z.strictObject({ op, params: z.array(key).max(10).default([]) }),
+  /** Reads one record by id; the Action Gate uses it to re-read the record before every action. */
+  lookup: z.strictObject({ op }).optional(),
+  recordId: key.default('id'),
+  requires: Requires.default({}),
+  fields: z.record(key, FieldSpec),
+  actions: z.record(key, ActionSpec).default({}),
+});
+export type WidgetSpec = z.infer<typeof WidgetSpec>;
+
+const ManifestDoc = z.strictObject({
+  version: z.literal(1),
+  approvals: z.strictObject({ ttlSeconds: z.number().int().min(60).max(7 * 86_400) }).default({ ttlSeconds: 86_400 }),
+  widgets: z.record(key, WidgetSpec),
+});
+
+export interface Manifest extends z.infer<typeof ManifestDoc> {
+  /** Every flag key the manifest refers to: what the FlagsAdapter is asked for. */
+  readonly flags: readonly string[];
+}
+
+export class ManifestError extends Error {}
+
+function flagsOf(doc: z.infer<typeof ManifestDoc>): string[] {
+  const out = new Set<string>();
+  const fromConds = (cs: readonly Condition[]) => {
+    for (const c of cs) {
+      if ('flag' in c) out.add(c.flag);
+      if ('field' in c && c.field.startsWith('flags.')) out.add(c.field.slice(6));
+    }
+  };
+  for (const w of Object.values(doc.widgets)) {
+    if (w.requires.flag !== undefined) out.add(w.requires.flag);
+    for (const a of Object.values(w.actions)) {
+      if (a.requires.flag !== undefined) out.add(a.requires.flag);
+      for (const r of a.rules) fromConds(r.when);
+    }
+  }
+  return [...out].sort();
+}
+
+/** Parses and validates a manifest. Throws ManifestError with every problem it finds. */
+export function loadManifest(yamlText: string): Manifest {
+  let raw: unknown;
+  try {
+    raw = parse(yamlText, { maxAliasCount: 0, prettyErrors: true });
+  } catch (e) {
+    throw new ManifestError(`not valid YAML: ${e instanceof Error ? (e.message.split('\n')[0] ?? '') : ''}`);
+  }
+  const parsed = ManifestDoc.safeParse(raw);
+  if (!parsed.success) {
+    throw new ManifestError(parsed.error.issues.map((i) => `${i.path.join('.') || 'manifest'}: ${i.message}`).join('\n'));
+  }
+  const doc = parsed.data;
+  const problems: string[] = [];
+  for (const [wid, w] of Object.entries(doc.widgets)) {
+    for (const [aid, a] of Object.entries(w.actions)) {
+      const where = `widgets.${wid}.actions.${aid}`;
+      if (w.lookup === undefined) problems.push(`${where}: the widget needs a lookup op so actions can re-read the record`);
+      if (a.default === 'approval' && a.approvers === undefined) problems.push(`${where}: default approval needs approvers`);
+      for (const r of a.rules) {
+        if (r.decision === 'approval' && r.approvers === undefined) problems.push(`${where}.rules.${r.id}: approval needs approvers`);
+        for (const c of r.when) {
+          const paths = ['field' in c ? c.field : undefined, 'value' in c && typeof c.value === 'object' && c.value !== null && 'from' in c.value ? c.value.from : undefined];
+          for (const p of paths) {
+            if (p?.startsWith('input.') === true && !Object.hasOwn(a.input, p.slice(6))) problems.push(`${where}.rules.${r.id}: ${p} is not a declared input`);
+          }
+        }
+      }
+    }
+  }
+  if (problems.length > 0) throw new ManifestError(problems.join('\n'));
+  return { ...doc, flags: flagsOf(doc) };
+}
+
+/** The scope a condition is evaluated in. */
+export interface Scope {
+  readonly input?: Readonly<Record<string, unknown>>;
+  readonly record?: unknown;
+  readonly flags: Readonly<Record<string, boolean>>;
+  readonly user: { readonly roles: readonly string[]; readonly [k: string]: unknown };
+}
+
+/** Own-property read of a dot path; never walks the prototype chain. */
+export function readPath(value: unknown, path: string): unknown {
+  let cur = value;
+  for (const k of path.split('.')) {
+    if (typeof cur !== 'object' || cur === null || Array.isArray(cur) || !Object.hasOwn(cur, k)) return undefined;
+    cur = (cur as Record<string, unknown>)[k];
+  }
+  return cur;
+}
+
+export const resolve = (scope: Scope, path: string): unknown => readPath(scope, path);
+
+/** Does a condition refer to the action's input? Such conditions can only be decided at action time. */
+export const usesInput = (c: Condition): boolean =>
+  ('field' in c && c.field.startsWith('input.')) || ('value' in c && typeof c.value === 'object' && c.value !== null && !Array.isArray(c.value) && 'from' in c.value && c.value.from.startsWith('input.'));
+
+/** Evaluates one condition. Fails closed: a missing value never satisfies a comparison. */
+export function holds(c: Condition, scope: Scope): boolean {
+  if ('roles' in c) return c.roles.some((r) => scope.user.roles.includes(r));
+  if ('notRoles' in c) return !c.notRoles.some((r) => scope.user.roles.includes(r));
+  if ('flag' in c) return scope.flags[c.flag] === true;
+  const left = resolve(scope, c.field);
+  if (left === undefined || left === null) return false;
+  const right = typeof c.value === 'object' && c.value !== null && !Array.isArray(c.value) ? resolve(scope, c.value.from) : c.value;
+  if (right === undefined || right === null) return false;
+  const num = (v: unknown) => (typeof v === 'number' ? v : Number.NaN);
+  switch (c.op) {
+    case 'eq': return left === right;
+    case 'ne': return left !== right;
+    case 'gt': return num(left) > num(right);
+    case 'gte': return num(left) >= num(right);
+    case 'lt': return num(left) < num(right);
+    case 'lte': return num(left) <= num(right);
+    case 'in': return Array.isArray(right) && right.includes(left as never);
+    case 'not_in': return Array.isArray(right) && !right.includes(left as never);
+  }
+}
+
+export const allHold = (cs: readonly Condition[], scope: Scope): boolean => cs.every((c) => holds(c, scope));

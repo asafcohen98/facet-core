@@ -34,57 +34,24 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Lockfile policy
         run: pnpm security:lockfile
-      - name: Start Postgres and Redis (gateway state; live store tests)
-        run: pnpm db:up
       - run: pnpm typecheck
       - run: pnpm lint
-      - name: Mapper evaluation (precision and recall per stage; fails under 80%)
-        run: pnpm mapping:eval --verbose
-      - name: Contracts and mapping are up to date
-        run: |
-          pnpm contracts:extract apps/demo-vendor-ui config/components/halvard/contracts.json
-          pnpm mapping:generate specs/halvard.json config/components/halvard/contracts.json config/mappings/halvard/mapping.json hosts:HostsTable alerts:AlertFeed hosts:RiskCard
-          pnpm contracts:extract apps/demo-vendor-ui specs/releases/halvard-ui-next.contracts.json --entry src/next/index.ts --version 1.1.0
-          git diff --exit-code config/components config/mappings specs/releases
-      - name: Generated element wrappers are up to date
-        run: pnpm wrappers:generate --check
-      - name: Unit tests (including the gateway stores against real Postgres and Redis)
+      - name: Unit, integration and bypass tests
         run: pnpm test
-        env:
-          FACET_TEST_DATABASE_ADMIN_URL: postgres://facet:facet_local_dev@127.0.0.1:5432/facet
-          FACET_TEST_REDIS_URL: redis://:facet_local_dev@127.0.0.1:6379
-      - name: Build (front ends and Storybook)
+      - name: Build (front ends)
         run: pnpm build
-      - name: Validate docker compose (default stack and the optional real upstreams)
-        run: |
-          docker compose config -q
-          docker compose --profile real --profile real-agents config -q
+      - name: Validate docker compose
+        run: docker compose config -q
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
-      - name: End-to-end tests
+      - name: End-to-end demo script
         run: pnpm e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: playwright-report
-          path: |
-            playwright-report/
-            docs/shots/
+          path: playwright-report/
           retention-days: 14
-
-  # ---------- tenant isolation (must always pass) ----------
-  tenant-escape:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - name: Tenant-escape suite
-        run: pnpm test:tenant-escape
 
   # ---------- SAST ----------
   semgrep:
@@ -163,8 +130,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - name: Start Postgres and Redis
-        run: pnpm db:up
       - name: Start HTTP services
         run: |
           pnpm start:servers > servers.log 2>&1 &

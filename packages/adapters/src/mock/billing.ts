@@ -1,0 +1,118 @@
+// The demo company's billing backend, in memory: customers, invoices, refunds, account credits, per
+// tenant. It enforces its own business rules (no refund above what is refundable), as a real backend
+// would. Served over REST by apps/billing-api; used directly as a BackendAdapter in tests.
+import { BackendError, type BackendAdapter, type BackendContext } from '../types';
+
+export interface Invoice {
+  id: string;
+  number: string;
+  customer: string;
+  contact_email: string;
+  card_last4: string;
+  amount_paid: number;
+  refunded: number;
+  refundable: number;
+  status: 'paid' | 'partially_refunded' | 'refunded';
+  issued_on: string;
+  internal_note: string;
+}
+
+export interface Refund {
+  id: string;
+  invoice: string;
+  amount: number;
+  reason: string;
+  by: string;
+  at: string;
+}
+
+interface TenantBook {
+  invoices: Invoice[];
+  refunds: Refund[];
+  credits: Record<string, number>;
+}
+
+const inv = (id: string, number: string, customer: string, email: string, card: string, paid: number, issued: string, note: string): Invoice => ({
+  id, number, customer, contact_email: email, card_last4: card, amount_paid: paid, refunded: 0, refundable: paid, status: 'paid', issued_on: issued, internal_note: note,
+});
+
+/** Seed data: two fictional SaaS companies, each with its own customers. */
+export function seedBilling(): Record<string, TenantBook> {
+  return {
+    orbitly: {
+      invoices: [
+        inv('inv_o_1001', 'ORB-1001', 'ACME-114', 'dana@acme-corp.example', '4242', 1240, '2026-11-02', 'Annual plan, renegotiated in Q3.'),
+        inv('inv_o_1002', 'ORB-1002', 'ACME-114', 'dana@acme-corp.example', '4242', 120, '2026-12-01', 'Seat top-up.'),
+        inv('inv_o_1003', 'ORB-1003', 'GLOBEX-07', 'li@globex.example', '1881', 860, '2026-12-05', 'Paid late twice.'),
+      ],
+      refunds: [],
+      credits: { 'ACME-114': 300, 'GLOBEX-07': 0 },
+    },
+    kestrel: {
+      invoices: [
+        inv('inv_k_2001', 'KES-2001', 'ACME-114', 'ops@acme-corp.example', '5100', 740, '2026-11-20', 'Pilot converted to paid.'),
+        inv('inv_k_2002', 'KES-2002', 'INITECH-3', 'peter@initech.example', '3011', 99, '2026-12-03', 'Starter plan.'),
+      ],
+      refunds: [],
+      credits: { 'ACME-114': 50 },
+    },
+  };
+}
+
+export interface MockBilling extends BackendAdapter {
+  reset(): void;
+  refunds(tenantId: string): readonly Refund[];
+}
+
+export function createMockBilling(opts: { clock?: () => number; ids?: () => string } = {}): MockBilling {
+  let books = seedBilling();
+  const now = opts.clock ?? Date.now;
+  let n = 0;
+  const nextId = opts.ids ?? (() => `rf_${String(++n).padStart(4, '0')}`);
+  const book = (ctx: BackendContext): TenantBook => {
+    const b = Object.hasOwn(books, ctx.tenantId) ? books[ctx.tenantId] : undefined;
+    if (b === undefined) throw new BackendError('not_found', 'unknown tenant');
+    return b;
+  };
+  const copy = <T>(v: T): T => structuredClone(v);
+  return {
+    async read(op, params, ctx) {
+      const b = book(ctx);
+      switch (op) {
+        case 'listInvoices':
+          return copy(b.invoices.filter((i) => params.customer === undefined || i.customer === params.customer));
+        case 'getInvoice': {
+          const i = b.invoices.find((x) => x.id === params.id);
+          if (i === undefined) throw new BackendError('not_found', 'no such invoice');
+          return copy(i);
+        }
+        case 'getCredits': {
+          const c = params.customer ?? '';
+          if (!Object.hasOwn(b.credits, c)) throw new BackendError('not_found', 'no such customer');
+          return { id: c, customer: c, balance: b.credits[c] };
+        }
+        default:
+          throw new BackendError('unknown_op', `unknown read op ${op}`);
+      }
+    },
+    async execute(op, input, ctx) {
+      const b = book(ctx);
+      if (op !== 'createRefund') throw new BackendError('unknown_op', `unknown write op ${op}`);
+      const i = b.invoices.find((x) => x.id === input.id);
+      if (i === undefined) return { ok: false, status: 404, body: { error: 'no such invoice' } };
+      const amount = input.amount;
+      if (typeof amount !== 'number' || !(amount > 0)) return { ok: false, status: 422, body: { error: 'amount must be positive' } };
+      if (amount > i.refundable + 1e-9) return { ok: false, status: 422, body: { error: 'amount exceeds the refundable balance' } };
+      const r: Refund = { id: nextId(), invoice: i.id, amount, reason: typeof input.reason === 'string' ? input.reason : '', by: ctx.userId, at: new Date(now()).toISOString() };
+      b.refunds.push(r);
+      i.refunded = Math.round((i.refunded + amount) * 100) / 100;
+      i.refundable = Math.round((i.amount_paid - i.refunded) * 100) / 100;
+      i.status = i.refundable === 0 ? 'refunded' : 'partially_refunded';
+      return { ok: true, status: 201, body: copy(r) };
+    },
+    reset() {
+      books = seedBilling();
+    },
+    refunds: (t) => copy(books[t]?.refunds ?? []),
+  };
+}

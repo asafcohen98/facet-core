@@ -1,0 +1,16 @@
+{
+  "name": "@facet/adapters",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Bring-your-own-stack adapters (auth, flags, backend) with mock implementations",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  }
+}

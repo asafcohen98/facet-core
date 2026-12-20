@@ -1,0 +1,38 @@
+// The demo company's existing stack, mocked: its users and roles (as its IdP and policy engine hold
+// them) and its feature flags. Two fictional tenants of a fictional billing product.
+import type { MockUser } from './auth';
+
+export const DEMO_TENANTS = [
+  { id: 'orbitly', name: 'Orbitly' },
+  { id: 'kestrel', name: 'Kestrel Labs' },
+] as const;
+
+export const DEMO_ROLES = ['viewer', 'support', 'finance_manager'] as const;
+
+export const DEMO_USERS: readonly MockUser[] = [
+  { id: 'vera@orbitly', name: 'Vera (Viewer)', tenantId: 'orbitly', roles: ['viewer'] },
+  { id: 'sam@orbitly', name: 'Sam (Support)', tenantId: 'orbitly', roles: ['support'] },
+  { id: 'fiona@orbitly', name: 'Fiona (Finance Manager)', tenantId: 'orbitly', roles: ['finance_manager'] },
+  { id: 'kim@kestrel', name: 'Kim (Viewer)', tenantId: 'kestrel', roles: ['viewer'] },
+  { id: 'kai@kestrel', name: 'Kai (Support)', tenantId: 'kestrel', roles: ['support'] },
+  { id: 'kate@kestrel', name: 'Kate (Finance Manager)', tenantId: 'kestrel', roles: ['finance_manager'] },
+];
+
+export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+  viewer: ['invoices:read'],
+  support: ['invoices:read', 'refunds:create'],
+  finance_manager: ['invoices:read', 'refunds:create', 'credits:read'],
+};
+
+export const DEMO_FLAGS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {
+  orbitly: { refunds_v2: true, credits_panel: true },
+  kestrel: { refunds_v2: false, credits_panel: false },
+};
+
+/** How the proxy reaches the billing backend's existing REST endpoints. */
+export const BILLING_REST_OPS = {
+  listInvoices: { method: 'GET', path: '/invoices', query: ['customer'] },
+  getInvoice: { method: 'GET', path: '/invoices/{id}' },
+  getCredits: { method: 'GET', path: '/customers/{customer}/credits' },
+  createRefund: { method: 'POST', path: '/invoices/{id}/refunds', body: ['amount', 'reason'] },
+} as const;

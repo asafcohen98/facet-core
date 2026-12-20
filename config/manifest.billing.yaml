@@ -1,0 +1,59 @@
+# Mapping manifest for the demo company's billing product (fictional).
+# Binds each widget, field and action to the company's own signals: permissions (AuthAdapter), roles,
+# feature flags (FlagsAdapter) and backend operations (BackendAdapter), plus rules on the real input.
+# Anything not listed here never leaves the proxy.
+version: 1
+
+approvals:
+  ttlSeconds: 86400
+
+widgets:
+  invoices:
+    title: Invoices
+    kind: table
+    source: { op: listInvoices, params: [customer] }
+    lookup: { op: getInvoice }
+    recordId: id
+    requires: { permission: "invoices:read" }
+    fields:
+      number:        { label: Invoice, toModel: true }
+      customer:      { label: Customer, toModel: true }
+      contact_email: { label: Billing contact, show: { roles: [support, finance_manager] }, otherwise: mask }
+      card_last4:    { label: Card, show: { roles: [finance_manager] }, otherwise: hide }
+      amount_paid:   { label: Paid, format: currency, toModel: true }
+      refundable:    { label: Refundable, format: currency }
+      status:        { label: Status, format: status, toModel: true }
+      issued_on:     { label: Issued, format: date }
+      internal_note: { label: Internal note, show: { roles: [finance_manager] }, otherwise: hide }
+    actions:
+      refund:
+        label: Refund
+        execute: { op: createRefund }
+        requires: { permission: "refunds:create", flag: refunds_v2 }
+        input:
+          amount: { type: number, label: Amount (USD), min: 0.01, max: { from: record.refundable } }
+          reason: { type: string, label: Reason, maxLength: 200, required: false }
+        rules:
+          - id: over-refundable
+            when:
+              - { field: input.amount, op: gt, value: { from: record.refundable } }
+            decision: block
+            reason: The amount is more than the invoice's refundable balance.
+          - id: big-refund
+            when:
+              - { field: input.amount, op: gt, value: 500 }
+              - { notRoles: [finance_manager] }
+            decision: approval
+            approvers: [finance_manager]
+            reason: Refunds over $500 need a finance manager's approval.
+        default: allow
+
+  credits:
+    title: Account credits
+    kind: detail
+    source: { op: getCredits, params: [customer] }
+    recordId: id
+    requires: { permission: "credits:read", flag: credits_panel }
+    fields:
+      customer: { label: Customer, toModel: true }
+      balance:  { label: Credit balance, format: currency, toModel: true }
