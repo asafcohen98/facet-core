@@ -44,6 +44,15 @@ describe('render decision (/v1/elements)', () => {
     expect(await last(TEST_IDS.acme, 'render')).toMatchObject({ decision: 'allow', target: { element: 'halvard.hosts' }, actor: { id: 'sam' } });
   });
 
+  it('includes the element\'s resource (schema only), limited to the fields this viewer may see', async () => {
+    const d = (await app.inject({ method: 'GET', url: '/v1/elements/halvard.hosts', headers: auth(await lead()) })).json<{ upstream: string; fields: Record<string, string>; resource: { id: string; list: { itemsPath: string[] }; fields: { path: string }[]; listFields: { path: string }[]; actions: { operationId: string; label: string }[] } }>();
+    expect(d.upstream).toBe('halvard');
+    expect(d.resource.id).toBe('hosts');
+    expect(d.resource.list.itemsPath).toEqual(['data']);
+    for (const f of [...d.resource.fields, ...d.resource.listFields]) expect(Object.keys(d.fields)).toContain(f.path);
+    expect(d.resource.actions.map((a) => a.label)).toEqual(expect.arrayContaining(['Isolate host']));
+  });
+
   it('masks PII for MSSP partners and says which rule did it', async () => {
     const d = (await app.inject({ method: 'GET', url: '/v1/elements/halvard.hosts', headers: auth(await partner()) })).json<Record<string, unknown>>();
     expect(d).toMatchObject({ decision: 'mask', rule: ref('halvard.hosts', 'partners-no-pii'), fields: { owner: 'masked', ip: 'clear' }, export: { allowed: false }, copy: { allowed: false } });

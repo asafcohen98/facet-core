@@ -51,7 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     databaseUrl = u.toString();
   }
   if (store === 'postgres' && databaseUrl === undefined) throw new Error('DATABASE_URL is required');
-  const origins = need('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://127.0.0.1:5175')
+  const origins = need('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://127.0.0.1:5175,http://127.0.0.1:5176')
     .split(',').map((s) => s.trim()).filter(Boolean);
   for (const o of origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)) throw new Error(`not an origin: ${o}`);
   return {

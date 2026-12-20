@@ -2,7 +2,32 @@
 
 Element core. Today: the **element manifest**, the single source of truth that the gateway, the elements, Studio and
 the MCP server read, and **binding** records to component props with an approved `mapping.json` (M4).
-Fetching through the gateway and wrappers arrive in M5.
+Since M5 also the **element core** (`@facet/runtime/element`), which every wrapper calls.
+
+## The element core (`src/element/`, M5)
+
+`mount(host, { element, session, bundle?, neutral?, component?, pin?, onEvent? })` attaches a shadow root to
+`host` and renders one element there:
+
+1. **Session.** `session: { url, body }` is POSTed to the customer's own backend, which returns a short-lived
+   element session (`{ token, expiresAt, gateway }`). It is cached and renewed a minute before expiry. A
+   function can be passed instead (the iframe asks its parent).
+2. **Render decision.** `GET /v1/elements/:element`. On deny the element shows "not available" and makes no
+   data request. On allow it receives the field treatments, the Explain content and the resource schema,
+   filtered to what this viewer may see.
+3. **Mapping.** `GET /v1/elements/:element/mapping` for the pinned version (`facet-element-version`). The
+   mapping names the component library release it was made for, and the bundle supplies that release's
+   components and CSS. If no vendor component is mapped, the neutral kit renders instead.
+4. **Data.** One list read through the gateway proxy, bound with `bindList` / `bindRecord`.
+5. **Actions.** A component event (e.g. `onContain(id)`) is matched to the mapped action. The element shows
+   one confirmation in the spec's words: the label plus the record's name, and the manifest's purpose, side
+   effects and blast radius. It then sends `POST /v1/actions`; the outcome is allowed, sent for approval or
+   not allowed.
+
+The host page hears only outcomes: `ready`, `not-available`, `action` (operation and outcome) and `error`.
+It never hears data. All API text renders as text. `scopeCss` rewrites a library's `:root`, `html` and
+`body` rules to `:host`, so vendor CSS stays inside the element. The entry point turns on zod's jitless mode
+because the elements origin forbids `eval`.
 
 ## Binding (`src/bind.ts`)
 

@@ -14,13 +14,17 @@ import { expect, test } from '@playwright/test';
  * - The hosts element moves to 1.1.0 automatically: the new mapping binds label ← host_name.
  * - An embed pinned to 1.0.0 still gets hostname and its own components (compatibility layer).
  * - The removed enum value opens a review item; the alerts element keeps serving 1.0.0.
- * Customer apps (demo-customer) arrive in M5; this proof runs through the gateway and the Studio preview.
+ * - M5: Acme Bank's two customer apps, built before the sync and not rebuilt, run against the same stack.
+ *   Their generated wrappers are pinned to 1.0.0 and keep working; `?version=current` follows 1.1.0 and
+ *   renders with the library release that version's mapping names.
  */
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = resolve(ROOT, 'docs/shots');
-const PORTS = { api: 4210, gateway: 4010, studio: 5183 } as const;
+const PORTS = { api: 4210, gateway: 4010, studio: 5183, customer: 5185, elements: 5186 } as const;
 const GATEWAY = `http://127.0.0.1:${PORTS.gateway}`;
 const STUDIO = `http://127.0.0.1:${PORTS.studio}`;
+const CUSTOMER = `http://127.0.0.1:${PORTS.customer}`;
+const ELEMENTS = `http://127.0.0.1:${PORTS.elements}`;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -62,14 +66,22 @@ test.beforeAll(async () => {
   start(tsx, ['apps/demo-vendor-api/src/main.ts'], { DEMO_VENDOR_API_PORT: String(PORTS.api), HALVARD_RELEASE: 'next', LOG_LEVEL: 'warn' });
   start(tsx, ['packages/gateway/src/main.ts'], {
     GATEWAY_PORT: String(PORTS.gateway), FACET_STORE: 'memory', FACET_CONFIG_DIR: join(dir, 'config'), FACET_SPEC_ROOT: dir,
-    HALVARD_URL: `http://127.0.0.1:${PORTS.api}`, FACET_ALLOWED_ORIGINS: STUDIO, LOG_LEVEL: 'warn',
+    HALVARD_URL: `http://127.0.0.1:${PORTS.api}`, FACET_ALLOWED_ORIGINS: [STUDIO, CUSTOMER, ELEMENTS].join(','), LOG_LEVEL: 'warn',
   });
   start('pnpm', ['--filter', '@facet-app/studio', 'exec', 'vite', '--port', String(PORTS.studio)], {
     FACET_GATEWAY_URL: GATEWAY, FACET_CONFIG_DIR: join(dir, 'config'), FACET_SPEC_ROOT: dir, FACET_VITE_CACHE_DIR: join(dir, 'vite-cache'),
   });
+  start('pnpm', ['--filter', '@facet/wrappers', 'exec', 'vite'], {
+    FACET_ELEMENTS_PORT: String(PORTS.elements), FACET_EMBED_ORIGINS: CUSTOMER, FACET_GATEWAYS: GATEWAY, FACET_VITE_CACHE_DIR: join(dir, 'vite-cache-elements'),
+  });
+  start('pnpm', ['--filter', '@facet-app/demo-customer', 'exec', 'vite', '--port', String(PORTS.customer)], {
+    FACET_GATEWAY_URL: GATEWAY, FACET_ELEMENTS_URL: ELEMENTS, FACET_VITE_CACHE_DIR: join(dir, 'vite-cache-customer'),
+  });
   await ready(`http://127.0.0.1:${PORTS.api}/readyz`);
   await ready(`${GATEWAY}/readyz`);
   await ready(`${STUDIO}/`);
+  await ready(`${ELEMENTS}/mount.js`);
+  await ready(`${CUSTOMER}/`);
 });
 
 test.afterAll(() => {
@@ -137,3 +149,47 @@ test('an embed pinned to 1.0.0 keeps its shape and its components', async ({ pag
   await expect(table.locator('tbody tr').first()).toContainText(pinned.data[0]?.hostname ?? '?');
   await page.getByTestId('mapping-hosts-HostsTable').locator('..').locator('..').screenshot({ path: `${SHOTS}/m4b-pinned.png` });
 });
+
+/** Hosts as an embed at `pin` receives them (the field names that version's mapping reads). */
+async function hostsAt(pin: string): Promise<{ hostname?: string; host_name?: string }[]> {
+  const token = ((await (await fetch(`${STUDIO}/api/facet-session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ as: 'soc-lead' }) })).json()) as { token: string }).token;
+  const res = await fetch(`${GATEWAY}/v1/upstreams/halvard/hosts?limit=200`, { headers: { authorization: `Bearer ${token}`, 'facet-element-version': pin } });
+  return ((await res.json()) as { data: { hostname?: string; host_name?: string }[] }).data;
+}
+
+/** Elements load the first page of a list (the element core's page size). */
+const PAGE = 100;
+
+for (const app of [{ name: 'React app', path: '/' }, { name: 'plain HTML page', path: '/plain.html' }]) {
+  test(`customer ${app.name}: unchanged embeds stay on 1.0.0; ?version=current follows 1.1.0`, async ({ page }) => {
+    const pinned = await hostsAt('1.0.0');
+    const current = await hostsAt('1.1.0');
+    const sep = app.path.includes('?') ? '&' : '?';
+
+    // As generated (pinned to 1.0.0): the old shape through the compatibility layer, the old components.
+    await page.goto(`${CUSTOMER}${app.path}${sep}as=soc-lead`);
+    const hosts = page.getByTestId('hosts');
+    await expect(hosts.locator('tbody tr')).toHaveCount(Math.min(pinned.length, PAGE));
+    await expect(hosts.locator('tbody tr td:first-child').first()).toHaveText(pinned[0]?.hostname ?? '?');
+    await expect(page.getByTestId('element-events')).toContainText('ready: halvard.hosts v1.0.0');
+    // The retired alert severity is held for review: alerts keep serving 1.0.0 and render.
+    await expect(page.getByTestId('element-events')).toContainText('ready: halvard.alerts v1.0.0');
+    await expect(page.getByTestId('alerts').locator('[data-facet-state="ready"]')).toBeVisible();
+
+    // Following the current version: renamed field, renamed component prop, next library release.
+    await page.goto(`${CUSTOMER}${app.path}${sep}as=soc-lead&version=current`);
+    await expect(hosts.locator('tbody tr')).toHaveCount(Math.min(current.length, PAGE));
+    await expect(hosts.locator('tbody tr td:first-child').first()).toHaveText(current[0]?.host_name ?? '?');
+    await expect(page.getByTestId('element-events')).toContainText('ready: halvard.hosts v1.1.0');
+    // The new field is not shown before it is classified, and nothing failed to render.
+    await expect(hosts).not.toContainText('site');
+    await expect(page.locator('[data-facet-state="failed"]')).toHaveCount(0);
+    if (app.path === '/plain.html') {
+      const frame = page.frameLocator('[data-testid="hosts-frame"] iframe');
+      await page.getByTestId('hosts-frame').scrollIntoViewIfNeeded();
+      await expect(frame.locator('tbody tr td:first-child').first()).toHaveText(current[0]?.host_name ?? '?');
+    } else {
+      await page.screenshot({ path: `${SHOTS}/m5-synced-react.png` });
+    }
+  });
+}

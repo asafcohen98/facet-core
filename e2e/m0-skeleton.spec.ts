@@ -31,5 +31,5 @@ test('demo vendor UI (Storybook) is up', async ({ request }) => {
 
 test('demo customer renders', async ({ page }) => {
   await page.goto('http://127.0.0.1:5175/');
-  await expect(page.getByRole('heading', { name: 'Acme Bank: security overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Acme Bank · Security overview' })).toBeVisible();
 });

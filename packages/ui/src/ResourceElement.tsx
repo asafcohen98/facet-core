@@ -23,9 +23,11 @@ export interface ResourceElementProps {
   readonly policy?: ElementPolicyView;
   /** Download the list as CSV through the gateway (shown only when policy allows export). */
   readonly onExport?: () => void;
+  /** Buttons confirm before calling onAction (default). Off when the caller confirms itself. */
+  readonly confirmActions?: boolean;
 }
 
-export function ResourceElement({ resource: specResource, body, actionStates = {}, onAction, now, height, policy, onExport }: ResourceElementProps): ReactNode {
+export function ResourceElement({ resource: specResource, body, actionStates = {}, onAction, now, height, policy, onExport, confirmActions = true }: ResourceElementProps): ReactNode {
   const resource = resourceFor(specResource, policy);
   const rows = resource.list === undefined ? [] : itemsAt(body, resource.list.itemsPath);
   const [selected, setSelected] = useState<string | undefined>(undefined);
@@ -80,13 +82,13 @@ export function ResourceElement({ resource: specResource, body, actionStates = {
             </Tooltip>
           )}
           {collectionActions.map((a) => (
-            <ActionButton key={a.operationId} action={a} state={actionStates[a.operationId] ?? a.policy} reason={a.policyReason} size="xs" onConfirm={(k) => onAction?.(a, k)} />
+            <ActionButton key={a.operationId} action={a} state={actionStates[a.operationId] ?? a.policy} reason={a.policyReason} size="xs" confirm={confirmActions} onConfirm={(k) => onAction?.(a, k)} />
           ))}
         </Group>
       </Group>
       <DataTable resource={resource} rows={rows} onRowClick={(_r, id) => setSelected(id)} selectedId={record === undefined ? undefined : recordId(resource, record, Math.max(index, 0))} {...nowProp} {...(height === undefined ? {} : { height })} />
       {record === undefined ? null : (
-        <DetailCard resource={resource} record={record} actionStates={actionStates} onAction={(a, k) => onAction?.(a, k, record)} {...nowProp} />
+        <DetailCard resource={resource} record={record} actionStates={actionStates} confirmActions={confirmActions} onAction={(a, k) => onAction?.(a, k, record)} {...nowProp} />
       )}
     </Stack>
   );

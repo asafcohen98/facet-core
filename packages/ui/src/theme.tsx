@@ -1,6 +1,6 @@
 // One provider turns a token set into a fully themed element: Mantine theme, Mantine's own
 // surface variables, `--facet-*` variables and the ECharts theme all come from the same tokens.
-import { MantineProvider } from '@mantine/core';
+import { MantineProvider, mergeThemeOverrides } from '@mantine/core';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { toMantineCssVariablesResolver, toMantineTheme, type FacetTokens } from '@facet/tokens';
 
@@ -19,10 +19,15 @@ export interface FacetThemeProviderProps {
   readonly cssVariablesSelector?: string;
   /** Root element for the colour-scheme attribute (a shadow root host). */
   readonly getRootElement?: () => HTMLElement | undefined;
+  /** Where popovers, tooltips and modals render. Inside the element's shadow root, so they stay styled and never leak into the host page. */
+  readonly portalTarget?: HTMLElement;
 }
 
-export function FacetThemeProvider({ tokens, children, cssVariablesSelector, getRootElement }: FacetThemeProviderProps): ReactNode {
-  const theme = useMemo(() => toMantineTheme(tokens), [tokens]);
+export function FacetThemeProvider({ tokens, children, cssVariablesSelector, getRootElement, portalTarget }: FacetThemeProviderProps): ReactNode {
+  const theme = useMemo(
+    () => (portalTarget === undefined ? toMantineTheme(tokens) : mergeThemeOverrides(toMantineTheme(tokens), { components: { Portal: { defaultProps: { target: portalTarget } } } })),
+    [tokens, portalTarget],
+  );
   const resolver = useMemo(() => toMantineCssVariablesResolver(tokens), [tokens]);
   return (
     <TokensContext.Provider value={tokens}>

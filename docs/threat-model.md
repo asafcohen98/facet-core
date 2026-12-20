@@ -3,7 +3,7 @@
 Method: STRIDE per component. Updated at the end of every milestone (CLAUDE.md, Security).
 Each mitigation names the milestone that delivers it and its state: **done**, **planned**, or **gap**.
 
-Last updated: M4b (contract sync, element versions, gateway compatibility layer), 2026-12-20.
+Last updated: M5 (element core, wrappers, elements origin, customer apps), 2026-12-20.
 
 ## 1. What we protect
 
@@ -58,10 +58,14 @@ Last updated: M4b (contract sync, element versions, gateway compatibility layer)
 ### Element runtime and wrappers (`packages/runtime`, `packages/wrappers`, `packages/ui`)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
-| **S**poofing | Host page posts fake messages to the element iframe | `postMessage` with explicit target origin; listeners check `event.origin` (Semgrep rules `facet-postmessage-wildcard-origin`, `facet-message-listener-needs-origin-check`) | M0 (rules), M5 | **done** (rules) |
-| **T**ampering | Host page script reaches into element DOM | Separate origin, sandboxed iframe, shadow root for neutral elements | M5 | planned |
-| **I**nformation disclosure | Element token readable by customer code | Token held inside the element origin only; never exposed to wrappers' public API | M5 | planned |
-| **E**levation of privilege | XSS via API text (e.g. an alert description with HTML or prompt injection) | Text rendered as text; ESLint `no-restricted-syntax` + Semgrep `facet-no-html-sink` ban `innerHTML`, `dangerouslySetInnerHTML`, `insertAdjacentHTML`, `document.write`; strict CSP + Trusted Types on element origin | M0 (lint/SAST), M5 (CSP, TT) | **done** (lint/SAST) |
+| **S**poofing | Another window posts fake session or reload messages to an element iframe, or fake events to the page | Both sides check `event.origin` **and** `event.source` (the iframe's own window / `window.parent`) on every message and parse messages strictly; the frame accepts only parents on its allowlist (also enforced by CSP `frame-ancestors`) and only sessions that name an allowed gateway; the page refuses a frame served from its own origin. Semgrep rules `facet-postmessage-wildcard-origin`, `facet-message-listener-needs-origin-check` | M0 (rules), M5 | **done** |
+| **T**ampering | Host page CSS or script reaches into the element | Shadow root for every element (vendor CSS scoped to `:host`, Mantine variables and portals inside); sandboxed iframe (`allow-scripts allow-same-origin` on a separate origin, no top navigation, popups or forms) for full isolation. An open shadow root is not a boundary against page script: the iframe is | M5 | **done** (shadow root is isolation of styles, not of script) |
+| **R**epudiation | "I never asked to contain that host" | Every action goes through the gateway (audited with the session's user); the element core sends only `POST /v1/actions` with the spec's operation | M3, M5 | **done** |
+| **I**nformation disclosure | Element session readable by customer code | Accepted: the embedding page can read the element session in every mode (it fetched it from its own backend). The session is scoped to tenant, user, element list and surface, lives 5–15 min and is revocable; upstream credentials never reach the browser. Elements report only outcomes to the page (`ready`, `action` outcome), never data | M3, M5 | **done** (accepted, see decisions) |
+| **I**nformation disclosure | Data read by an element leaks into the page DOM | Rendered inside the shadow root or the iframe; events carry no record data | M5 | **done** |
+| **D**enial of service | An embed hammers the gateway | Session caching (renew 60 s before expiry, one request in flight), per-session read rates in the gateway | M3, M5 | **done** |
+| **E**levation of privilege | XSS via API text (e.g. an alert description with HTML or prompt injection) | Text rendered as text (unit test with a hostile hostname); ESLint + Semgrep ban HTML sinks; elements origin CSP `default-src 'none'`, `script-src 'self'`, `require-trusted-types-for 'script'`, `trusted-types 'none'` (e2e: zero violations) | M0 (lint/SAST), M5 (CSP, TT) | **done** |
+| **E**levation of privilege | A component's button says one thing and does another | The element core's confirmation shows the spec's label for the call it sends, with the manifest's side effects | M5 | **done** |
 
 ### MCP server (`packages/mcp-server`)
 | Threat | Example | Mitigation | Milestone | State |
@@ -104,7 +108,7 @@ and the gateway is tested against those behaviours.
 | **T**ampering | Caller mutates records it was handed | Store returns copies on every read; test proves it | M1 | **done** |
 | **T**ampering | Unknown fields or bad ids reach handlers | Schema validation on params, query and body; responses serialised to the schema (extra fields dropped) | M1 | **done** |
 | **D**enial of service | One org exhausts the API | 600 req/min per key, `429` + `Retry-After`; 1 MiB body limit | M1 | **done** |
-| **E**levation of privilege | Hostile text in alerts (HTML, prompt injection) | Returned only as JSON strings; fixtures `alr_inject01` and `alr_hostile01` exist so every downstream surface can prove it renders them inert | M1 (fixtures), M5, M6, M8a | **done** (fixtures) |
+| **E**levation of privilege | Hostile text in alerts (HTML, prompt injection) | Returned only as JSON strings; fixtures `alr_inject01` and `alr_hostile01` exist so every downstream surface can prove it renders them inert | M1 (fixtures), M5, M6, M8a | **done** (fixtures; M5 e2e: both render as plain text in the customer apps) |
 
 ### Upstreams: real open-source tools (`apps/real-targets`)
 Local, optional (`real` profile). They hold no real data, but they model what Facet faces in production.
@@ -180,4 +184,7 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 - Stage 2 (the model) has not been measured: this environment has no model credentials. CI runs stage 1 and its ablations; `FACET_EVAL_MODEL=1 pnpm mapping:eval` measures stage 2 where credentials exist.
 - Wazuh (`jwt-login`) credentials are not supported by the gateway yet: calls fail closed with `unsupported_auth`. Login exchange and token caching arrive with the first Wazuh element.
 - The approval signature is made by the gateway's key on the approver's behalf, not by the approver's own key. It proves the gateway saw that approver decide; approver-held keys (WebAuthn) are a later option.
+- Wrappers and `mount.js` run element code in the customer's page, so the page (and any script it loads) can read what the element renders and its element session. The sandboxed iframe on the elements origin is the delivery for customers that need the element's data out of reach of their own page scripts; even then the page holds the session it handed over.
+- The elements origin runs as a Vite dev server in the POC (CSP and Trusted Types enforced by the browser, but dev tooling serves modules). A built, static, hashed bundle served with the same headers comes with M8; subresource integrity for `mount.js` comes with it.
+- Element lists show the first page (100 rows); a customer cannot page further inside the element yet (M7 element settings).
 - Development keys live in `.facet/` (mode 0600, gitignored). A local gitleaks `dir` scan flags the signing key there; CI scans git history, which never contains it.

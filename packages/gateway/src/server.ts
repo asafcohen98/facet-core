@@ -13,7 +13,7 @@ import { decideRender, fieldsWith, holds, inScope, projectRecord, shapeList, toC
 import type { RateLimiter } from './core/ratelimit';
 import { SessionError, issueSession, verifySession, type Session, type Surface } from './core/sessions';
 import type { UpstreamCatalog } from './core/catalog';
-import type { ListOperation } from '@facet/spec-parser';
+import type { Field, ListOperation } from '@facet/spec-parser';
 import type { GatewayStore, SessionState } from './stores/types';
 import { UpstreamClient, UpstreamError } from './upstream/client';
 import type { UpstreamConfig } from './upstream/registry';
@@ -462,9 +462,17 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
         return { element, decision: 'deny', rule: d.rule, reason: d.reason };
       }
       await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'render', decision: d.decision, rule: d.rule, target: { element }, details: { ...renderDetails(d), surface: viewer.surface, tier: viewer.tier } });
-      const manifest = bindingOfElement(element)?.policy.manifests[element];
+      const owner = bindingOfElement(element);
+      const manifest = owner?.policy.manifests[element];
+      const spec = owner?.catalog.resourceOf(element);
+      // The element's resource as the spec describes it (schema only), limited to the fields this viewer
+      // may see, so the runtime can list, label and act without a copy of the spec (M5).
+      const visible = (fs: readonly Field[]) => fs.filter((f) => Object.hasOwn(d.fields, f.path));
+      const resource = spec === undefined ? undefined : { ...spec, fields: visible(spec.fields), ...(spec.listFields === undefined ? {} : { listFields: visible(spec.listFields) }) };
       return {
         element, decision: d.decision, rule: d.rule, rules: d.rules, fields: d.fields,
+        ...(owner === undefined ? {} : { upstream: owner.config.id }),
+        ...(resource === undefined ? {} : { resource }),
         ...(d.maxRows === undefined ? {} : { maxRows: d.maxRows.value }),
         export: { allowed: d.export.allowed }, copy: { allowed: d.copy.allowed },
         ...(manifest === undefined ? {} : { explain: explain(manifest) }),

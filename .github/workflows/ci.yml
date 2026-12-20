@@ -46,6 +46,8 @@ jobs:
           pnpm mapping:generate specs/halvard.json config/components/halvard/contracts.json config/mappings/halvard/mapping.json hosts:HostsTable alerts:AlertFeed hosts:RiskCard
           pnpm contracts:extract apps/demo-vendor-ui specs/releases/halvard-ui-next.contracts.json --entry src/next/index.ts --version 1.1.0
           git diff --exit-code config/components config/mappings specs/releases
+      - name: Generated element wrappers are up to date
+        run: pnpm wrappers:generate --check
       - name: Unit tests (including the gateway stores against real Postgres and Redis)
         run: pnpm test
         env:

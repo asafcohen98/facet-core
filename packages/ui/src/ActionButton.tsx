@@ -23,9 +23,11 @@ export interface ActionButtonProps {
   readonly onConfirm?: (kind: 'run' | 'request') => void;
   readonly reason?: string;
   readonly size?: 'xs' | 'sm' | 'md';
+  /** Confirm here first (default). Off when the caller shows its own confirmation, as the element core does. */
+  readonly confirm?: boolean;
 }
 
-export function ActionButton({ action, state, target, onConfirm, reason, size = 'sm' }: ActionButtonProps): ReactNode {
+export function ActionButton({ action, state, target, onConfirm, reason, size = 'sm', confirm: confirmFirst = true }: ActionButtonProps): ReactNode {
   const [open, setOpen] = useState(false);
   const color = action.destructive ? 'danger' : 'accent';
   const common = { size, color, 'data-operation': action.operationId, 'data-state': state } as const;
@@ -42,7 +44,7 @@ export function ActionButton({ action, state, target, onConfirm, reason, size = 
   }
 
   const kind: 'run' | 'request' = state === 'approval' || state === 'requested' ? 'request' : 'run';
-  const confirmNeeded = kind === 'request' || action.destructive;
+  const confirmNeeded = confirmFirst && (kind === 'request' || action.destructive);
   const confirm = (): void => {
     setOpen(false);
     onConfirm?.(kind);
@@ -55,7 +57,7 @@ export function ActionButton({ action, state, target, onConfirm, reason, size = 
         variant={action.destructive ? 'light' : 'filled'}
         loading={state === 'running'}
         disabled={state === 'requested'}
-        onClick={() => (confirmNeeded ? setOpen(true) : onConfirm?.('run'))}
+        onClick={() => (confirmNeeded ? setOpen(true) : onConfirm?.(kind))}
         rightSection={
           state === 'approval' ? (
             <Badge size="xs" variant="filled" color="warning" radius="sm" tt="none">Needs approval</Badge>

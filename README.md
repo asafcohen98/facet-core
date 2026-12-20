@@ -22,7 +22,8 @@ pnpm e2e          # Playwright end-to-end; boots `pnpm dev` itself
 | Demo vendor API (Halvard) | http://127.0.0.1:4200/openapi.json (key: `Bearer hv_demo_acme_bank_local_only`) |
 | Studio | http://127.0.0.1:5173 |
 | Demo vendor UI (Storybook) | http://127.0.0.1:5174 |
-| Demo customer | http://127.0.0.1:5175 |
+| Demo customer (Acme Bank): React app, plain HTML page | http://127.0.0.1:5175, http://127.0.0.1:5175/plain.html (`?as=soc-lead` for Sam) |
+| Elements origin (`mount.js`, iframe page) | http://127.0.0.1:5176/mount.js |
 
 ## Security checks (also run in CI on every push)
 

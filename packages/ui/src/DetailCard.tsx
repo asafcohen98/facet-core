@@ -16,9 +16,11 @@ export interface DetailCardProps {
   readonly now?: number;
   /** Hide fields (by path) the viewer may not see; masking by classification arrives with policies (M3b). */
   readonly hiddenFields?: readonly string[];
+  /** Buttons confirm before calling onAction (default). */
+  readonly confirmActions?: boolean;
 }
 
-export function DetailCard({ resource, record, actionStates = {}, onAction, now, hiddenFields = [] }: DetailCardProps): ReactNode {
+export function DetailCard({ resource, record, actionStates = {}, onAction, now, hiddenFields = [], confirmActions = true }: DetailCardProps): ReactNode {
   const nameField = titleField(resource.fields);
   const name = nameField === undefined ? undefined : getPath(record, nameField.path);
   const title = typeof name === 'string' || typeof name === 'number' ? String(name) : resource.singular;
@@ -48,6 +50,7 @@ export function DetailCard({ resource, record, actionStates = {}, onAction, now,
                 state={actionStates[a.operationId] ?? a.policy}
                 target={title}
                 reason={a.policyReason}
+                confirm={confirmActions}
                 onConfirm={(kind) => onAction?.(a, kind)}
               />
             ))}

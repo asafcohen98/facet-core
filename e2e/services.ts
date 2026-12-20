@@ -6,4 +6,5 @@ export const services = [
   { name: 'studio', url: 'http://127.0.0.1:5173/' },
   { name: 'demo-vendor-ui', url: 'http://127.0.0.1:5174/' },
   { name: 'demo-customer', url: 'http://127.0.0.1:5175/' },
+  { name: 'elements-origin', url: 'http://127.0.0.1:5176/mount.js' },
 ] as const;

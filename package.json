@@ -28,7 +28,8 @@
     "contracts:extract": "tsx packages/contracts/scripts/extract.ts",
     "mapping:generate": "tsx packages/mapper/scripts/generate.ts",
     "mapping:eval": "tsx packages/mapper/scripts/eval.ts",
-    "sync": "tsx packages/sync/scripts/sync.ts"
+    "sync": "tsx packages/sync/scripts/sync.ts",
+    "wrappers:generate": "tsx packages/wrappers/scripts/generate.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

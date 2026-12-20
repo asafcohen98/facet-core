@@ -67,6 +67,11 @@ export class UpstreamCatalog {
     this.elements = elements;
   }
 
+  /** The resource behind an element, if this upstream serves it. */
+  resourceOf(element: string): Resource | undefined {
+    return this.model.resources.find((r) => elementOf(this.upstream, r) === element);
+  }
+
   /** The read operation a GET path addresses, with its decoded path parameters. */
   matchRead(path: string): { read: CatalogRead; params: Record<string, string> } | undefined {
     if (path.length > 1024 || path.includes('//')) return undefined;

@@ -126,14 +126,17 @@ test('every decision is in the audit log with the rule that made it', async ({ p
   // What a SOC lead sees in the gallery's audit panel. The panel shows the latest renders only, and other
   // tests render in parallel: render Max's view once more right before looking.
   const maxToken = await session(request, 'partner');
-  expect((await request.get(`${GATEWAY}/v1/elements/halvard.hosts`, { headers: { authorization: `Bearer ${maxToken}` } })).status()).toBe(200);
-  await open(page, 'soc-lead');
   const audit = page.getByTestId('audit');
-  await audit.getByTestId('audit-filter').getByText('Renders').click();
-  await expect(audit.locator('[data-action="render"]').first()).toBeVisible();
   const masked = audit.locator('[data-action="render"]', { hasText: 'max.partner' }).filter({ hasText: 'halvard.hosts' }).first();
-  await expect(masked).toContainText('mask');
-  await expect(masked).toContainText(ref('partners-no-pii'));
+  // Other specs (M5's customer apps too) can push Max's render out of the panel between steps: retry the whole look.
+  await expect(async () => {
+    expect((await request.get(`${GATEWAY}/v1/elements/halvard.hosts`, { headers: { authorization: `Bearer ${maxToken}` } })).status()).toBe(200);
+    await open(page, 'soc-lead');
+    await audit.getByTestId('audit-filter').getByText('Renders').click();
+    await expect(audit.locator('[data-action="render"]').first()).toBeVisible();
+    await expect(masked).toContainText('mask', { timeout: 2000 });
+    await expect(masked).toContainText(ref('partners-no-pii'), { timeout: 1000 });
+  }).toPass({ timeout: 45_000 });
   await masked.scrollIntoViewIfNeeded();
   await expect(audit.locator('[data-chain="verified"]')).toBeVisible();
   await audit.screenshot({ path: `${SHOTS}/m3b-audit.png` });
