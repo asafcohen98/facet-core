@@ -11,26 +11,23 @@
     <header class="bar">
       <div>
         <h1>Reference MCP Apps host</h1>
-        <p class="note">A minimal host for checking Facet's MCP App server: no model runs here. You type what the person says and choose the tool call an assistant would make; the host renders the tool's app the way MCP Apps hosts do (sandbox proxy on its own origin, opaque-origin app frame, declared CSP).</p>
+        <p class="note">A minimal host standing in for an external agent: no model runs here. You type what the person says and choose the tool call an assistant would make; the host renders the tool's app the way MCP Apps hosts do (sandbox proxy on its own origin, opaque-origin app frame, declared CSP).</p>
       </div>
       <label class="who">Signed in as
-        <select id="who" data-testid="who">
-          <option value="analyst">Ana (SOC analyst, Acme Bank)</option>
-          <option value="soc-lead">Sam (SOC lead, Acme Bank)</option>
-        </select>
+        <select id="who" data-testid="who"></select>
       </label>
     </header>
     <main>
       <ol id="transcript" class="transcript" data-testid="transcript" aria-live="polite"></ol>
       <form id="composer" class="composer" data-testid="composer">
         <label class="say">You say
-          <input id="say" name="say" autocomplete="off" placeholder="show critical alerts by host" />
+          <input id="say" name="say" autocomplete="off" placeholder="show invoices for ACME-114" />
         </label>
         <label>Assistant calls
           <select id="tool" name="tool" data-testid="tool"></select>
         </label>
         <label class="args">with arguments (JSON)
-          <input id="args" name="args" value="{}" autocomplete="off" spellcheck="false" />
+          <input id="args" name="args" value='{"customer":"ACME-114"}' autocomplete="off" spellcheck="false" />
         </label>
         <button type="submit">Send</button>
       </form>

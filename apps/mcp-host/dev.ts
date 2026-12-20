@@ -9,17 +9,20 @@ const SANDBOX_PORT = Number(process.env.FACET_MCP_SANDBOX_PORT ?? 5178);
 const HOST = `http://127.0.0.1:${String(HOST_PORT)}`;
 const SANDBOX = `http://127.0.0.1:${String(SANDBOX_PORT)}`;
 const MCP = process.env.FACET_MCP_URL ?? `http://127.0.0.1:${process.env.MCP_SERVER_PORT ?? '4100'}/mcp`;
+const PROXY = process.env.FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
+/** The console embeds this host in its harness. */
+const CONSOLE = process.env.FACET_CONSOLE_ORIGINS ?? 'http://127.0.0.1:5173 http://localhost:5173';
 
 export const hostCsp = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  `connect-src 'self' ${new URL(MCP).origin}`,
+  `connect-src 'self' ${new URL(MCP).origin} ${new URL(PROXY).origin}`,
   `frame-src ${SANDBOX}`,
   "object-src 'none'",
   "base-uri 'none'",
-  "frame-ancestors 'none'",
+  `frame-ancestors ${CONSOLE}`,
 ].join('; ');
 
 /** Applies to the proxy page and, by inheritance, to the app's srcdoc frame (which adds its own, stricter one). */

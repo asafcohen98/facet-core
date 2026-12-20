@@ -1,5 +1,6 @@
-// A reference MCP Apps host, for development and end-to-end tests. It connects to Facet's MCP server as
-// one of Acme Bank's people, lists the tools a model would see (never the app-only ones), calls the one
+// A reference MCP Apps host, for development and end-to-end tests. It signs in as one of the demo
+// company's people (a token from the company's IdP, mocked by the proxy's demo routes), connects to
+// Facet's MCP server with it, lists the tools a model would see (never the app-only ones), calls the one
 // chosen, and renders its app the way the MCP Apps spec asks web hosts to: a sandbox proxy on another
 // origin, the app in an opaque-origin frame under its declared CSP, JSON-RPC over postMessage through
 // AppBridge. Text from tools and apps is rendered as text.
@@ -8,12 +9,28 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 
 const MCP_URL = import.meta.env.VITE_FACET_MCP_URL ?? 'http://127.0.0.1:4100/mcp';
 const SANDBOX_URL = import.meta.env.VITE_FACET_MCP_SANDBOX_URL ?? 'http://127.0.0.1:5178/';
-/** Development tokens of the MCP server's dev users (docs/mcp.md). */
-const PEOPLE = {
-  analyst: { token: 'fct_mcp_dev_analyst_local_only', name: 'Ana' },
-  'soc-lead': { token: 'fct_mcp_dev_soc_lead_local_only', name: 'Sam' },
-} as const;
-type Person = keyof typeof PEOPLE;
+/** The demo company's sign-in, mocked by the proxy (development only). */
+const IDP_URL = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
+type Person = string;
+const names = new Map<string, string>();
+
+async function signIn(person: Person): Promise<string> {
+  const res = await fetch(new URL('/demo/token', IDP_URL), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId: person }) });
+  if (!res.ok) throw new Error('sign-in failed');
+  return ((await res.json()) as { token: string }).token;
+}
+
+async function loadPeople(): Promise<void> {
+  const res = await fetch(new URL('/demo/state', IDP_URL));
+  const state = (await res.json()) as { users: { id: string; name: string; tenantId: string }[]; tenants: { id: string; name: string }[] };
+  const tenantName = new Map(state.tenants.map((t) => [t.id, t.name]));
+  whoSelect.replaceChildren(...state.users.map((u) => {
+    names.set(u.id, u.name);
+    const o = el('option', { text: `${u.name}, ${tenantName.get(u.tenantId) ?? u.tenantId}` });
+    o.value = u.id;
+    return o;
+  }));
+}
 
 type Tool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
 type ToolResult = Awaited<ReturnType<Client['callTool']>>;
@@ -39,8 +56,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: { className?: 
 async function connect(person: Person): Promise<void> {
   await client?.close();
   status.textContent = 'Connecting to the MCP server…';
-  const c = new Client({ name: 'facet-reference-host', version: '0.6.0' });
-  await c.connect(new StreamableHTTPClientTransport(new URL(MCP_URL), { requestInit: { headers: { authorization: `Bearer ${PEOPLE[person].token}` } } }));
+  const c = new Client({ name: 'facet-reference-host', version: '0.7.0' });
+  const token = await signIn(person);
+  await c.connect(new StreamableHTTPClientTransport(new URL(MCP_URL), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
   client = c;
   const listed = (await c.listTools()).tools;
   tools = new Map(listed.map((t) => [t.name, t]));
@@ -51,7 +69,7 @@ async function connect(person: Person): Promise<void> {
     return o;
   }));
   document.body.dataset.connected = person;
-  status.textContent = `Connected as ${PEOPLE[person].name}. ${String(toolSelect.options.length)} tools offered to the assistant.`;
+  status.textContent = `Connected as ${names.get(person) ?? person}. ${String(toolSelect.options.length)} tools offered to the assistant.`;
 }
 
 /** Renders a tool's app under the turn, through the sandbox proxy. */
@@ -128,10 +146,12 @@ $<HTMLFormElement>('composer').addEventListener('submit', (e) => {
     status.textContent = `The call failed: ${err instanceof Error ? err.message : String(err)}`;
   });
 });
-whoSelect.addEventListener('change', () => void connect(whoSelect.value as Person));
+whoSelect.addEventListener('change', () => void connect(whoSelect.value));
 
 const asked = new URLSearchParams(location.search).get('as');
-if (asked !== null && Object.hasOwn(PEOPLE, asked)) whoSelect.value = asked;
-void connect(whoSelect.value as Person).catch((err: unknown) => {
-  status.textContent = `Could not connect to the MCP server: ${err instanceof Error ? err.message : String(err)}`;
+void loadPeople().then(() => {
+  if (asked !== null && names.has(asked)) whoSelect.value = asked;
+  return connect(whoSelect.value);
+}).catch((err: unknown) => {
+  status.textContent = `Could not connect: ${err instanceof Error ? err.message : String(err)}`;
 });

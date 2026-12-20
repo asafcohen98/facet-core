@@ -27,7 +27,7 @@ const { engine, demo } = await createDemoStack({ manifestText, backend, flags: {
 const app = await buildProxy({
   engine,
   ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}),
-  allowedOrigins: env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173').split(','),
+  allowedOrigins: env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177').split(','),
   logger: true,
 });
 await app.listen({ host: env('FACET_HOST', '127.0.0.1'), port: Number(env('FACET_PORT', '4000')) });

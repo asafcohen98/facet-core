@@ -1,0 +1,58 @@
+// MCP Apps adapter seam: an MCP client (the host) talking to the adapter, which talks to the proxy.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { getToolUiResourceUri, isToolVisibilityAppOnly } from '@modelcontextprotocol/ext-apps/app-bridge';
+import { createMockBilling, createMockFlags, DEMO_FLAGS } from '@facet/adapters';
+import type { ActionOutcome, UiView } from '@facet/contract';
+import { loadManifest } from '@facet/manifest';
+import { buildProxy, createDemoStack } from '@facet/proxy';
+import { describe, expect, it } from 'vitest';
+import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, httpProxyClient } from './mcp';
+import { buildServer } from './server';
+import { connectTestClient, injectFetch } from './testing';
+
+const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
+const mem = createMockFlags(DEMO_FLAGS);
+const { engine, demo } = await createDemoStack({ manifestText, backend: createMockBilling(), flags: { adapter: mem, write: async () => undefined } });
+const proxy = await buildProxy({ engine, demo });
+const mcp = buildServer({}, {
+  deps: { manifest: loadManifest(manifestText), proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: (w) => `<html><body>${w}</body></html>` },
+  allowedOrigins: [],
+});
+const tokenFor = async (userId: string) => ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
+
+describe('MCP Apps adapter', () => {
+  it('offers one app tool per widget to the model, and keeps the payload and action tools app-only', async () => {
+    const client = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const tools = (await client.listTools()).tools;
+    expect(tools.filter((t) => !isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual(['credits', 'invoices']);
+    expect(tools.filter((t) => isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual([ACT_TOOL, PAYLOAD_TOOL].sort());
+    expect(getToolUiResourceUri(tools.find((t) => t.name === 'invoices')!)).toBe('ui://facet/invoices');
+  });
+
+  it('gives the model only toModel fields, the app the full redacted payload, and runs actions through the Action Gate', async () => {
+    const client = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const r = await client.callTool({ name: 'invoices', arguments: { customer: 'ACME-114' } });
+    const modelText = JSON.stringify(r.content);
+    expect(modelText).toContain('ORB-1001');
+    expect(modelText).not.toContain('dana@');
+    expect(modelText).not.toContain('eyJ');
+    const renderId = (r.structuredContent as { renderId: string }).renderId;
+    const p = await client.callTool({ name: PAYLOAD_TOOL, arguments: { renderId } });
+    const payload = (p.structuredContent as { payload: UiView }).payload;
+    expect(payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
+    const cap = payload.rows.find((x) => x.values.number === 'ORB-1001')!.actions[0]!.capability;
+    const a = await client.callTool({ name: ACT_TOOL, arguments: { capability: cap, input: { amount: 740 } } });
+    expect((a.structuredContent as { outcome: ActionOutcome }).outcome).toMatchObject({ outcome: 'pending_approval' });
+    const audit = (await proxy.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { surface: string; kind: string }[] };
+    expect(audit.entries.filter((e) => e.surface === 'mcp').map((e) => e.kind)).toEqual(['render', 'action']);
+  });
+
+  it('does not hand one person\'s payload to another', async () => {
+    const sam = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const r = await sam.callTool({ name: 'invoices', arguments: {} });
+    const vera = await connectTestClient(mcp, await tokenFor('vera@orbitly'));
+    const p = await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId: (r.structuredContent as { renderId: string }).renderId } });
+    expect(p.isError).toBe(true);
+  });
+});
