@@ -22,6 +22,8 @@ export interface Store {
 export interface MemoryStore extends Store {
   /** Demo only: edits one stored audit entry in place, as an attacker with database access would. */
   tamper(tenantId: string, seq: number): boolean;
+  /** Demo only: forgets everything (a fresh start for the harness). */
+  clear(): void;
 }
 
 export function createMemoryStore(clock: () => number = Date.now): MemoryStore {
@@ -69,6 +71,12 @@ export function createMemoryStore(clock: () => number = Date.now): MemoryStore {
       if (approvals.get(k)?.status !== expected) return false;
       approvals.set(k, next);
       return true;
+    },
+    clear() {
+      chains.clear();
+      snapshots.clear();
+      used.clear();
+      approvals.clear();
     },
     tamper(tenantId, seq) {
       const chain = chains.get(tenantId);

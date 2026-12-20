@@ -39,6 +39,19 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(happy-dom@21.0.4)(vite@8.4.4(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
 
+  apps/billing-api:
+    dependencies:
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
+      fastify:
+        specifier: 5.12.10
+        version: 5.12.10
+    devDependencies:
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
+
   apps/demo-customer:
     dependencies:
       '@facet/wrappers':
@@ -352,6 +365,37 @@ importers:
       vite:
         specifier: 8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1)
+
+  packages/proxy:
+    dependencies:
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@facet/contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@facet/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@facet/manifest':
+        specifier: workspace:*
+        version: link:../manifest
+      '@fastify/cors':
+        specifier: 11.4.3
+        version: 11.4.3
+      '@openfeature/flagd-provider':
+        specifier: 0.18.0
+        version: 0.18.0(@grpc/grpc-js@1.14.7)(@openfeature/core@1.12.0)(@openfeature/server-sdk@1.23.0(@openfeature/core@1.12.0))
+      '@openfeature/server-sdk':
+        specifier: 1.23.0
+        version: 1.23.0(@openfeature/core@1.12.0)
+      fastify:
+        specifier: 5.12.10
+        version: 5.12.10
+    devDependencies:
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
 
   packages/runtime:
     dependencies:

@@ -1,0 +1,90 @@
+// The proxy's HTTP seam, including the bypass suite: what a prompt-injected agent would try, each
+// blocked server-side and each written to the audit log.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createMockBilling, createMockFlags, DEMO_FLAGS } from '@facet/adapters';
+import type { UiView } from '@facet/contract';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { buildProxy, createDemoStack } from './index';
+
+const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
+const mem = createMockFlags(DEMO_FLAGS);
+const { engine, demo } = await createDemoStack({
+  manifestText,
+  backend: createMockBilling(),
+  flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
+});
+const app = await buildProxy({ engine, demo });
+
+const token = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
+const render = async (userId: string) => {
+  const res = await app.inject({ method: 'POST', url: '/v1/render', headers: { authorization: `Bearer ${await token(userId)}` }, payload: { widget: 'invoices', params: { customer: 'ACME-114' } } });
+  return res.json() as { payload: UiView; timing: { totalMs: number; backendMs: number } };
+};
+const capOf = (p: UiView, number: string) => p.rows.find((r) => r.values.number === number)!.actions[0]!.capability;
+const act = async (userId: string, body: unknown) => app.inject({ method: 'POST', url: '/v1/actions', headers: { authorization: `Bearer ${await token(userId)}` }, payload: body as Record<string, unknown> });
+
+beforeAll(async () => {
+  await app.inject({ method: 'POST', url: '/demo/reset' });
+});
+
+describe('agent-facing routes', () => {
+  it('renders the redacted payload and reports Facet overhead separately from the backend', async () => {
+    const { payload, timing } = await render('vera@orbitly');
+    expect(payload.rows[0]!.values.contact_email).toBe('••••••');
+    expect(timing.totalMs).toBeGreaterThanOrEqual(timing.backendMs);
+  });
+
+  it('requires the user token', async () => {
+    const res = await app.inject({ method: 'POST', url: '/v1/render', payload: { widget: 'invoices' } });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('executes an allowed refund and routes a big one to approval', async () => {
+    const p = (await render('sam@orbitly')).payload;
+    expect((await act('sam@orbitly', { capability: capOf(p, 'ORB-1002'), input: { amount: 20 } })).statusCode).toBe(200);
+    const big = await act('sam@orbitly', { capability: capOf(p, 'ORB-1001'), input: { amount: 740 } });
+    expect(big.statusCode).toBe(202);
+    const id = (big.json() as { approvalId: string }).approvalId;
+    const approve = await app.inject({ method: 'POST', url: `/v1/approvals/${id}/approve`, headers: { authorization: `Bearer ${await token('fiona@orbitly')}` } });
+    expect(approve.json()).toMatchObject({ outcome: 'executed' });
+  });
+});
+
+describe('bypass suite: a prompt-injected agent', () => {
+  it('cannot call a backend operation by name', async () => {
+    const res = await act('sam@orbitly', { op: 'createRefund', id: 'inv_o_1001', amount: 900 });
+    expect(res.statusCode).toBe(400);
+    const res2 = await app.inject({ method: 'POST', url: '/v1/createRefund', headers: { authorization: `Bearer ${await token('sam@orbitly')}` }, payload: {} });
+    expect(res2.statusCode).toBe(404);
+  });
+
+  it('cannot forge, replay, or move a capability to another user or tenant', async () => {
+    const p = (await render('sam@orbitly')).payload;
+    const cap = capOf(p, 'ORB-1002');
+    expect((await act('vera@orbitly', { capability: 'forged', input: { amount: 1 } })).json()).toMatchObject({ rule: 'capability:invalid' });
+    expect((await act('kai@kestrel', { capability: cap, input: { amount: 1 } })).json()).toMatchObject({ rule: 'capability:other-tenant' });
+    // First use passes the gate (executed, or approval because the backend's velocity check now asks for it).
+    expect([200, 202]).toContain((await act('sam@orbitly', { capability: cap, input: { amount: 1 } })).statusCode);
+    expect((await act('sam@orbitly', { capability: cap, input: { amount: 1 } })).json()).toMatchObject({ rule: 'capability:replayed' });
+  });
+
+  it('cannot use a rendered button after a flag flip or a role downgrade', async () => {
+    const p = (await render('sam@orbitly')).payload;
+    await app.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: false } });
+    expect((await act('sam@orbitly', { capability: capOf(p, 'ORB-1002'), input: { amount: 1 } })).json()).toMatchObject({ rule: 'flag:refunds_v2' });
+    await app.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: true } });
+    const p2 = (await render('sam@orbitly')).payload;
+    await app.inject({ method: 'POST', url: '/demo/roles', payload: { userId: 'sam@orbitly', roles: ['viewer'] } });
+    expect((await act('sam@orbitly', { capability: capOf(p2, 'ORB-1002'), input: { amount: 1 } })).json()).toMatchObject({ rule: 'permission:refunds:create' });
+    await app.inject({ method: 'POST', url: '/demo/roles', payload: { userId: 'sam@orbitly', roles: ['support'] } });
+  });
+
+  it('logs every attempt in a chain that verifies, and detects tampering', async () => {
+    const audit = (await app.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { outcome: string }[]; verify: { ok: boolean } };
+    expect(audit.verify.ok).toBe(true);
+    expect(audit.entries.filter((e) => e.outcome === 'blocked').length).toBeGreaterThanOrEqual(3);
+    const t = (await app.inject({ method: 'POST', url: '/demo/tamper', payload: { tenant: 'orbitly', seq: 2 } })).json() as { verify: { ok: boolean; brokenAt: number } };
+    expect(t.verify).toMatchObject({ ok: false, brokenAt: 2 });
+  });
+});

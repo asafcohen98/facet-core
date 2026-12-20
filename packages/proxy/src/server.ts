@@ -1,0 +1,144 @@
+// Facet's HTTP surface. The agent-facing routes (/v1/*) take the end user's own token (issued by the
+// company's IdP) and expose only the two gates and approvals. There is no route that forwards an
+// arbitrary backend operation: the only way to an action is a capability minted by the Render Gate.
+// The /demo/* routes drive the live harness and exist only when a Demo is passed in.
+import cors from '@fastify/cors';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import type { Engine, AuditEntry } from '@facet/engine';
+import type { Demo } from './demo';
+
+export interface ProxyOptions {
+  readonly engine: Engine;
+  readonly demo?: Demo;
+  readonly allowedOrigins?: readonly string[];
+  readonly logger?: boolean;
+}
+
+const bearer = (req: FastifyRequest): string | undefined => /^Bearer ([\x21-\x7e]{1,4096})$/.exec(req.headers.authorization ?? '')?.[1];
+const surfaceOf = (req: FastifyRequest): string => {
+  const s = req.headers['x-facet-surface'];
+  return typeof s === 'string' && /^[a-z][a-z0-9-]{0,19}$/.test(s) ? s : 'http';
+};
+const unauthorized = (reply: FastifyReply) => reply.code(401).send({ error: 'unauthorized', reason: 'Sign in again.' });
+
+export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
+  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 64 * 1024 });
+  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+    reply.header('cache-control', 'no-store');
+    reply.removeHeader('x-powered-by');
+  });
+
+  app.get('/healthz', async () => ({ status: 'ok', service: 'facet-proxy' }));
+  app.get('/readyz', async () => ({ status: 'ready' }));
+
+  // ---------- Render Gate ----------
+  app.post<{ Body: { widget: string; params?: Record<string, string> } }>('/v1/render', {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false, required: ['widget'],
+        properties: { widget: { type: 'string', maxLength: 60 }, params: { type: 'object', maxProperties: 10, additionalProperties: { type: 'string', maxLength: 200 } } },
+      },
+    },
+  }, async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const r = await o.engine.render({ token, widget: req.body.widget, params: req.body.params ?? {}, surface: surfaceOf(req) });
+    if (!r.ok) return unauthorized(reply);
+    return { payload: r.payload, timing: r.timing, auditSeq: r.auditSeq };
+  });
+
+  // ---------- Action Gate ----------
+  app.post<{ Body: { capability: string; input?: unknown } }>('/v1/actions', {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false, required: ['capability'],
+        properties: { capability: { type: 'string', maxLength: 4096 }, input: { type: 'object', maxProperties: 20 } },
+      },
+    },
+  }, async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const r = await o.engine.act({ token, capability: req.body.capability, input: req.body.input ?? {}, surface: surfaceOf(req) });
+    const { status, ...body } = r;
+    return reply.code(status).send(body);
+  });
+
+  // ---------- approvals ----------
+  app.get('/v1/approvals', async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const r = await o.engine.listApprovals(token);
+    if (!r.ok) return unauthorized(reply);
+    return { approvals: r.approvals.map(({ signature: _s, requestHash: _h, ...a }) => a) };
+  });
+  for (const verdict of ['approve', 'reject'] as const) {
+    app.post<{ Params: { id: string } }>(`/v1/approvals/:id/${verdict}`, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      if (!/^[0-9a-f-]{36}$/.test(req.params.id)) return reply.code(404).send({ outcome: 'blocked', rule: 'approval:not-found', reason: 'No such approval request.' });
+      const r = await o.engine.decide(token, req.params.id, verdict, surfaceOf(req));
+      const { status, ...body } = r;
+      return reply.code(status).send(body);
+    });
+  }
+
+  if (o.demo !== undefined) registerDemo(app, o.engine, o.demo);
+  return app;
+}
+
+// ---------- demo harness controls (local only) ----------
+function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
+  const TENANT = { type: 'string', pattern: '^[a-z][a-z0-9-]{0,39}$' } as const;
+  app.get('/demo/state', async () => demo.state());
+  app.post<{ Body: { userId: string } }>('/demo/token', { schema: { body: { type: 'object', additionalProperties: false, required: ['userId'], properties: { userId: { type: 'string', maxLength: 100 } } } } }, async (req, reply) => {
+    try {
+      return { token: await demo.tokenFor(req.body.userId) };
+    } catch {
+      return reply.code(404).send({ error: 'unknown user' });
+    }
+  });
+  app.post<{ Body: { userId: string; roles: string[] } }>('/demo/roles', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['userId', 'roles'], properties: { userId: { type: 'string', maxLength: 100 }, roles: { type: 'array', maxItems: 5, items: { type: 'string', maxLength: 40 } } } } },
+  }, async (req) => {
+    demo.setRoles(req.body.userId, req.body.roles);
+    return demo.state();
+  });
+  app.post<{ Body: { tenant: string; flag: string; value: boolean } }>('/demo/flags', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['tenant', 'flag', 'value'], properties: { tenant: TENANT, flag: { type: 'string', maxLength: 60 }, value: { type: 'boolean' } } } },
+  }, async (req) => {
+    await demo.setFlag(req.body.tenant, req.body.flag, req.body.value);
+    return demo.state();
+  });
+  app.post('/demo/reset', async () => {
+    await demo.reset();
+    return demo.state();
+  });
+  app.get('/demo/manifest', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(demo.manifestText));
+  app.get<{ Querystring: { tenant: string } }>('/demo/audit', { schema: { querystring: { type: 'object', required: ['tenant'], properties: { tenant: TENANT } } } }, async (req) => ({
+    entries: await engine.audit(req.query.tenant),
+    verify: await engine.verify(req.query.tenant),
+  }));
+  app.get<{ Params: { hash: string } }>('/demo/snapshot/:hash', async (req, reply) => {
+    if (!/^[0-9a-f]{64}$/.test(req.params.hash)) return reply.code(404).send({ error: 'not found' });
+    const s = await engine.snapshot(req.params.hash);
+    return s === undefined ? reply.code(404).send({ error: 'not found' }) : s;
+  });
+  app.post<{ Body: { tenant: string; seq: number } }>('/demo/tamper', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['tenant', 'seq'], properties: { tenant: TENANT, seq: { type: 'integer', minimum: 1 } } } },
+  }, async (req) => ({ tampered: demo.tamper(req.body.tenant, req.body.seq), verify: await engine.verify(req.body.tenant) }));
+  app.get('/demo/audit/stream', (req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'access-control-allow-origin': String(req.headers.origin ?? '*') });
+    reply.raw.write(': connected\n\n');
+    const off = demo.subscribe((e: AuditEntry) => reply.raw.write(`data: ${JSON.stringify({ tenantId: e.tenantId, seq: e.seq })}\n\n`));
+    const ping = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);
+    req.raw.on('close', () => {
+      clearInterval(ping);
+      off();
+    });
+  });
+}

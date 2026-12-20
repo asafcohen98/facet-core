@@ -1,0 +1,28 @@
+{
+  "name": "@facet/proxy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Facet's HTTP server: the Render Gate and Action Gate over HTTP, plus the demo controls",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/adapters": "workspace:*",
+    "@facet/contract": "workspace:*",
+    "@facet/engine": "workspace:*",
+    "@facet/manifest": "workspace:*",
+    "@fastify/cors": "11.4.3",
+    "@openfeature/flagd-provider": "0.18.0",
+    "@openfeature/server-sdk": "1.23.0",
+    "fastify": "5.12.10"
+  },
+  "devDependencies": {
+    "tsx": "4.23.16"
+  }
+}

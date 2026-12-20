@@ -1,0 +1,22 @@
+{
+  "name": "@facet-app/billing-api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The demo company's existing billing backend (fictional), served over REST",
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/adapters": "workspace:*",
+    "fastify": "5.12.10"
+  },
+  "devDependencies": {
+    "tsx": "4.23.16"
+  }
+}
