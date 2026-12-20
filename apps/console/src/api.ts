@@ -1,0 +1,87 @@
+// The console talks to the proxy exactly as an agent would (/v1/*, with the person's own token), plus the
+// local-only /demo/* routes that stand in for the company's IdP, policy engine and flag service.
+import type { ActionOutcome, UiPayload } from '@facet/contract';
+
+export const PROXY = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
+export const MCP_HOST = import.meta.env.VITE_FACET_MCP_HOST_URL ?? 'http://127.0.0.1:5177';
+
+export interface DemoState {
+  tenants: { id: string; name: string; flags: Record<string, boolean> }[];
+  users: { id: string; name: string; tenantId: string; roles: string[] }[];
+  roles: string[];
+}
+
+export interface AuditEntry {
+  seq: number;
+  at: string;
+  kind: string;
+  widget: string;
+  action?: string;
+  outcome: string;
+  rule: string;
+  reason?: string;
+  surface: string;
+  actor: { userId: string; roles: string[] };
+  context: Record<string, unknown>;
+  snapshot?: string;
+  hash: string;
+  prevHash: string;
+}
+
+export type Verify = { ok: true; count: number; head: string } | { ok: false; count: number; brokenAt: number; reason: string };
+
+export interface Approval {
+  id: string;
+  label: string;
+  recordId: string;
+  input: Record<string, unknown>;
+  requestedBy: { userId: string };
+  status: string;
+  reason: string;
+  canDecide: boolean;
+}
+
+export type ActResponse = ActionOutcome & { timing?: { totalMs: number; backendMs: number } };
+
+const json = async <T>(res: Response): Promise<T> => (await res.json()) as T;
+const post = (path: string, body: unknown, token?: string) =>
+  fetch(new URL(path, PROXY), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-facet-surface': 'console', ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+
+export const api = {
+  state: async () => json<DemoState>(await fetch(new URL('/demo/state', PROXY))),
+  token: async (userId: string) => (await json<{ token: string }>(await post('/demo/token', { userId }))).token,
+  setRoles: async (userId: string, roles: string[]) => json<DemoState>(await post('/demo/roles', { userId, roles })),
+  setFlag: async (tenant: string, flag: string, value: boolean) => json<DemoState>(await post('/demo/flags', { tenant, flag, value })),
+  reset: async () => json<DemoState>(await post('/demo/reset', {})),
+  manifest: async () => (await fetch(new URL('/demo/manifest', PROXY))).text(),
+  audit: async (tenant: string) => json<{ entries: AuditEntry[]; verify: Verify }>(await fetch(new URL(`/demo/audit?tenant=${encodeURIComponent(tenant)}`, PROXY))),
+  snapshot: async (hash: string) => json<unknown>(await fetch(new URL(`/demo/snapshot/${hash}`, PROXY))),
+  tamper: async (tenant: string, seq: number) => json<{ tampered: boolean; verify: Verify }>(await post('/demo/tamper', { tenant, seq })),
+  render: async (token: string, widget: string, params: Record<string, string>) =>
+    json<{ payload: UiPayload; timing: { totalMs: number; backendMs: number } }>(await post('/v1/render', { widget, params }, token)),
+  act: async (token: string, capability: string, input: Record<string, unknown>) => json<ActResponse>(await post('/v1/actions', { capability, input }, token)),
+  /** Sends any body to the Action Gate, as a hostile agent might. */
+  raw: async (token: string, path: string, body: unknown) => {
+    const res = await post(path, body, token);
+    const b = await res.json().catch(() => ({})) as Record<string, unknown>;
+    return { status: res.status, body: b };
+  },
+  approvals: async (token: string) => json<{ approvals: Approval[] }>(await fetch(new URL('/v1/approvals', PROXY), { headers: { authorization: `Bearer ${token}` } })),
+  decide: async (token: string, id: string, verdict: 'approve' | 'reject') => json<ActResponse>(await post(`/v1/approvals/${id}/${verdict}`, {}, token)),
+};
+
+export function subscribeAudit(onEntry: (tenantId: string) => void): () => void {
+  const es = new EventSource(new URL('/demo/audit/stream', PROXY));
+  es.onmessage = (e) => {
+    try {
+      onEntry((JSON.parse(String(e.data)) as { tenantId: string }).tenantId);
+    } catch {
+      /* ignore malformed events */
+    }
+  };
+  return () => es.close();
+}

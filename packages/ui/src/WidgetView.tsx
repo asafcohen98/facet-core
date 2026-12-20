@@ -24,20 +24,17 @@ export function formatValue(f: UiField, v: Value | undefined): string {
 function Cell({ f, v }: { f: UiField; v: Value | undefined }) {
   if (f.treatment === 'masked') {
     return (
-      <span className="text-muted-foreground inline-flex items-center gap-1" title="Masked for your role">
-        <Lock className="size-3" aria-hidden />
-        {formatValue(f, v)}
-      </span>
+      <Badge variant="redacted" title="Masked for your role"><Lock aria-hidden /> redacted</Badge>
     );
   }
-  if (f.format === 'status') return <Badge variant="secondary">{formatValue(f, v)}</Badge>;
-  return <span className={f.format === 'currency' ? 'tabular-nums' : undefined}>{formatValue(f, v)}</span>;
+  if (f.format === 'status') return <Badge variant="mono">{formatValue(f, v)}</Badge>;
+  return <span className={f.format === 'currency' ? 'font-mono tabular-nums' : undefined}>{formatValue(f, v)}</span>;
 }
 
 export function OutcomeLine({ outcome }: { outcome: ActionOutcome }) {
-  const tone = outcome.outcome === 'executed' ? 'text-success' : outcome.outcome === 'pending_approval' ? 'text-warning' : 'text-destructive';
+  const tone = outcome.outcome === 'executed' ? 'text-allow' : outcome.outcome === 'pending_approval' ? 'text-approval' : 'text-deny';
   const Icon = outcome.outcome === 'executed' ? CheckCircle2 : outcome.outcome === 'pending_approval' ? Clock : ShieldX;
-  const title = outcome.outcome === 'executed' ? 'Done' : outcome.outcome === 'pending_approval' ? 'Sent for approval' : outcome.outcome === 'failed' ? 'The service refused' : 'Blocked by Facet';
+  const title = outcome.outcome === 'executed' ? 'Done' : outcome.outcome === 'pending_approval' ? 'Sent for approval' : outcome.outcome === 'failed' ? 'The service refused' : 'Blocked by Cordon';
   return (
     <div className={`flex items-start gap-2 text-sm ${tone}`} role="status">
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -138,7 +135,7 @@ function ActionDialog({ action, subject, onClose, onAct, onChanged }: { action: 
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{action.label} · {subject}</DialogTitle>
-          <DialogDescription>Facet re-checks your role, the feature flags and the rules on the server when you confirm.</DialogDescription>
+          <DialogDescription>Cordon re-checks your role, the feature flags and the rules on the server when you confirm.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
           {action.inputs.map((i) => (
@@ -154,7 +151,7 @@ function ActionDialog({ action, subject, onClose, onAct, onChanged }: { action: 
               />
             </label>
           ))}
-          {action.notes.map((n) => <p key={n} className="text-warning text-sm">{n}</p>)}
+          {action.notes.map((n) => <p key={n} className="text-approval text-sm">{n}</p>)}
           {outcome !== undefined && <OutcomeLine outcome={outcome} />}
         </div>
         <DialogFooter>

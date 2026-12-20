@@ -42,7 +42,7 @@ function Widget() {
   const onAct = async (action: { capability: string }, input: Record<string, unknown>): Promise<ActionOutcome> => {
     const r = await app.callServerTool({ name: ACT_TOOL, arguments: { capability: action.capability, input } });
     const out = (r.structuredContent as { outcome?: ActionOutcome } | undefined)?.outcome;
-    return out ?? { outcome: 'failed', reason: 'No answer from Facet.', rule: 'mcp:no-answer' };
+    return out ?? { outcome: 'failed', reason: 'No answer from Cordon.', rule: 'mcp:no-answer' };
   };
   return <WidgetView payload={payload} onAct={onAct} />;
 }

@@ -8,3 +8,4 @@ export * from './components/ui/tabs';
 export * from './components/ui/tooltip';
 export * from './components/ui/misc';
 export { cn } from './lib/utils';
+export * from './Brand';

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { modelView, type UiPayload } from '@facet/contract';
 import type { Manifest } from '@facet/manifest';
 
-export const SERVER_INFO = { name: 'facet', version: '0.7.0' } as const;
+export const SERVER_INFO = { name: 'cordon', version: '0.7.0' } as const;
 export const PAYLOAD_TOOL = 'facet_payload';
 export const ACT_TOOL = 'facet_act';
 
@@ -66,7 +66,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   const server = new McpServer(SERVER_INFO, {
     capabilities: { tools: {}, resources: {} },
     instructions:
-      'Facet widgets show the company\'s data to the signed-in person inside the conversation, under the company\'s own permissions, flags and rules. '
+      'Cordon widgets show the company\'s data to the signed-in person inside the conversation, under the company\'s own permissions, flags and rules. '
       + 'Call a widget tool to show it. You receive a summary with only the fields the company allows models to see. '
       + 'Actions are buttons inside the widget that the person confirms; you cannot run them.',
   });
@@ -99,8 +99,8 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   // App-only tools: hosts must not offer them to the model. Even if one did, they only return a payload
   // already rendered for this person, or pass a capability to the Action Gate, which re-checks everything.
   registerAppTool(server, PAYLOAD_TOOL, {
-    title: 'Facet payload (widget apps only)',
-    description: 'Used by Facet widget apps. Not for the assistant.',
+    title: 'Cordon payload (widget apps only)',
+    description: 'Used by Cordon widget apps. Not for the assistant.',
     inputSchema: z.object({ renderId: z.string().min(1).max(64) }),
     _meta: { ui: { visibility: ['app'] } },
   }, async ({ renderId }: { renderId: string }) => {
@@ -111,8 +111,8 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   });
 
   registerAppTool(server, ACT_TOOL, {
-    title: 'Facet action (widget apps only)',
-    description: 'Used by Facet widget apps when the person confirms an action. Not for the assistant.',
+    title: 'Cordon action (widget apps only)',
+    description: 'Used by Cordon widget apps when the person confirms an action. Not for the assistant.',
     inputSchema: z.object({ capability: z.string().min(1).max(4096), input: z.record(z.string(), z.unknown()) }),
     _meta: { ui: { visibility: ['app'] } },
   }, async ({ capability, input }: { capability: string; input: Record<string, unknown> }) => {

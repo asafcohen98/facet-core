@@ -22,7 +22,7 @@ describe('WidgetView', () => {
   it('shows redacted values as given and the notices', () => {
     render(<WidgetView payload={payload} onAct={vi.fn()} />);
     expect(screen.getByText('$1,240.00')).toBeTruthy();
-    expect(screen.getByText('••••••')).toBeTruthy();
+    expect(screen.getByTitle('Masked for your role')).toBeTruthy();
     expect(screen.getByText('Hidden for your role: Card.')).toBeTruthy();
   });
 
