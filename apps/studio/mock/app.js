@@ -48,7 +48,11 @@ const P = {
 };
 const ic = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] ?? ''}</svg>`;
 const LV_ICON = ['minus', 'eye', 'hand', 'bolt'];
-const lv = (l, label) => `<span class="lv l${l}">${ic(LV_ICON[l])}${esc(label ?? M.levels[l].short)}</span>`;
+// The facet glyph: a cut stone whose lit faces show how much of a capability an audience gets.
+const FACES = ['M12 2.5 12 12 2.5 12z', 'M12 2.5 21.5 12 12 12z', 'M21.5 12 12 21.5 12 12z', 'M2.5 12 12 12 12 21.5z'];
+const gem = (l, inh = false) => `<svg class="gem g${l}${inh ? ' inh' : ''}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 2.5 21.5 12 12 21.5 2.5 12z"/>${FACES.slice(0, [0, 2, 3, 4][l]).map((d) => `<path class="f" d="${d}"/>`).join('')}</svg>`;
+const lv = (l, label) => `<span class="lv l${l}">${gem(l)}${esc(label ?? M.levels[l].short)}</span>`;
+const print = (levels, title) => `<span class="print" role="img" aria-label="${esc(title)}">${levels.map(([l, name]) => `<span title="${esc(name)}: ${M.levels[l].label}" class="lv l${l}">${gem(l)}</span>`).join('')}</span>`;
 
 // ---------- state ----------
 const fresh = () => ({
@@ -117,7 +121,7 @@ function shell() {
       <div class="brand">${logo()}<div><b>Facet</b> <span>Studio</span></div></div>
       <div class="vendor"><div class="mark">H</div><div><div>${esc(M.vendor.name)}</div><small>Vendor workspace</small></div></div>
       <nav class="nav">
-        ${ROUTES.map((x) => `<a href="#${x.id}" ${x.id === r ? 'aria-current="page"' : ''}>${ic(x.icon)}<span>${x.name}</span>${x.id === 'mapping' && reviewLeft ? `<span class="count" title="${reviewLeft} waiting">${reviewLeft}</span>` : `<span class="k">g ${x.key}</span>`}</a>`).join('')}
+        ${ROUTES.map((x) => `<a href="#${x.id}" ${x.id === r ? 'aria-current="page"' : ''}>${ic(x.icon)}<span>${x.name}</span>${x.id === 'mapping' && reviewLeft ? `<span class="count" title="${reviewLeft} waiting">${reviewLeft}</span>` : ''}</a>`).join('')}
       </nav>
       <div class="navlabel">Signed in</div>
       <div class="me"><div class="av">${M.me.initials}</div><div><div>${esc(M.me.name)}</div><small>${esc(M.me.role)}</small></div></div>
@@ -129,7 +133,7 @@ function shell() {
           ${PATH.map((p, i) => `${i ? '<i></i>' : ''}<a href="#${p.id}" class="${done[p.id] ? 'done' : ''}" ${p.id === r ? 'aria-current="step"' : ''}><span class="n"><span>${i + 1}</span></span><span class="t">${p.t}</span></a>`).join('')}
         </nav>
         <button class="search" id="openPal" aria-label="Search and commands">${ic('search')}<span class="lbl">Jump to…</span><kbd>⌘K</kbd></button>
-        ${r !== 'audit' ? `<a class="btn primary sm next" href="#${next.id}"><span class="t">Next: ${next.t}</span>${ic('arrow')}</a>` : ''}
+        ${r !== 'audit' ? `<a class="btn primary sm next" href="#${next.id}"><span class="t">Next: </span>${next.t}</a>` : ''}
       </header>
       <main class="page" id="page">${SCREENS[r]()}</main>
       <div class="banner">Clickable mock-up for review (M7a). Demo data from the Halvard seed; usage counts are sample numbers.</div>
@@ -137,7 +141,7 @@ function shell() {
   </div>
   ${draftBar(r)}`;
 }
-const logo = () => `<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#3b5bdb"/><path d="M9 23 16 7l7 16" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M11.5 17h9" stroke="#a5b4fc" stroke-width="2.4"/></svg>`;
+const logo = () => `<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 16 16 3 16z" fill="#a5b4fc"/><path d="M16 3 29 16 16 16z" fill="#7b93ff"/><path d="M29 16 16 29 16 16z" fill="#3b5bdb"/><path d="M3 16 16 16 16 29z" fill="#5c7cfa"/></svg>`;
 const head = (title, sub, extra = '', who = '') => `<div class="head"><div class="grow">${who ? `<div class="who">${ic('user')} ${who}</div>` : ''}<h1>${title}</h1><p>${sub}</p></div>${extra}</div>`;
 
 function draftBar(r) {
@@ -163,7 +167,7 @@ SCREENS.connect = () => {
     : `<header>${ic(st.connected ? 'check' : 'sync')}<b>${st.connected ? 'Connected' : 'Reading…'}</b><span class="spacer"></span>${st.connected ? '<span class="chip ok">Sync on</span>' : ''}</header>
        <ol>${steps.map((s, i) => `<li class="${status(i)}"><span class="dot">${status(i) === 'ok' ? '✓' : ''}</span><div><b>${esc(s.label)}</b><span>${status(i) === 'wait' ? 'Waiting' : status(i) === 'run' ? 'Working…' : esc(s.result)}</span></div></li>`).join('')}</ol>
        ${st.connected ? `<div class="stats"><div><b>12</b><span>operations</span></div><div><b>4</b><span>elements</span></div><div><b>4</b><span>components</span></div><div><b>22</b><span>bindings, 2 to check</span></div></div>` : ''}`;
-  return head('Connect your product', 'Once, by a developer. After this, your product team runs everything in plain language and nobody maintains UI glue.', '', 'For <b>Theo Brandt</b>, developer · about 2 minutes') + `
+  return head('Connect your product', 'Once, by a developer. After this, your product team runs everything in plain language and nobody maintains UI glue.', '', 'For <b>Theo Brandt</b>, developer. Once, about two minutes.') + `
   <div class="connect">
     <div class="card form" id="connectForm">
       <div class="field"><label>Your API</label>
@@ -176,11 +180,11 @@ SCREENS.connect = () => {
       <div class="field"><label>Calling your API</label>
         <div class="input">${ic('key')}<input value="Halvard demo key · stored in Facet's key vault" readonly aria-label="Credential"></div>
         <small>Encrypted per customer and never sent to a browser. Customers' embeds only ever hold a 5 to 15 minute session.</small></div>
-      <div class="row"><button type="button" class="btn primary" data-act="connect" ${running ? 'disabled' : ''}>${st.connected ? 'Re-read now' : 'Connect'}${ic('arrow')}</button><span class="note">Read-only. Nothing is shown to customers until your PM approves it.</span></div>
+      <div class="row"><button type="button" class="btn primary" data-act="connect" ${running ? 'disabled' : ''}>${st.connected ? 'Re-read now' : 'Connect'}</button><span class="note">Read-only. Nothing is shown to customers until your PM approves it.</span></div>
     </div>
     <div class="card readout" aria-live="polite">${readout}</div>
   </div>
-  ${st.connected ? `<div class="card handoff"><p><b>You're done.</b> Lena can take it from here: 2 bindings to check, then packaging. You'll only hear from Facet if a contract change needs a developer, which is rare.</p><a class="btn primary" href="#mapping">Review 2 bindings ${ic('arrow')}</a><a class="btn" href="#capabilities">See capabilities</a></div>` : ''}`;
+  ${st.connected ? `<div class="card handoff"><p><b>You're done.</b> Lena can take it from here: 2 bindings to check, then packaging. You'll only hear from Facet if a contract change needs a developer, which is rare.</p><a class="btn primary" href="#mapping">Review 2 bindings</a><a class="btn" href="#capabilities">See capabilities</a></div>` : ''}`;
 };
 
 SCREENS.capabilities = () => {
@@ -192,12 +196,12 @@ SCREENS.capabilities = () => {
       <h3 id="h-${c.id}"><span class="nm">${esc(capName(c.id))}</span><button data-rename="${c.id}" aria-label="Rename ${esc(capName(c.id))}">${ic('pencil')}</button></h3>
       <p>${esc(c.purpose)}</p>
       <div class="row">${c.chips.map((x) => `<span class="chip ${x === 'Destructive' ? 'bad' : x.startsWith('Never') ? 'acc' : x === 'Reversible' ? 'ok' : 'warn'}">${esc(x)}</span>`).join('')}</div>
-      <dl><dt>Element</dt><dd>${esc(c.element)} <span class="muted">· ${esc(c.components.join(', '))}</span></dd>
+      <dl><dt>Element</dt><dd>${esc(c.element)}, shown with ${esc(c.components.join(' and '))}</dd>
         ${c.actions.length ? `<dt>Actions</dt><dd>${esc(c.actions.join(', '))}</dd>` : ''}
         <dt>Plans today</dt><dd class="row" style="gap:6px">${M.plans.map((p) => lv(ex[p.id], `${p.name}: ${M.levels[ex[p.id]].short}`)).join('')}</dd>
-        <dt>Approved</dt><dd class="muted">${esc(c.manifest)} · Lena Ortiz</dd></dl>
+        <dt>Approved</dt><dd class="muted">${esc(c.manifest)} by Lena Ortiz</dd></dl>
       ${st.tech ? `<div class="ops">${c.ops.map((o) => `<code>${esc(o)}</code>`).join('')}</div>` : ''}
-      <div class="row"><a class="btn sm" href="#exposure" data-cap="${c.id}">Who can use it ${ic('arrow')}</a></div>
+      <div class="row"><a class="btn sm" href="#exposure" data-cap="${c.id}">Who can use it</a></div>
     </article>`;
   }).join('')}</div>`;
 };
@@ -244,10 +248,16 @@ function syncDemo() {
 SCREENS.exposure = () => {
   const tabs = `<div class="seg" role="group" aria-label="View">${[['matrix', 'By audience'], ['packages', 'Packages']].map(([k, t]) => `<button data-tab="${k}" aria-pressed="${st.expoTab === k}">${t}</button>`).join('')}</div>`;
   const legend = `<div class="legend">${M.levels.map((l) => lv(l.id, l.label)).join('')}</div>`;
-  const body = st.expoTab === 'packages' ? packages() : matrix();
+  const body = prints() + (st.expoTab === 'packages' ? packages() : matrix());
   return head('Who can see and do what', 'Package your capabilities per plan, role and account. The strictest setting wins. Changes stay a draft until you publish them.', tabs) +
     `<div class="toolbar">${legend}<span class="spacer"></span><span class="note">${ic('keyboard', 'sr')}Arrows move · <kbd>1</kbd>–<kbd>4</kbd> set · <kbd>Enter</kbd> options</span></div>` + body;
 };
+function prints() {
+  const caps = M.capabilities;
+  const plans = M.plans.map((p) => { const ls = caps.map((c) => [st.draft[c.id][p.id], capName(c.id)]); const n = ls.filter(([l]) => l > 0).length; return `<div><b>${p.name}</b>${print(ls, `${p.name}: ${n} of ${caps.length} capabilities`)}<small>${n} of ${caps.length} capabilities, ${ls.filter(([l]) => l >= 2).length} with actions</small></div>`; });
+  const people = M.people.map((pp) => { const ls = caps.map((c) => [eff(c.id, pp.id), capName(c.id)]); return `<div><b>${pp.name}</b>${print(ls, `${pp.name}: effective access`)}<small>${esc(role(pp.role).name)}, ${esc(acct(pp.account).name)}</small></div>`; });
+  return `<div class="prints" aria-label="Access at a glance">${plans.join('')}${people.join('')}</div>`;
+}
 function matrix() {
   const [fr, fc] = st.focus;
   const groups = ['Plans', 'Roles', 'Accounts'];
@@ -258,7 +268,7 @@ function matrix() {
       const v = st.draft[c.id][col.id];
       const shown = v == null ? st.draft[c.id][acct(col.id).plan] : v;
       const changed = v !== st.live[c.id][col.id];
-      return `<td class="${ci === 0 || COLS[ci - 1].g !== col.g ? 'gl' : ''}"><button class="cell ${v == null ? 'inh' : ''} ${r === fr && ci === fc ? 'focus' : ''}" data-r="${r}" data-c="${ci}" tabindex="${r === fr && ci === fc ? 0 : -1}" aria-label="${esc(capName(c.id))}, ${esc(col.name)}: ${esc(lvName(v, col))}">${lv(shown)}${changed ? '<span class="dot" title="Changed in draft"></span>' : ''}</button></td>`;
+      return `<td class="${ci === 0 || COLS[ci - 1].g !== col.g ? 'gl' : ''}"><button class="cell l${shown} ${v == null ? 'inh' : ''} ${r === fr && ci === fc ? 'focus' : ''}" data-r="${r}" data-c="${ci}" tabindex="${r === fr && ci === fc ? 0 : -1}" aria-label="${esc(capName(c.id))}, ${esc(col.name)}: ${esc(lvName(v, col))}">${gem(shown, v == null)}<span>${M.levels[shown].short}</span>${changed ? '<span class="dot" title="Changed in draft"></span>' : ''}</button></td>`;
     }).join('')}</tr>`).join('');
   return `<div class="matrix" role="grid"><table>${thead}<tbody>${rows}</tbody></table></div>
     <div class="card explain" id="explain" aria-live="polite" style="margin-top:12px">${ic('info')}<span>${explainCell(fr, fc)}</span></div>
@@ -304,7 +314,7 @@ SCREENS.preview = () => {
   const modes = ch.length ? `<div class="seg" role="group" aria-label="Version">${[['draft', 'Your draft'], ['live', 'Live now']].map(([k, t]) => `<button data-mode="${k}" aria-pressed="${st.mode === k}">${t}</button>`).join('')}</div>` : '<span class="chip ok">Showing live</span>';
   return head('See it as your customer does', 'Pick a person. The same element, under the same rules, in the three places customers use it.', modes) + `
   <div class="aud" role="group" aria-label="Audience">${M.people.map((x) => `<button class="person" data-person="${x.id}" aria-pressed="${st.person === x.id}"><span class="av" style="background:${x.account === 'acme-bank' ? '#3b5bdb' : '#0b7a6a'}">${x.name[0]}</span><span><b>${x.name}</b><small>${esc(role(x.role).name)} · ${esc(acct(x.account).name)}</small></span></button>`).join('')}</div>
-  <div class="audline"><b>${esc(a.name)}</b><span class="sep">·</span>${esc(p.name)}<span class="sep">·</span>${esc(role(p.role).name)}<span class="sep">·</span><span class="chip ${pl.id === 'enterprise' ? 'acc' : ''}">${pl.name} plan</span><span class="spacer"></span>
+  <div class="audline"><span><b>${esc(p.name)}</b>, ${esc(role(p.role).name)} at ${esc(a.name)}, ${pl.name} plan</span><span class="sep"></span>${print(M.capabilities.map((c) => [eff(c.id, p.id, which), capName(c.id)]), `${p.name}: what they get`)}<span class="spacer"></span>
     <div class="seg" role="group" aria-label="Element">${[['hosts', 'Hosts'], ['alerts', 'Alerts'], ['users', 'Users']].map(([k, t]) => `<button data-el="${k}" aria-pressed="${st.element === k}">${t}</button>`).join('')}</div></div>
   ${which === 'draft' && diffs.length ? `<div class="diffbar">${ic('warn')}<span><b>Draft view.</b> ${diffs.map(esc).join(' ')}</span></div>` : ''}
   <div class="surfaces">

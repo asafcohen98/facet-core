@@ -1,6 +1,6 @@
 # Facet Studio: UX design (M7a)
 
-Status: **draft for review**. Nothing in `apps/studio/src` changes until these mocks are approved (M7b).
+Status: **approved** (Dec 20, 2026: Asaf chose to go ahead without a separate review). M7b builds from these mocks.
 Clickable mocks: `apps/studio/mock/index.html` (open the file directly, no server or network needed).
 
 ## The one idea
@@ -184,7 +184,13 @@ Purpose: every decision and action in plain language, provably unaltered.
 - Built on Facet's own tokens (`packages/tokens/tokens/facet.tokens.json`): indigo accent, 6 px radius, Inter.
   Customer previews render the vendor's own components (Carbon look for Halvard) inside a frame, so the Studio's
   look and the customer's look never mix.
-- Four exposure levels have fixed colours and glyphs everywhere (matrix, packages, preview, impact, audit).
+- **The facet glyph** is the Studio's one signature element. Each exposure level is a cut stone with more of its
+  faces lit: **Hidden** is a dashed outline, **View** lights two faces, **Act with approval** three, **Act** all four.
+  The colour also changes (grey, teal, amber, indigo), so the level reads in colour, shape and words. Inherited
+  levels draw with faded faces. The same glyph appears wherever a level does: matrix cells, packages, the
+  "access at a glance" row of glyphs per plan and per person, the preview, the impact step and the logo.
+- Everything around the glyph stays quiet: no badges or pill backgrounds for levels, no shadows on in-page
+  cards (only on floating layers), no arrows inside buttons, one motion moment (the Connect read-out).
 - Fast: every screen renders from local state; edits are instant and reversible; no spinners for local work.
 - Keyboard-first, mouse-friendly, touch-sized (44 px targets) on a phone. Visible focus everywhere.
 - Every number on screen is clickable down to its source (a count of embeds opens the list).
