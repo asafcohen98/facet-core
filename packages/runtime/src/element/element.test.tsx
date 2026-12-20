@@ -15,7 +15,7 @@ const isolate = {
 };
 const resource = {
   id: 'hosts', label: 'Hosts', singular: 'Host', kind: 'collection', path: '/hosts', scopeParams: [],
-  list: { operationId: 'listHosts', method: 'get', path: '/hosts', params: [], tags: [], deprecated: false, itemsPath: ['data'], pagination: { style: 'cursor', cursorParam: 'cursor', limitParam: 'limit' } },
+  list: { operationId: 'listHosts', method: 'get', path: '/hosts', params: [{ name: 'status', in: 'query', required: false, field: field('status', 'badge') }, { name: 'limit', in: 'query', required: false, field: field('limit') }], tags: [], deprecated: false, itemsPath: ['data'], pagination: { style: 'cursor', cursorParam: 'cursor', limitParam: 'limit' } },
   fields: [field('id', 'id'), field('hostname'), field('status', 'badge')], listFields: [field('id', 'id'), field('hostname'), field('status', 'badge')],
   idField: 'id', actions: [isolate],
 } as unknown as Resource;
@@ -82,7 +82,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-function setup(gw: Fake, extra: { pin?: string; onEvent?: (e: ElementEvent) => void } = {}) {
+function setup(gw: Fake, extra: { pin?: string; onEvent?: (e: ElementEvent) => void; filters?: Record<string, string> } = {}) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -157,6 +157,14 @@ describe('element core: mount()', () => {
     const gwCalls = gw.calls.filter((c) => c.url.startsWith('http://gw.test'));
     expect(gwCalls.length).toBeGreaterThan(2);
     for (const c of gwCalls) expect(new Headers(c.init?.headers).get('facet-element-version')).toBe('1.0.0');
+  });
+
+  it('sends only the list filters the spec declares, and never lets a caller set paging', async () => {
+    const gw = fakeGateway();
+    const { root } = setup(gw, { filters: { status: 'online', limit: '5000', 'x-evil': '1' } });
+    await until(() => root.querySelectorAll('li').length === 2);
+    const list = gw.calls.map((c) => new URL(c.url, 'http://page.test')).find((u) => u.pathname === '/v1/upstreams/halvard/hosts')!;
+    expect([...list.searchParams.entries()]).toEqual([['status', 'online'], ['limit', '100']]);
   });
 
   it('says so when the bundle lacks the library release the mapping names', async () => {

@@ -21,6 +21,8 @@ export interface ElementViewProps {
   readonly now?: number;
   /** Bumped by the host to reload. */
   readonly reloadKey?: number;
+  /** List filters by query parameter (only ones the list operation declares are sent). */
+  readonly filters?: Readonly<Record<string, string>>;
 }
 
 const BUILTIN_APPROVALS = 'facet.approvals';
@@ -68,13 +70,14 @@ function NotAvailableView({ title, reason, neutral }: { title: string; reason: s
   );
 }
 
-export function ElementView({ element, client, host, bundle, neutral, component, onEvent, now, reloadKey = 0 }: ElementViewProps): ReactNode {
+export function ElementView({ element, client, host, bundle, neutral, component, onEvent, now, reloadKey = 0, filters }: ElementViewProps): ReactNode {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [tick, setTick] = useState(0);
   const [pending, setPending] = useState<Pending | undefined>();
   const [notice, setNotice] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | undefined>();
   const [busy, setBusy] = useState(false);
   const emit = useCallback((e: ElementEvent) => onEvent?.(e), [onEvent]);
+  const filterKey = JSON.stringify(filters ?? {});
 
   useEffect(() => {
     let live = true;
@@ -94,7 +97,7 @@ export function ElementView({ element, client, host, bundle, neutral, component,
       if (d.resource === undefined || d.upstream === undefined) throw new ElementError(500, 'no_resource', 'This element has nothing to show.');
       const published = bundle === undefined ? undefined : await client.mapping(element);
       const mapping = published === undefined ? undefined : pickMapping(published, component);
-      const body = await client.list(d.upstream, d.resource, d.maxRows ?? 100);
+      const body = await client.list(d.upstream, d.resource, d.maxRows ?? 100, JSON.parse(filterKey) as Record<string, string>);
       if (!live) return;
       setState({ kind: 'ready', decision: d, resource: d.resource, upstream: d.upstream, body, ...(published && mapping ? { vendor: { mapping, published } } : {}) });
       emit({ type: 'ready', element, ...(published ? { version: published.version } : {}), renderer: published && mapping ? 'vendor' : 'neutral' });
@@ -113,7 +116,7 @@ export function ElementView({ element, client, host, bundle, neutral, component,
     return () => {
       live = false;
     };
-  }, [element, client, bundle, component, emit, tick, reloadKey]);
+  }, [element, client, bundle, component, emit, tick, reloadKey, filterKey]);
 
   const run = useCallback(async (p: Pending, inputs: Record<string, string>) => {
     if (state.kind !== 'ready') return;

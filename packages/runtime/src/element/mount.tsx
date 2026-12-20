@@ -21,6 +21,8 @@ export interface MountOptions {
   readonly onEvent?: (e: ElementEvent) => void;
   readonly now?: number;
   readonly fetch?: FetchFn;
+  /** List filters by query parameter, e.g. `{ severity: 'critical' }`. Undeclared ones are ignored. */
+  readonly filters?: Readonly<Record<string, string>>;
 }
 
 export interface ElementHandle {
@@ -51,6 +53,7 @@ export function mount(host: HTMLElement, opts: MountOptions): ElementHandle {
         {...(opts.component ? { component: opts.component } : {})}
         {...(opts.onEvent ? { onEvent: opts.onEvent } : {})}
         {...(opts.now !== undefined ? { now: opts.now } : {})}
+        {...(opts.filters !== undefined ? { filters: opts.filters } : {})}
       />,
     );
   render();

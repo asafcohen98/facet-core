@@ -682,7 +682,7 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
         const target: Record<string, Json> = { upstream: binding.config.id, operationId: entry.action.operationId, element: entry.element, pathParams: params };
 
         if (decision.decision === 'block') {
-          await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.blocked', decision: 'block', rule: decision.rule, target });
+          await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.blocked', decision: 'block', rule: decision.rule, target, details: { surface: s.surface } });
           throw new HttpError(403, 'blocked', decision.reason, { decision: 'block', rule: decision.rule });
         }
         // Row scopes bind actions too: a viewer can only act on records they may see.
@@ -690,7 +690,7 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
         if (render.decision !== 'deny' && render.rowScopes.length > 0) {
           const outOf = await outOfScope(s.tenantId, entry, params, render);
           if (outOf !== undefined) {
-            await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.blocked', decision: 'block', rule: outOf, target });
+            await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.blocked', decision: 'block', rule: outOf, target, details: { surface: s.surface } });
             throw new HttpError(404, 'not_found', 'No such record.', { rule: outOf });
           }
         }
@@ -704,12 +704,12 @@ export function buildServer(deps: GatewayDeps, opts: FastifyServerOptions = {}):
           };
           const approval: Approval = { ...req0, id: randomUUID(), requestHash: requestHash(req0), status: 'pending' };
           await deps.store.createApproval(approval);
-          await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.requested', decision: 'approval', rule: decision.rule, target: { ...target, approvalId: approval.id } });
+          await audit({ tenantId: s.tenantId, actor: userActor(s), action: 'action.requested', decision: 'approval', rule: decision.rule, target: { ...target, approvalId: approval.id }, details: { surface: s.surface } });
           return reply.code(202).send({ decision: 'approval', reason: decision.reason, approval: publicApproval(approval) });
         }
 
         const result = await execute(s.tenantId, entry, params, body);
-        await audit({ tenantId: s.tenantId, actor: userActor(s), action: result.ok ? 'action.executed' : 'action.failed', decision: 'allow', rule: decision.rule, target, details: { status: result.status } });
+        await audit({ tenantId: s.tenantId, actor: userActor(s), action: result.ok ? 'action.executed' : 'action.failed', decision: 'allow', rule: decision.rule, target, details: { status: result.status, surface: s.surface } });
         return reply.code(200).send({ decision: 'allow', result: { status: result.status, ok: result.ok, body: result.body } });
       },
     );

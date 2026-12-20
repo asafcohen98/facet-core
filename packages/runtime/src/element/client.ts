@@ -170,14 +170,19 @@ export class ElementClient {
   }
 
   /** One page of the resource's list, as the gateway shaped it for this viewer. */
-  async list(upstream: string, resource: Resource, limit = 100): Promise<unknown> {
+  async list(upstream: string, resource: Resource, limit = 100, filters: Readonly<Record<string, string>> = {}): Promise<unknown> {
     const op = resource.list;
     if (op === undefined) throw new ElementError(400, 'not_listable', `${resource.label} cannot be listed.`);
     if (/\{[^}]+\}/.test(op.path)) throw new ElementError(400, 'scoped', `${resource.label} needs a scope this element does not have.`);
     const p = op.pagination;
     const limitParam = p.style === 'cursor' || p.style === 'offset' ? p.limitParam : p.style === 'page' ? p.sizeParam : undefined;
-    const q = limitParam === undefined ? '' : `?${encodeURIComponent(limitParam)}=${String(limit)}`;
-    return (await this.#call<unknown>('GET', `/v1/upstreams/${encodeURIComponent(upstream)}${op.path}${q}`)).json;
+    const q = new URLSearchParams();
+    for (const [name, value] of Object.entries(filters)) {
+      if (op.params.some((x) => x.in === 'query' && x.name === name) && !paginationParams(op).has(name)) q.set(name, value);
+    }
+    if (limitParam !== undefined) q.set(limitParam, String(limit));
+    const qs = q.toString();
+    return (await this.#call<unknown>('GET', `/v1/upstreams/${encodeURIComponent(upstream)}${op.path}${qs === '' ? '' : `?${qs}`}`)).json;
   }
 
   async act(upstream: string, action: Action, params: Readonly<Record<string, string>>, body?: Readonly<Record<string, unknown>>): Promise<ActionOutcome> {
@@ -200,6 +205,12 @@ export class ElementClient {
   async decide(id: string, verdict: 'approve' | 'reject'): Promise<void> {
     await this.#call('POST', `/v1/approvals/${encodeURIComponent(id)}/${verdict}`, {});
   }
+}
+
+/** Query parameters that page through a list: the element sets them, never a caller. */
+function paginationParams(op: NonNullable<Resource['list']>): Set<string> {
+  const p = op.pagination as Partial<Record<'limitParam' | 'cursorParam' | 'offsetParam' | 'pageParam' | 'sizeParam', string>>;
+  return new Set([p.limitParam, p.cursorParam, p.offsetParam, p.pageParam, p.sizeParam].filter((x): x is string => x !== undefined));
 }
 
 /** The path parameter an item action needs (`/hosts/{id}/isolate` → `id`). */

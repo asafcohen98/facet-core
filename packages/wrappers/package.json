@@ -11,6 +11,7 @@
     "./generated/halvard/vue": "./generated/halvard/vue.ts",
     "./generated/halvard/angular": "./generated/halvard/angular.ts",
     "./generated/halvard/elements": "./generated/halvard/elements.ts",
+    "./generated/halvard/kits": "./generated/halvard/kits.ts",
     "./global": "./src/global.ts",
     "./frame": "./src/frame/child.ts",
     "./embed": "./src/frame/parent.ts",
