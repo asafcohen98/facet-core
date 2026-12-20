@@ -1,0 +1,73 @@
+// Two origins, as MCP Apps web hosts need: the host page (5177) and the sandbox proxy (5178), each with
+// its own Content Security Policy. Only the host may frame the sandbox; the sandbox may frame nothing
+// but its own srcdoc app frame.
+import { fileURLToPath } from 'node:url';
+import { createServer, type Plugin } from 'vite';
+
+const HOST_PORT = Number(process.env.FACET_MCP_HOST_PORT ?? 5177);
+const SANDBOX_PORT = Number(process.env.FACET_MCP_SANDBOX_PORT ?? 5178);
+const HOST = `http://127.0.0.1:${String(HOST_PORT)}`;
+const SANDBOX = `http://127.0.0.1:${String(SANDBOX_PORT)}`;
+const MCP = process.env.FACET_MCP_URL ?? `http://127.0.0.1:${process.env.MCP_SERVER_PORT ?? '4100'}/mcp`;
+
+export const hostCsp = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  `connect-src 'self' ${new URL(MCP).origin}`,
+  `frame-src ${SANDBOX}`,
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+/** Applies to the proxy page and, by inheritance, to the app's srcdoc frame (which adds its own, stricter one). */
+export const sandboxCsp = [
+  "default-src 'none'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src data:",
+  "font-src data:",
+  "connect-src 'self'",
+  "frame-src 'none'",
+  `frame-ancestors ${HOST}`,
+  "base-uri 'none'",
+  "form-action 'none'",
+  "object-src 'none'",
+].join('; ');
+
+const headers = (csp: string): Plugin => ({
+  name: 'facet-csp',
+  configureServer(server) {
+    server.middlewares.use((_req, res, next) => {
+      res.setHeader('content-security-policy', csp);
+      res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('referrer-policy', 'no-referrer');
+      next();
+    });
+  },
+});
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+
+const host = await createServer({
+  configFile: false,
+  root: here('.'),
+  plugins: [headers(hostCsp)],
+  server: { host: '127.0.0.1', port: HOST_PORT, strictPort: true, hmr: false },
+  define: {
+    'import.meta.env.VITE_FACET_MCP_URL': JSON.stringify(MCP),
+    'import.meta.env.VITE_FACET_MCP_SANDBOX_URL': JSON.stringify(`${SANDBOX}/`),
+  },
+});
+const sandbox = await createServer({
+  configFile: false,
+  root: here('sandbox'),
+  plugins: [headers(sandboxCsp)],
+  server: { host: '127.0.0.1', port: SANDBOX_PORT, strictPort: true, hmr: false, fs: { allow: [here('.')] } },
+  define: { 'import.meta.env.VITE_FACET_MCP_HOST_ORIGINS': JSON.stringify(HOST) },
+});
+await host.listen();
+await sandbox.listen();
+process.stdout.write(`mcp host: ${HOST}  sandbox: ${SANDBOX}  mcp server: ${MCP}\n`);

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 /**
  * M5 demo moment: one element, two customer apps. Acme Bank's React app and its plain HTML page embed the
@@ -87,14 +87,24 @@ async function act(page: Page, button: 'Contain' | 'Release', label: string) {
   await expect(page.locator('[data-facet-notice="warn"]')).toContainText(`${label} (${DEVICE}): sent for approval`);
 }
 
-async function approve(page: Page, label: string) {
-  const request = page.getByTestId('approvals').locator('[data-status="pending"]', { hasText: label }).first();
+/** The device's host id, as the approvals queue names the target (other specs request actions too). */
+async function deviceId(request: APIRequestContext): Promise<string> {
+  const s = (await (await request.post(`${CUSTOMER}/acme/facet-session`, { data: { as: 'analyst' } })).json()) as { token: string; gateway: string };
+  const res = await request.get(`${s.gateway}/v1/upstreams/halvard/hosts?limit=200`, { headers: { authorization: `Bearer ${s.token}` } });
+  const id = ((await res.json()) as { data: Array<{ id: string; hostname: string }> }).data.find((h) => h.hostname === DEVICE)?.id;
+  if (id === undefined) throw new Error(`${DEVICE} is not in the demo data`);
+  return id;
+}
+
+async function approve(page: Page, label: string, id: string) {
+  const request = page.getByTestId('approvals').locator('[data-status="pending"]', { hasText: label }).filter({ hasText: id }).first();
   await expect(request).toContainText('ana.analyst');
   await request.getByRole('button', { name: 'Approve and run' }).click();
   await expect(page.getByTestId('approvals').locator('[data-facet-notice="ok"]')).toHaveText('Approved.');
 }
 
-test('an action in one app shows in the other after refresh', async ({ browser }) => {
+test('an action in one app shows in the other after refresh', async ({ browser, request }) => {
+  const id = await deviceId(request);
   const ana = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const sam = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await ana.goto(`${CUSTOMER}/?as=analyst`);
@@ -110,7 +120,7 @@ test('an action in one app shows in the other after refresh', async ({ browser }
 
   // Sam (plain HTML page) approves; the request runs upstream through the gateway.
   await sam.reload();
-  await approve(sam, 'Isolate host');
+  await approve(sam, 'Isolate host', id);
   await expect(row(samHosts, DEVICE)).toContainText('Contained');
   await sam.screenshot({ path: `${SHOTS}/m5-approved-plain.png` });
 
@@ -126,7 +136,7 @@ test('an action in one app shows in the other after refresh', async ({ browser }
   // And back: Ana asks to release, Sam approves, both apps show the device active again.
   await act(ana, 'Release', 'Release host');
   await sam.reload();
-  await approve(sam, 'Release host');
+  await approve(sam, 'Release host', id);
   await expect(row(samHosts, DEVICE)).toContainText('Active');
   await ana.reload();
   await expect(row(anaHosts, DEVICE)).toContainText('Active');

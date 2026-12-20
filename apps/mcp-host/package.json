@@ -1,0 +1,19 @@
+{
+  "name": "@facet-app/mcp-host",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Reference MCP Apps host (no model) for checking the MCP App server",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx dev.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0"
+  },
+  "devDependencies": {
+    "tsx": "4.23.16",
+    "vite": "8.4.4"
+  }
+}

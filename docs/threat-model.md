@@ -70,9 +70,14 @@ Last updated: M5 (element core, wrappers, elements origin, customer apps), 2026-
 ### MCP server (`packages/mcp-server`)
 | Threat | Example | Mitigation | Milestone | State |
 |---|---|---|---|---|
-| **S**poofing | Unauthenticated MCP client calls tools | Session flow through gateway; surface claim `ai-assistant` in token | M6 | planned |
-| **T**ampering / **E**oP | Prompt injection in API data makes the assistant trigger actions | API data never placed into tool descriptions; writes always via gateway policy (approval for destructive verbs); manifest-derived descriptions only | M6, M3b | planned |
-| **I**nformation disclosure | Element restricted from AI assistants rendered anyway | Surface restriction evaluated in the gateway on render | M3b | planned |
+| **S**poofing | Unauthenticated MCP client calls tools | Bearer token required on `/mcp` (401 otherwise), compared as SHA-256 digests in constant time; stdio serves the one person named by `FACET_MCP_TOKEN`; element sessions minted server-side for that person, tenant and the `mcp` surface | M6 | done (dev tokens; OAuth 2.1 open) |
+| **S**poofing | A web page drives the HTTP endpoint from a browser (DNS rebinding, CSRF) | `Origin` allowlist (403 otherwise), CORS only for allowed origins, bind to 127.0.0.1 in dev | M6 | done |
+| **T**ampering / **E**oP | Prompt injection in API data makes the assistant trigger actions | Model results carry only the decision and filters, never record text; no tool performs an action (actions only from element buttons, after confirmation); descriptions come from approved manifests only; writes go through gateway policy (approval for destructive verbs) | M6, M3b | done (unit test: no record text in tool results) |
+| **E**oP | The app (or a compromised bundle) calls arbitrary gateway routes through the proxy tool | `facet_gateway` is app-only (hidden from the model) and forwards only an allowlist (element decision/mapping, upstream reads, `POST /v1/actions`, approvals); dot segments and encoded slashes refused; the gateway still applies the session's policy | M6 | done |
+| **I**nformation disclosure | Element session token or records leak from the chat iframe | The iframe holds a placeholder session; CSP `connect-src 'none'` via `connectDomains: []`; records reach the UI only, not model context | M6 | done |
+| **I**nformation disclosure | Element restricted from AI assistants rendered anyway | Not offered as a tool (manifest `render.surfaces`), and the gateway denies render for `mcp` sessions | M3b, M6 | done |
+| **T**ampering | Cross-tenant reads through `/mcp` | Identity (tenant) comes from the token, never from arguments; tenant-escape cases for `POST/GET/DELETE /mcp` | M6 | done |
+| **R**epudiation | Actions from the assistant are indistinguishable from other surfaces | Audit entries for actions carry `details.surface: "mcp"` and the person's id | M6 | done |
 
 ### Studio (`apps/studio`)
 | Threat | Example | Mitigation | Milestone | State |
@@ -165,10 +170,12 @@ Local, optional (`real` profile). They hold no real data, but they model what Fa
 | **T**ampering | Tampered container image | Non-root distroless images signed with cosign | M8 | planned |
 
 ## 4. Open risks
+- MCP identity uses static bearer tokens (development tokens plus `FACET_MCP_USERS`). Production needs the MCP authorization spec (OAuth 2.1 with the vendor's IdP) so a person's tokens expire and can be revoked; until then a leaked token works until it is removed from configuration.
+- The MCP server renders inside hosts Facet does not control. Facet sets the resource CSP and keeps secrets server-side, but the host decides how the iframe is sandboxed; M6 verified a reference host built to the MCP Apps spec, not Claude Desktop itself.
 - Wazuh counts its 300 requests per minute per client address. The upstream limiter is still per gateway process: two replicas behind one NAT could each spend the full budget. Redis-shared upstream budgets move to M8a.
 - DefectDojo publishes no API limit. Facet's 500 per minute comes from one measurement on a 4 vCPU host; a slower vendor deployment needs its own measurement (per-deployment setting, still open).
 - Docker images in `docker-compose.yml` are pinned by tag, not digest. Dependabot watches them. Digest pinning lands with the production compose in M8.
-- Servers share copy-pasted bootstrap code (headers, health probes). The gateway now has its own; extract a shared module before M6 adds the MCP server's real routes.
+- Servers share copy-pasted bootstrap code (headers, health probes). The MCP server now has real routes too; extract a shared module in M8.
 - The Halvard mock's default API keys are public demo values. `main.ts` warns at boot when `HALVARD_API_KEYS` is unset; they must never be used outside local demos.
 - Rate limiting in the mock is per process (in memory). Fine for a mock; the gateway's per-session limits use Redis.
 - Field classification drafts are inferred from names, formats and descriptions and every inference is marked "needs review"; the gateway only serves approved manifests, so a wrong guess can reach a viewer only if a PM approves it unread. M7b's review screen must make each inference visible.

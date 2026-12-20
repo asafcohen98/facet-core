@@ -1,0 +1,137 @@
+// A reference MCP Apps host, for development and end-to-end tests. It connects to Facet's MCP server as
+// one of Acme Bank's people, lists the tools a model would see (never the app-only ones), calls the one
+// chosen, and renders its app the way the MCP Apps spec asks web hosts to: a sandbox proxy on another
+// origin, the app in an opaque-origin frame under its declared CSP, JSON-RPC over postMessage through
+// AppBridge. Text from tools and apps is rendered as text.
+import { AppBridge, PostMessageTransport, getToolUiResourceUri, isToolVisibilityAppOnly } from '@modelcontextprotocol/ext-apps/app-bridge';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+
+const MCP_URL = import.meta.env.VITE_FACET_MCP_URL ?? 'http://127.0.0.1:4100/mcp';
+const SANDBOX_URL = import.meta.env.VITE_FACET_MCP_SANDBOX_URL ?? 'http://127.0.0.1:5178/';
+/** Development tokens of the MCP server's dev users (docs/mcp.md). */
+const PEOPLE = {
+  analyst: { token: 'fct_mcp_dev_analyst_local_only', name: 'Ana' },
+  'soc-lead': { token: 'fct_mcp_dev_soc_lead_local_only', name: 'Sam' },
+} as const;
+type Person = keyof typeof PEOPLE;
+
+type Tool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
+type ToolResult = Awaited<ReturnType<Client['callTool']>>;
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const transcript = $<HTMLOListElement>('transcript');
+const status = $<HTMLParagraphElement>('status');
+const whoSelect = $<HTMLSelectElement>('who');
+const toolSelect = $<HTMLSelectElement>('tool');
+
+let client: Client | undefined;
+let tools = new Map<string, Tool>();
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: { className?: string; text?: string; testid?: string } = {}, ...children: Node[]): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (props.className !== undefined) e.className = props.className;
+  if (props.text !== undefined) e.textContent = props.text;
+  if (props.testid !== undefined) e.dataset.testid = props.testid;
+  e.append(...children);
+  return e;
+}
+
+async function connect(person: Person): Promise<void> {
+  await client?.close();
+  status.textContent = 'Connecting to the MCP server…';
+  const c = new Client({ name: 'facet-reference-host', version: '0.6.0' });
+  await c.connect(new StreamableHTTPClientTransport(new URL(MCP_URL), { requestInit: { headers: { authorization: `Bearer ${PEOPLE[person].token}` } } }));
+  client = c;
+  const listed = (await c.listTools()).tools;
+  tools = new Map(listed.map((t) => [t.name, t]));
+  // What a model would be offered: never the app-only tools.
+  toolSelect.replaceChildren(...listed.filter((t) => !isToolVisibilityAppOnly(t)).map((t) => {
+    const o = el('option', { text: `${t.title ?? t.name} (${t.name})` });
+    o.value = t.name;
+    return o;
+  }));
+  document.body.dataset.connected = person;
+  status.textContent = `Connected as ${PEOPLE[person].name}. ${String(toolSelect.options.length)} tools offered to the assistant.`;
+}
+
+/** Renders a tool's app under the turn, through the sandbox proxy. */
+async function renderApp(turn: HTMLElement, c: Client, tool: Tool, args: Record<string, unknown>, result: ToolResult): Promise<void> {
+  const uri = getToolUiResourceUri(tool);
+  if (uri === undefined) return;
+  const frame = el('iframe', { className: 'app-frame', testid: 'app-frame' });
+  frame.title = `${tool.title ?? tool.name} app`;
+  frame.dataset.tool = tool.name;
+  // The proxy needs its own origin to tell the host apart; it never gets the host's.
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  turn.append(frame);
+
+  const bridge = new AppBridge(c, { name: 'facet-reference-host', version: '0.6.0' }, { openLinks: {}, serverTools: {}, logging: {} }, {
+    hostContext: { theme: 'light', displayMode: 'inline', platform: 'web', locale: 'en-GB', availableDisplayModes: ['inline'] },
+  });
+  bridge.onsizechange = ({ height }) => {
+    if (typeof height === 'number' && height > 0) frame.style.height = `${String(Math.min(Math.ceil(height), 720))}px`;
+  };
+  bridge.onsandboxready = async () => {
+    const read = await c.readResource({ uri });
+    const content = read.contents[0] as { text?: string; _meta?: { ui?: { csp?: Record<string, string[]> } } } | undefined;
+    if (typeof content?.text !== 'string') return;
+    await bridge.sendSandboxResourceReady({ html: content.text, ...(content._meta?.ui?.csp === undefined ? {} : { csp: content._meta.ui.csp }) });
+  };
+  bridge.oninitialized = () => {
+    frame.dataset.state = 'initialized';
+    void bridge.sendToolInput({ arguments: args }).then(() => bridge.sendToolResult(result as Parameters<AppBridge['sendToolResult']>[0]));
+  };
+  const win = frame.contentWindow;
+  if (win === null) throw new Error('app frame has no window');
+  await bridge.connect(new PostMessageTransport(win, win));
+  // Apps may call only tools offered to apps (MCP Apps visibility), and only this server's.
+  const forward = bridge.oncalltool;
+  bridge.oncalltool = async (params, extra) => {
+    const t = tools.get(params.name);
+    const vis = (t?._meta?.ui as { visibility?: string[] } | undefined)?.visibility ?? ['model', 'app'];
+    if (t === undefined || !vis.includes('app') || forward === undefined) throw new Error(`Tool ${params.name} is not available to apps.`);
+    return forward(params, extra);
+  };
+  frame.src = `${SANDBOX_URL}?host=${encodeURIComponent(location.origin)}`;
+}
+
+async function send(say: string, name: string, argsText: string): Promise<void> {
+  const c = client;
+  const tool = tools.get(name);
+  if (c === undefined || tool === undefined || isToolVisibilityAppOnly(tool)) return;
+  let args: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(argsText === '' ? '{}' : argsText) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+    args = parsed as Record<string, unknown>;
+  } catch {
+    status.textContent = 'Arguments must be a JSON object.';
+    return;
+  }
+  if (say.trim() !== '') transcript.append(el('li', { className: 'turn user', testid: 'user-turn' }, el('div', { className: 'who-said', text: 'You' }), document.createTextNode(say)));
+  const turn = el('li', { className: 'turn assistant', testid: 'assistant-turn' },
+    el('div', { className: 'who-said', text: 'Assistant' }),
+    document.createTextNode('Called '), el('code', { text: name }), document.createTextNode(' with '), el('code', { text: JSON.stringify(args) }));
+  transcript.append(turn);
+  status.textContent = `Calling ${name}…`;
+  const result = await c.callTool({ name, arguments: args });
+  const text = (result.content as Array<{ type: string; text?: string }> | undefined)?.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n') ?? '';
+  turn.append(el('p', { className: 'result', text, testid: 'tool-result' }));
+  turn.dataset.isError = String(result.isError === true);
+  await renderApp(turn, c, tool, args, result);
+  status.textContent = '';
+}
+
+$<HTMLFormElement>('composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  void send($<HTMLInputElement>('say').value, toolSelect.value, $<HTMLInputElement>('args').value).catch((err: unknown) => {
+    status.textContent = `The call failed: ${err instanceof Error ? err.message : String(err)}`;
+  });
+});
+whoSelect.addEventListener('change', () => void connect(whoSelect.value as Person));
+
+const asked = new URLSearchParams(location.search).get('as');
+if (asked !== null && Object.hasOwn(PEOPLE, asked)) whoSelect.value = asked;
+void connect(whoSelect.value as Person).catch((err: unknown) => {
+  status.textContent = `Could not connect to the MCP server: ${err instanceof Error ? err.message : String(err)}`;
+});

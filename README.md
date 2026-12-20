@@ -18,12 +18,13 @@ pnpm e2e          # Playwright end-to-end; boots `pnpm dev` itself
 | Service | URL |
 |---|---|
 | Gateway | http://127.0.0.1:4000/healthz |
-| MCP server | http://127.0.0.1:4100/healthz |
+| MCP server (MCP endpoint `POST /mcp`, see `docs/mcp.md`) | http://127.0.0.1:4100/healthz |
 | Demo vendor API (Halvard) | http://127.0.0.1:4200/openapi.json (key: `Bearer hv_demo_acme_bank_local_only`) |
 | Studio | http://127.0.0.1:5173 |
 | Demo vendor UI (Storybook) | http://127.0.0.1:5174 |
 | Demo customer (Acme Bank): React app, plain HTML page | http://127.0.0.1:5175, http://127.0.0.1:5175/plain.html (`?as=soc-lead` for Sam) |
 | Elements origin (`mount.js`, iframe page) | http://127.0.0.1:5176/mount.js |
+| Reference MCP Apps host (sandbox proxy on :5178) | http://127.0.0.1:5177 (`?as=soc-lead` for Sam) |
 
 ## Security checks (also run in CI on every push)
 
