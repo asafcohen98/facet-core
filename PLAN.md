@@ -13,12 +13,13 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P7 Manifest editor: fields × roles matrix, rule decisions and thresholds, YAML, checked as you type; the proxy applies it live (also to capabilities already issued) and logs a `manifest.update` entry with the full text in each tenant's chain | done | demo route only; a real deployment needs admin auth and a review step |
 | P6 Playwright test of the demo script; README | written | e2e not run in the build sandbox (no browser there); runs in CI |
 
 ## Later (not in the POC)
 `facet manifest check` against OpenAPI in CI (fail closed on new fields) · OIDC / JWKS auth adapter ·
 Postgres / Redis stores · push revocation to open screens on flag / policy events · embedded SDK mode ·
-manifest editor UI · second widget.
+manifest editor behind real admin auth, with review and rollback · second widget.
 
 ## The three wow moments
 1. **Live redaction**: switch tenant, role or flag; the same request renders a different, redacted UI.
