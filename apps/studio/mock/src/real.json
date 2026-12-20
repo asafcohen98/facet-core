@@ -1,0 +1,643 @@
+{
+ "wazuh": {
+  "agents": [
+   {
+    "id": "013",
+    "name": "acme-atm-nyc-001",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "atm-fleet"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "014",
+    "name": "acme-atm-nyc-002",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "atm-fleet"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "015",
+    "name": "acme-atm-nyc-003",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "atm-fleet"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "016",
+    "name": "acme-atm-nyc-004",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "atm-fleet"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "017",
+    "name": "acme-atm-nyc-005",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "atm-fleet"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "021",
+    "name": "acme-db-07",
+    "ip": "172.18.0.11",
+    "status": "active",
+    "group": [
+     "default",
+     "servers"
+    ],
+    "os": "Amazon Linux",
+    "version": "v5.0.0"
+   },
+   {
+    "id": "018",
+    "name": "acme-kiosk-bos-01",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "branch-kiosks"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "019",
+    "name": "acme-kiosk-bos-02",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "branch-kiosks"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "020",
+    "name": "acme-kiosk-bos-03",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "branch-kiosks"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "009",
+    "name": "acme-srv-app-01",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "servers"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "010",
+    "name": "acme-srv-app-02",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "servers"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "011",
+    "name": "acme-srv-app-03",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "servers"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "012",
+    "name": "acme-srv-app-04",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "servers"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "001",
+    "name": "acme-ws-0101",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "002",
+    "name": "acme-ws-0102",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "003",
+    "name": "acme-ws-0103",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "004",
+    "name": "acme-ws-0104",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "005",
+    "name": "acme-ws-0105",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "006",
+    "name": "acme-ws-0106",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "007",
+    "name": "acme-ws-0107",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "008",
+    "name": "acme-ws-0108",
+    "ip": "any",
+    "status": "never_connected",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": null,
+    "version": null
+   },
+   {
+    "id": "022",
+    "name": "acme-ws-0142",
+    "ip": "172.18.0.12",
+    "status": "active",
+    "group": [
+     "default",
+     "workstations"
+    ],
+    "os": "Amazon Linux",
+    "version": "v5.0.0"
+   }
+  ],
+  "total": 22
+ },
+ "defectdojo": {
+  "findings": [
+   {
+    "id": 1,
+    "title": "SQL Injection in transfer.ts",
+    "severity": "Critical",
+    "cwe": 89,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-01",
+    "component_name": null,
+    "file_path": "src/payments/transfer.ts"
+   },
+   {
+    "id": 2,
+    "title": "Missing CSRF Protection in transfer.ts",
+    "severity": "Medium",
+    "cwe": 352,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-07",
+    "component_name": null,
+    "file_path": "src/payments/transfer.ts"
+   },
+   {
+    "id": 3,
+    "title": "Weak Cryptographic Algorithm in transfer.ts",
+    "severity": "Medium",
+    "cwe": 327,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-13",
+    "component_name": null,
+    "file_path": "src/payments/transfer.ts"
+   },
+   {
+    "id": 4,
+    "title": "Insecure Direct Object Reference in transfer.ts",
+    "severity": "High",
+    "cwe": 639,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-19",
+    "component_name": null,
+    "file_path": "src/payments/transfer.ts"
+   },
+   {
+    "id": 5,
+    "title": "Verbose Server Banner in transfer.ts",
+    "severity": "Info",
+    "cwe": 16,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-25",
+    "component_name": null,
+    "file_path": "src/payments/transfer.ts"
+   },
+   {
+    "id": 6,
+    "title": "Reflected Cross-Site Scripting in statement.ts",
+    "severity": "High",
+    "cwe": 79,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-05",
+    "component_name": null,
+    "file_path": "src/accounts/statement.ts"
+   },
+   {
+    "id": 7,
+    "title": "Hard-Coded Credential in statement.ts",
+    "severity": "High",
+    "cwe": 798,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-11",
+    "component_name": null,
+    "file_path": "src/accounts/statement.ts"
+   },
+   {
+    "id": 8,
+    "title": "Sensitive Data in Error Message in statement.ts",
+    "severity": "Low",
+    "cwe": 200,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-17",
+    "component_name": null,
+    "file_path": "src/accounts/statement.ts"
+   },
+   {
+    "id": 9,
+    "title": "Missing Clickjacking Protection in statement.ts",
+    "severity": "Low",
+    "cwe": 1021,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-23",
+    "component_name": null,
+    "file_path": "src/accounts/statement.ts"
+   },
+   {
+    "id": 10,
+    "title": "SQL Injection in session.ts",
+    "severity": "Critical",
+    "cwe": 89,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-03",
+    "component_name": null,
+    "file_path": "src/auth/session.ts"
+   },
+   {
+    "id": 11,
+    "title": "Missing CSRF Protection in session.ts",
+    "severity": "Medium",
+    "cwe": 352,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-09",
+    "component_name": null,
+    "file_path": "src/auth/session.ts"
+   },
+   {
+    "id": 12,
+    "title": "Weak Cryptographic Algorithm in session.ts",
+    "severity": "Medium",
+    "cwe": 327,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-15",
+    "component_name": null,
+    "file_path": "src/auth/session.ts"
+   },
+   {
+    "id": 13,
+    "title": "Insecure Direct Object Reference in session.ts",
+    "severity": "High",
+    "cwe": 639,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-21",
+    "component_name": null,
+    "file_path": "src/auth/session.ts"
+   },
+   {
+    "id": 14,
+    "title": "Verbose Server Banner in session.ts",
+    "severity": "Info",
+    "cwe": 16,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-27",
+    "component_name": null,
+    "file_path": "src/auth/session.ts"
+   },
+   {
+    "id": 15,
+    "title": "Reflected Cross-Site Scripting in settings.ts",
+    "severity": "High",
+    "cwe": 79,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-07",
+    "component_name": null,
+    "file_path": "src/profile/settings.ts"
+   },
+   {
+    "id": 16,
+    "title": "Hard-Coded Credential in settings.ts",
+    "severity": "High",
+    "cwe": 798,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-13",
+    "component_name": null,
+    "file_path": "src/profile/settings.ts"
+   },
+   {
+    "id": 17,
+    "title": "Sensitive Data in Error Message in settings.ts",
+    "severity": "Low",
+    "cwe": 200,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-19",
+    "component_name": null,
+    "file_path": "src/profile/settings.ts"
+   },
+   {
+    "id": 18,
+    "title": "Missing Clickjacking Protection in settings.ts",
+    "severity": "Low",
+    "cwe": 1021,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-25",
+    "component_name": null,
+    "file_path": "src/profile/settings.ts"
+   },
+   {
+    "id": 19,
+    "title": "Stored XSS <img Src=x Onerror=alert(1)> in Payee Nickname",
+    "severity": "Medium",
+    "cwe": 79,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-06",
+    "component_name": null,
+    "file_path": null
+   },
+   {
+    "id": 20,
+    "title": "Open Redirect in Login Return URL",
+    "severity": "Medium",
+    "cwe": 79,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-06",
+    "component_name": null,
+    "file_path": null
+   },
+   {
+    "id": 21,
+    "title": "Reflected Cross-Site Scripting in freeze.go",
+    "severity": "High",
+    "cwe": 79,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-04",
+    "component_name": null,
+    "file_path": "api/cards/freeze.go"
+   },
+   {
+    "id": 22,
+    "title": "Hard-Coded Credential in freeze.go",
+    "severity": "High",
+    "cwe": 798,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-10",
+    "component_name": null,
+    "file_path": "api/cards/freeze.go"
+   },
+   {
+    "id": 23,
+    "title": "Sensitive Data in Error Message in freeze.go",
+    "severity": "Low",
+    "cwe": 200,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-16",
+    "component_name": null,
+    "file_path": "api/cards/freeze.go"
+   },
+   {
+    "id": 24,
+    "title": "Missing Clickjacking Protection in freeze.go",
+    "severity": "Low",
+    "cwe": 1021,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-22",
+    "component_name": null,
+    "file_path": "api/cards/freeze.go"
+   },
+   {
+    "id": 25,
+    "title": "SQL Injection in create.go",
+    "severity": "Critical",
+    "cwe": 89,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-02",
+    "component_name": null,
+    "file_path": "api/payees/create.go"
+   },
+   {
+    "id": 26,
+    "title": "Missing CSRF Protection in create.go",
+    "severity": "Medium",
+    "cwe": 352,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-08",
+    "component_name": null,
+    "file_path": "api/payees/create.go"
+   },
+   {
+    "id": 27,
+    "title": "Weak Cryptographic Algorithm in create.go",
+    "severity": "Medium",
+    "cwe": 327,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-14",
+    "component_name": null,
+    "file_path": "api/payees/create.go"
+   },
+   {
+    "id": 28,
+    "title": "Insecure Direct Object Reference in create.go",
+    "severity": "High",
+    "cwe": 639,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-20",
+    "component_name": null,
+    "file_path": "api/payees/create.go"
+   },
+   {
+    "id": 29,
+    "title": "Verbose Server Banner in create.go",
+    "severity": "Info",
+    "cwe": 16,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-26",
+    "component_name": null,
+    "file_path": "api/payees/create.go"
+   },
+   {
+    "id": 30,
+    "title": "Reflected Cross-Site Scripting in token.go",
+    "severity": "High",
+    "cwe": 79,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-06",
+    "component_name": null,
+    "file_path": "api/auth/token.go"
+   },
+   {
+    "id": 31,
+    "title": "Hard-Coded Credential in token.go",
+    "severity": "High",
+    "cwe": 798,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-12",
+    "component_name": null,
+    "file_path": "api/auth/token.go"
+   },
+   {
+    "id": 32,
+    "title": "Sensitive Data in Error Message in token.go",
+    "severity": "Low",
+    "cwe": 200,
+    "active": true,
+    "verified": false,
+    "date": "2026-11-18",
+    "component_name": null,
+    "file_path": "api/auth/token.go"
+   },
+   {
+    "id": 33,
+    "title": "Missing Clickjacking Protection in token.go",
+    "severity": "Low",
+    "cwe": 1021,
+    "active": true,
+    "verified": true,
+    "date": "2026-11-24",
+    "component_name": null,
+    "file_path": "api/auth/token.go"
+   }
+  ],
+  "count": 33,
+  "products": [
+   "Acme Bank Mobile API",
+   "Acme Bank Online Banking"
+  ]
+ }
+}

@@ -1,7 +1,29 @@
 # Facet Studio: UX design (M7a)
 
 Status: **approved** (Dec 20, 2026: Asaf chose to go ahead without a separate review). M7b builds from these mocks.
-Clickable mocks: `apps/studio/mock/index.html` (open the file directly, no server or network needed).
+Clickable mocks: `apps/studio/mock/` (React + shadcn/ui, see its README).
+
+## Direction after Asaf's feedback (Dec 20, night)
+Asaf's words: the user flow was not clear, the product read as a cyber tool rather than a GenUI product, the
+POC did not show a real use case on a real open-source SaaS product, and the look should be shadcn with an aqua
+primary and a proper logo. The mocks were rebuilt accordingly:
+
+- **The flow is the product's, not a security workflow:** Connect → Generate → Control → Embed. The Overview
+  shows these four steps with their state, so a first-time viewer understands the product in one screen.
+- **Real products first.** DefectDojo 3.6.100 (open-source vulnerability management, 371 operations, 33 real
+  findings) and Wazuh 5.0.0 (open-source security platform, 100 operations, 22 real agents) are shown as
+  connected sources, with elements rendered from their real API responses (`specs/recordings/`). Halvard stays
+  as the fictional vendor that brings its own React components, which is what the binding review and the
+  per-tier access demo need.
+- **Navigation:** Build (Overview, Sources, Elements, Needs review), Control (Access), Ship (Embed and preview,
+  Activity). Elements have a detail page with Preview, Bindings or Fields, Context and Embed code.
+- **Look:** shadcn/ui components (zinc neutrals, hairline borders, 10 px radius) with an aqua primary; new logo:
+  a cut stone in aqua shades ("one API, many faces"). This differs from CLAUDE.md, which names Mantine for the
+  Studio. M7b should either build the Studio with shadcn/ui or theme Mantine to match; this is an open decision.
+
+The rest of this document (personas, jobs, screen states) still holds; screen names map as: Connect → Sources,
+Capabilities and Exposure map → Access, Mapping review → Needs review, Customer-eyes preview → Embed and preview,
+Audit → Activity.
 
 ## The one idea
 The Studio is where a security vendor's product manager **packages what their product can do** for each

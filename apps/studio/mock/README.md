@@ -1,16 +1,26 @@
 # Studio mock-ups (M7a)
 
-Static, clickable mock-ups of the Facet Studio for review before M7b. Plain HTML, CSS and JS: no build, no
-server, no network. Open `index.html` in a browser (double-click works).
+Clickable mock-ups of Facet Studio, built with **shadcn/ui** components (Radix + Tailwind CSS 4) and an aqua
+primary colour, on Asaf's direction (Dec 20, 2026). Design notes: [`docs/studio-ux.md`](../../../docs/studio-ux.md).
 
-Design notes, personas and every screen's states: [`docs/studio-ux.md`](../../../docs/studio-ux.md).
+Not part of the pnpm workspace: it has its own `package.json` with exact versions.
 
-- `index.html` loads `styles.css`, `data.js` (capabilities, exposure, rules, mapping review, audit), `seed.js`
-  (hosts, alerts and users from the Halvard seed) and `app.js` (screens, hash routing, keyboard).
-- Screens: `#connect`, `#capabilities`, `#mapping`, `#exposure`, `#preview`, `#audit`.
-- Keyboard: `⌘K` or `/` for the command palette, `?` for all shortcuts, `g` then a letter to jump, `n` for the
-  next demo step. In the exposure map: arrows, `1`–`4`, `0`, `Enter`.
-- State is in memory; "Start the demo over" in the palette resets it.
+```bash
+cd apps/studio/mock
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # dist/ opens from any folder (relative paths); no network at runtime
+```
 
-Usage numbers (embeds, uses in 30 days) are sample values: the gateway does not count them yet.
-These files are reference for M7b and are not part of the Studio build.
+The flow is the product's: **Connect → Generate → Control → Embed** (Overview, Sources, Elements, Needs review,
+Access, Embed and preview, Activity).
+
+Data:
+- `src/real.json`: **real** responses from DefectDojo 3.6.100 (33 findings) and Wazuh 5.0.0 (22 agents), copied
+  from `specs/recordings/`.
+- `src/seed.json`: Halvard (fictional demo vendor) hosts, alerts and users, from `apps/demo-vendor-api/src/seed.ts`.
+- `src/data.ts`: elements, bindings with confidence, access rules and the activity log, following
+  `config/manifests/halvard/` and `config/mappings/halvard/mapping.json`. Usage counts are sample numbers.
+
+Navigation uses the URL hash (`#overview`, `#elements`, `#el-findings`, `#access`, `#embed`, ...). `⌘K` or `/`
+opens the command palette; `g` then a letter jumps to a page.
