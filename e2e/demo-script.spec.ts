@@ -48,7 +48,7 @@ test('the same request renders differently per role, and the Action Gate re-chec
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
   await refund(page, 'ORB-1002', '5');
-  await expect(page.getByText('permission:refunds:create')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('permission:refunds:create')).toBeVisible();
   await closeDialog(page);
   await page.getByTestId('role-support').click();
 
