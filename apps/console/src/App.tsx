@@ -118,7 +118,7 @@ export function App() {
         </TabsList>
         <TabsContent value="harness" className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)_420px]">
           {/* ---------- who asks ---------- */}
-          <div className="grid content-start gap-4">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
             <Card>
               <CardHeader><CardTitle>Tenant</CardTitle></CardHeader>
               <CardContent className="grid gap-2">
@@ -159,7 +159,7 @@ export function App() {
           </div>
 
           {/* ---------- what the agent gets ---------- */}
-          <div className="grid content-start gap-4">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
             <div className="flex flex-wrap items-center gap-2">
               {(['invoices', 'credits'] as const).map((w) => <Button key={w} size="sm" variant={w === widget ? 'secondary' : 'ghost'} onClick={() => setWidget(w)}>{w === 'invoices' ? 'Invoices' : 'Account credits'}</Button>)}
               <Button size="sm" onClick={() => void render()} data-testid="render">Send the request again</Button>
@@ -245,7 +245,7 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
   const entries = audit?.entries ?? [];
   const v = audit?.verify;
   return (
-    <Card className="content-start">
+    <Card className="min-w-0 content-start">
       <CardHeader>
         <CardTitle>What they saw · {tenant}</CardTitle>
         <CardDescription>Hash-chained; each render stores the exact redacted payload.</CardDescription>
