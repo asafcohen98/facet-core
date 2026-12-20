@@ -11,6 +11,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@openfeature/core": "1.12.0",
+    "@openfeature/flagd-provider": "0.18.0",
+    "@openfeature/server-sdk": "1.23.0",
     "jose": "6.3.1"
   }
 }

@@ -30,6 +30,9 @@ widgets:
             decision: approval
             approvers: [finance_manager]
             reason: Refunds over $500 need a finance manager's approval.
+          - id: velocity
+            delegate: { op: checkRefundVelocity }
+            approvers: [finance_manager]
         default: allow
 `;
 
@@ -45,6 +48,11 @@ describe('loadManifest', () => {
   it('lists every flag and permission the manifest depends on', () => {
     const m = loadManifest(base);
     expect(m.flags).toEqual(['refunds_v2']);
+  });
+
+  it('accepts a delegate rule that hands the decision to a backend op', () => {
+    const rules = loadManifest(base).widgets.invoices!.actions.refund!.rules;
+    expect(rules[1]).toEqual({ id: 'velocity', delegate: { op: 'checkRefundVelocity' }, approvers: ['finance_manager'] });
   });
 
   it('rejects unknown keys anywhere (typos must not silently weaken policy)', () => {

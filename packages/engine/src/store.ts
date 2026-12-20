@@ -19,7 +19,12 @@ export interface Store {
   subscribe(listener: (e: AuditEntry) => void): () => void;
 }
 
-export function createMemoryStore(clock: () => number = Date.now): Store {
+export interface MemoryStore extends Store {
+  /** Demo only: edits one stored audit entry in place, as an attacker with database access would. */
+  tamper(tenantId: string, seq: number): boolean;
+}
+
+export function createMemoryStore(clock: () => number = Date.now): MemoryStore {
   const chains = new Map<string, AuditEntry[]>();
   const snapshots = new Map<string, unknown>();
   const used = new Map<string, number>();
@@ -63,6 +68,14 @@ export function createMemoryStore(clock: () => number = Date.now): Store {
       const k = `${tenantId}/${id}`;
       if (approvals.get(k)?.status !== expected) return false;
       approvals.set(k, next);
+      return true;
+    },
+    tamper(tenantId, seq) {
+      const chain = chains.get(tenantId);
+      const i = chain?.findIndex((e) => e.seq === seq) ?? -1;
+      const e = chain?.[i];
+      if (chain === undefined || e === undefined) return false;
+      chain[i] = { ...e, outcome: e.outcome === 'blocked' ? 'executed' : 'blocked', reason: 'edited after the fact' };
       return true;
     },
     subscribe(listener) {

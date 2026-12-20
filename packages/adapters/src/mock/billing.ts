@@ -59,6 +59,9 @@ export function seedBilling(): Record<string, TenantBook> {
   };
 }
 
+/** Refunds per customer per 24 h before the backend asks for approval. */
+export const VELOCITY_LIMIT = 2;
+
 export interface MockBilling extends BackendAdapter {
   reset(): void;
   refunds(tenantId: string): readonly Refund[];
@@ -90,6 +93,16 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
           const c = params.customer ?? '';
           if (!Object.hasOwn(b.credits, c)) throw new BackendError('not_found', 'no such customer');
           return { id: c, customer: c, balance: b.credits[c] };
+        }
+        case 'checkRefundVelocity': {
+          // A decision the backend owns because it needs history: refunds per customer in the last 24 h.
+          const i = b.invoices.find((x) => x.id === params.id);
+          if (i === undefined) throw new BackendError('not_found', 'no such invoice');
+          const since = now() - 24 * 3600 * 1000;
+          const recent = b.refunds.filter((r) => Date.parse(r.at) >= since && b.invoices.find((x) => x.id === r.invoice)?.customer === i.customer).length;
+          return recent >= VELOCITY_LIMIT
+            ? { decision: 'approval', reason: `${i.customer} already had ${String(recent)} refunds in the last 24 hours.` }
+            : { decision: 'allow' };
         }
         default:
           throw new BackendError('unknown_op', `unknown read op ${op}`);

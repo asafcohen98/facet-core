@@ -1,0 +1,449 @@
+// The enforcement engine: the Render Gate, the Action Gate and approvals, over the company's own stack
+// (adapters) and the mapping manifest. Pure with respect to transport: HTTP and MCP sit on top.
+import { randomUUID } from 'node:crypto';
+import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
+import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
+import { allHold, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
+import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
+import type { Json } from './canonical';
+import { CapabilityError, issueCapability, verifyCapability } from './capability';
+import type { SigningKeys } from './keys';
+import type { Store } from './store';
+
+export interface EngineDeps {
+  readonly manifest: Manifest;
+  readonly auth: AuthAdapter;
+  readonly flags: FlagsAdapter;
+  readonly backend: BackendAdapter;
+  readonly keys: SigningKeys;
+  readonly store: Store;
+  readonly clock?: () => number;
+}
+
+export interface Timing {
+  /** Wall time inside the engine, backend calls included. */
+  readonly totalMs: number;
+  /** Time spent in backend calls. totalMs - backendMs is Facet's own overhead. */
+  readonly backendMs: number;
+}
+
+export type RenderResult =
+  | { readonly ok: true; readonly payload: UiPayload; readonly timing: Timing; readonly auditSeq: number }
+  | { readonly ok: false; readonly status: 401; readonly reason: string };
+
+export interface ActResult extends ActionOutcome {
+  /** HTTP-style status for transports: 200 executed, 202 pending, 403 blocked, 422/502 failed. */
+  readonly status: number;
+  readonly timing?: Timing;
+}
+
+export interface RenderRequest {
+  readonly token: string;
+  readonly widget: string;
+  readonly params?: Readonly<Record<string, string>>;
+  readonly surface: string;
+}
+
+export interface ActRequest {
+  readonly token: string;
+  readonly capability: string;
+  readonly input: unknown;
+  readonly surface: string;
+}
+
+interface Ctx {
+  readonly principal: Principal;
+  readonly flags: Readonly<Record<string, boolean>>;
+  readonly permissions: Map<string, { allow: boolean; reason?: string }>;
+}
+
+const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
+
+const isValue = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+
+export interface Engine {
+  render(req: RenderRequest): Promise<RenderResult>;
+  act(req: ActRequest): Promise<ActResult>;
+  listApprovals(token: string): Promise<{ ok: true; approvals: readonly (Approval & { canDecide: boolean })[] } | { ok: false; status: 401; reason: string }>;
+  decide(token: string, approvalId: string, verdict: 'approve' | 'reject', surface: string): Promise<ActResult>;
+  audit(tenantId: string): Promise<readonly AuditEntry[]>;
+  verify(tenantId: string): Promise<ChainVerdict>;
+  snapshot(hash: string): Promise<unknown>;
+}
+
+export function createEngine(d: EngineDeps): Engine {
+  const now = d.clock ?? Date.now;
+  const iso = () => new Date(now()).toISOString();
+
+  const principalOf = async (token: string): Promise<Principal | undefined> => {
+    try {
+      return await d.auth.verify(token);
+    } catch (e) {
+      if (e instanceof AuthError) return undefined;
+      throw e;
+    }
+  };
+
+  /** Fresh context: roles from the IdP/policy engine, flags from the flag service, permissions on demand. */
+  const contextOf = async (principal: Principal): Promise<Ctx> => ({
+    principal,
+    flags: await d.flags.evaluate({ tenantId: principal.tenantId, userId: principal.userId }, d.manifest.flags),
+    permissions: new Map(),
+  });
+
+  const permission = async (ctx: Ctx, p: string) => {
+    const hit = ctx.permissions.get(p);
+    if (hit !== undefined) return hit;
+    const r = await d.auth.check(ctx.principal, p);
+    const v = r.reason === undefined ? { allow: r.allow } : { allow: r.allow, reason: r.reason };
+    ctx.permissions.set(p, v);
+    return v;
+  };
+
+  /** Checks a `requires` block. The first failing signal names the rule. */
+  const meets = async (req: Requires, ctx: Ctx): Promise<{ ok: true } | { ok: false; rule: string; reason: string }> => {
+    if (req.flag !== undefined && ctx.flags[req.flag] !== true) return { ok: false, rule: `flag:${req.flag}`, reason: 'This feature is not enabled for your organisation.' };
+    if (req.roles !== undefined && !req.roles.some((r) => ctx.principal.roles.includes(r))) return { ok: false, rule: 'roles', reason: `Only ${req.roles.join(' or ')} may use this.` };
+    if (req.permission !== undefined) {
+      const p = await permission(ctx, req.permission);
+      if (!p.allow) return { ok: false, rule: `permission:${req.permission}`, reason: p.reason ?? 'You do not have permission.' };
+    }
+    return { ok: true };
+  };
+
+  const scopeOf = (ctx: Ctx, record: unknown, input?: Readonly<Record<string, unknown>>): Scope => ({
+    flags: ctx.flags,
+    record,
+    user: { roles: ctx.principal.roles, ...ctx.principal.attributes },
+    ...(input === undefined ? {} : { input }),
+  });
+
+  const contextJson = (ctx: Ctx, extra: Record<string, Json> = {}): Record<string, Json> => ({
+    roles: [...ctx.principal.roles],
+    flags: { ...ctx.flags },
+    permissions: Object.fromEntries([...ctx.permissions].map(([k, v]) => [k, v.allow])),
+    ...extra,
+  });
+
+  const audit = (e: Omit<AuditEvent, 'at'>) => d.store.appendAudit({ ...e, at: iso() });
+
+  // ---------------- Render Gate ----------------
+
+  const unavailable = (widget: string, title: string, renderId: string, reason: string): UiPayload => ({ version: CONTRACT_VERSION, renderId, widget, kind: 'unavailable', title, reason });
+
+  async function render(req: RenderRequest): Promise<RenderResult> {
+    const t0 = performance.now();
+    let backendMs = 0;
+    const principal = await principalOf(req.token);
+    if (principal === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
+    const ctx = await contextOf(principal);
+    const renderId = randomUUID();
+    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const w: WidgetSpec | undefined = Object.hasOwn(d.manifest.widgets, req.widget) ? d.manifest.widgets[req.widget] : undefined;
+
+    const finish = async (payload: UiPayload, outcome: 'rendered' | 'unavailable', rule: string, extra: Record<string, Json>, reason?: string): Promise<RenderResult> => {
+      const snapshot = { ...payload, ...(payload.kind === 'unavailable' ? {} : { rows: payload.rows.map((r) => ({ ...r, actions: r.actions.map((a) => ({ ...a, capability: `jti:${capabilityIds.get(a.capability) ?? '?'}` })) })) }) };
+      const hash = sha256(snapshot);
+      await d.store.putSnapshot(hash, snapshot);
+      const entry = await audit({
+        tenantId: principal.tenantId, actor, kind: 'render', widget: req.widget, renderId, outcome, rule, surface: req.surface,
+        context: contextJson(ctx, extra), snapshot: hash, ...(reason === undefined ? {} : { reason }),
+      });
+      return { ok: true, payload, auditSeq: entry.seq, timing: { totalMs: performance.now() - t0, backendMs } };
+    };
+    const capabilityIds = new Map<string, string>();
+
+    if (w === undefined) return finish(unavailable(req.widget, req.widget, renderId, 'This widget is not available.'), 'unavailable', 'manifest:unknown-widget', {}, 'Not in the manifest.');
+    const gate = await meets(w.requires, ctx);
+    if (!gate.ok) return finish(unavailable(req.widget, w.title, renderId, gate.reason), 'unavailable', gate.rule, {}, gate.reason);
+
+    const params = Object.fromEntries(w.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    let data: unknown;
+    const tb = performance.now();
+    try {
+      data = await d.backend.read(w.source.op, params, { tenantId: principal.tenantId, userId: principal.userId });
+    } catch (e) {
+      backendMs += performance.now() - tb;
+      if (e instanceof BackendError && e.code === 'not_found') return finish(unavailable(req.widget, w.title, renderId, 'Nothing found.'), 'unavailable', 'backend:not-found', {}, 'Not found.');
+      return finish(unavailable(req.widget, w.title, renderId, 'The service is unavailable right now.'), 'unavailable', 'backend:unavailable', {}, 'Backend error.');
+    }
+    backendMs += performance.now() - tb;
+    const records = (Array.isArray(data) ? data : [data]).filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null).slice(0, 200);
+
+    // Fields: clear, masked or hidden for this viewer. Anything the manifest does not list is dropped.
+    const treatments: Record<string, 'clear' | 'masked' | 'hidden'> = {};
+    for (const [k, f] of Object.entries(w.fields)) {
+      treatments[k] = f.show === undefined || f.show.roles.some((r) => principal.roles.includes(r)) ? 'clear' : f.otherwise === 'mask' ? 'masked' : 'hidden';
+    }
+    const fields: UiField[] = Object.entries(w.fields).filter(([k]) => treatments[k] !== 'hidden').map(([k, f]) => ({
+      key: k, label: f.label, treatment: treatments[k] === 'masked' ? 'masked' : 'clear', format: f.format, toModel: f.toModel,
+    }));
+
+    // Actions: decided once per action for this viewer, then per record.
+    const offered: Record<string, Json> = {};
+    const notices: string[] = [];
+    const usable: [string, ActionSpec][] = [];
+    for (const [aid, a] of Object.entries(w.actions)) {
+      const g = await meets(a.requires, ctx);
+      if (g.ok) usable.push([aid, a]);
+      else {
+        offered[aid] = { offered: false, rule: g.rule };
+        notices.push(`${a.label} is not available: ${g.reason}`);
+      }
+    }
+
+    const rows: UiRow[] = [];
+    for (const rec of records) {
+      const idValue = readPath(rec, w.recordId);
+      if (typeof idValue !== 'string' && typeof idValue !== 'number') continue;
+      const id = String(idValue);
+      const values: Record<string, Value> = {};
+      for (const k of Object.keys(w.fields)) {
+        const t = treatments[k];
+        if (t === 'hidden') continue;
+        const v = readPath(rec, k);
+        const val = isValue(v) ? v : v === undefined ? null : JSON.stringify(v);
+        values[k] = t === 'masked' ? (val === null || val === '' ? null : MASK) : val;
+      }
+      const actions: UiAction[] = [];
+      for (const [aid, a] of usable) {
+        const scope = scopeOf(ctx, rec);
+        const blockedNow = a.rules.find((r) => !isDelegate(r) && r.decision === 'block' && !r.when.some(usesInput) && allHold(r.when, scope));
+        if (blockedNow !== undefined) continue;
+        const notes = a.rules
+          .filter((r): r is Extract<Rule, { when: unknown }> => !isDelegate(r) && r.decision === 'approval' && allHold(r.when.filter((c) => !usesInput(c)), scope))
+          .map((r) => r.reason);
+        const inputs: UiInput[] = Object.entries(a.input).map(([name, s]) => {
+          const max = typeof s.max === 'number' ? s.max : s.max === undefined ? undefined : readPath({ record: rec }, s.max.from);
+          return {
+            name, label: s.label, type: s.type, required: s.required,
+            ...(s.min === undefined ? {} : { min: s.min }),
+            ...(typeof max === 'number' ? { max } : {}),
+            ...(s.maxLength === undefined ? {} : { maxLength: s.maxLength }),
+          };
+        });
+        const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId }, now());
+        capabilityIds.set(token, capability.jti);
+        actions.push({ id: aid, label: a.label, capability: token, expiresAt: new Date(capability.expiresAt * 1000).toISOString(), inputs, notes });
+        offered[aid] = { offered: true };
+      }
+      rows.push({ id, values, actions });
+    }
+    const hidden = Object.entries(treatments).filter(([, t]) => t === 'hidden').map(([k]) => w.fields[k]?.label ?? k);
+    const masked = Object.entries(treatments).filter(([, t]) => t === 'masked').map(([k]) => w.fields[k]?.label ?? k);
+    if (hidden.length > 0) notices.unshift(`Hidden for your role: ${hidden.join(', ')}.`);
+    if (masked.length > 0) notices.unshift(`Masked for your role: ${masked.join(', ')}.`);
+
+    const payload: UiPayload = { version: CONTRACT_VERSION, renderId, widget: req.widget, kind: w.kind, title: w.title, fields, rows, notices };
+    return finish(payload, 'rendered', ruleRef(req.widget, undefined, 'render'), { fields: { ...treatments }, actions: offered, rows: rows.length, params });
+  }
+
+  // ---------------- Action Gate ----------------
+
+  const blocked = (rule: string, reason: string, status = 403): ActResult => ({ outcome: 'blocked', rule, reason, status });
+
+  function validateInput(a: ActionSpec, raw: unknown): { ok: true; input: Record<string, string | number> } | { ok: false; rule: string; reason: string } {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, rule: 'input:invalid', reason: 'The input must be an object.' };
+    const input: Record<string, string | number> = {};
+    for (const k of Object.keys(raw)) if (!Object.hasOwn(a.input, k)) return { ok: false, rule: 'input:unknown-field', reason: `"${k.slice(0, 40)}" is not an input of this action.` };
+    for (const [k, s] of Object.entries(a.input)) {
+      const v = (raw as Record<string, unknown>)[k];
+      if (v === undefined || v === '') {
+        if (s.required) return { ok: false, rule: 'input:missing', reason: `${s.label} is required.` };
+        continue;
+      }
+      if (s.type === 'number') {
+        if (typeof v !== 'number' || !Number.isFinite(v)) return { ok: false, rule: 'input:invalid', reason: `${s.label} must be a number.` };
+        if (s.min !== undefined && v < s.min) return { ok: false, rule: 'input:min', reason: `${s.label} must be at least ${String(s.min)}.` };
+        if (typeof s.max === 'number' && v > s.max) return { ok: false, rule: 'input:max', reason: `${s.label} must be at most ${String(s.max)}.` };
+        input[k] = v;
+      } else {
+        if (typeof v !== 'string') return { ok: false, rule: 'input:invalid', reason: `${s.label} must be text.` };
+        if (s.maxLength !== undefined && v.length > s.maxLength) return { ok: false, rule: 'input:max-length', reason: `${s.label} is too long.` };
+        input[k] = v;
+      }
+    }
+    return { ok: true, input };
+  }
+
+  type Verdict = { decision: 'allow' | 'approval' | 'block'; rule: string; reason: string; approvers: readonly string[] };
+
+  /** Rules in order, first match wins; a delegate rule matches when the backend answers anything but allow. */
+  async function decideRules(widget: string, aid: string, a: ActionSpec, ctx: Ctx, record: unknown, input: Readonly<Record<string, unknown>>, timing: { backendMs: number }): Promise<Verdict> {
+    const scope = scopeOf(ctx, record, input);
+    for (const r of a.rules) {
+      if (isDelegate(r)) {
+        const tb = performance.now();
+        let answer: unknown;
+        try {
+          answer = await d.backend.read(r.delegate.op, { id: String(readPath(record, d.manifest.widgets[widget]?.recordId ?? 'id')), ...Object.fromEntries(Object.entries(input).map(([k, v]) => [k, String(v)])) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.userId });
+        } catch {
+          return { decision: 'block', rule: ruleRef(widget, aid, `${r.id}:error`), reason: 'The service could not confirm this action.', approvers: [] };
+        } finally {
+          timing.backendMs += performance.now() - tb;
+        }
+        const dec = typeof answer === 'object' && answer !== null ? (answer as { decision?: unknown; reason?: unknown }) : {};
+        const reason = typeof dec.reason === 'string' ? dec.reason.slice(0, 300) : 'Decided by the service.';
+        if (dec.decision === 'allow') continue;
+        if (dec.decision === 'approval') return { decision: 'approval', rule: ruleRef(widget, aid, r.id), reason, approvers: r.approvers ?? [] };
+        return { decision: 'block', rule: ruleRef(widget, aid, r.id), reason, approvers: [] };
+      }
+      if (allHold(r.when, scope)) return { decision: r.decision, rule: ruleRef(widget, aid, r.id), reason: r.reason, approvers: r.approvers ?? a.approvers ?? [] };
+    }
+    return { decision: a.default, rule: ruleRef(widget, aid, 'default'), reason: a.default === 'allow' ? 'Allowed by policy.' : a.default === 'approval' ? 'Needs approval.' : 'Blocked by default.', approvers: a.approvers ?? [] };
+  }
+
+  async function act(req: ActRequest): Promise<ActResult> {
+    const t0 = performance.now();
+    const timing = { backendMs: 0 };
+    const principal = await principalOf(req.token);
+    if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
+    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const ctx = await contextOf(principal); // fresh: no cache on the action path
+    const record = async (e: Omit<AuditEvent, 'at' | 'tenantId' | 'actor' | 'kind' | 'surface' | 'context'> & { context?: Record<string, Json> }) =>
+      audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: req.surface, ...e, context: contextJson(ctx, e.context ?? {}) });
+    const deny = async (widget: string, rule: string, reason: string, extra: Partial<AuditEvent> = {}, status = 403): Promise<ActResult> => {
+      await record({ widget, outcome: 'blocked', rule, reason, ...extra });
+      return { ...blocked(rule, reason, status), timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
+    };
+
+    let cap;
+    try {
+      cap = await verifyCapability(d.keys, req.capability, now());
+    } catch (e) {
+      const code = e instanceof CapabilityError ? e.code : 'invalid';
+      return deny('-', `capability:${code}`, e instanceof CapabilityError ? e.message : 'No valid capability.');
+    }
+    const bound = { action: cap.action, recordId: cap.recordId, renderId: cap.renderId };
+    if (cap.tenantId !== principal.tenantId) return deny(cap.widget, 'capability:other-tenant', 'This action was issued to another organisation.', bound);
+    if (cap.userId !== principal.userId) return deny(cap.widget, 'capability:other-user', 'This action was issued to someone else.', bound);
+    if (!(await d.store.consumeCapability(cap.jti, cap.expiresAt))) return deny(cap.widget, 'capability:replayed', 'This action was already used; render the widget again.', bound);
+
+    const w = d.manifest.widgets[cap.widget];
+    const a = w?.actions[cap.action];
+    if (w === undefined || a === undefined || w.lookup === undefined) return deny(cap.widget, 'manifest:unknown-action', 'This action no longer exists.', bound);
+
+    const v = validateInput(a, req.input);
+    if (!v.ok) return deny(cap.widget, v.rule, v.reason, bound, 422);
+
+    // Re-check everything the Render Gate checked, against the live stack.
+    for (const g of [await meets(w.requires, ctx), await meets(a.requires, ctx)]) {
+      if (!g.ok) return deny(cap.widget, g.rule, g.reason, bound);
+    }
+    let rec: unknown;
+    const tb = performance.now();
+    try {
+      rec = await d.backend.read(w.lookup.op, { id: cap.recordId }, { tenantId: principal.tenantId, userId: principal.userId });
+    } catch {
+      return deny(cap.widget, 'backend:record-not-found', 'That record no longer exists.', bound, 404);
+    } finally {
+      timing.backendMs += performance.now() - tb;
+    }
+    const verdict = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
+    const ctxExtra = { input: v.input as Record<string, Json> };
+    if (verdict.decision === 'block') return deny(cap.widget, verdict.rule, verdict.reason, { ...bound, context: ctxExtra } as Partial<AuditEvent>);
+
+    if (verdict.decision === 'approval') {
+      const requestedAt = iso();
+      const req0 = {
+        tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, input: v.input,
+        requestedBy: actor, requestedAt, expiresAt: new Date(now() + d.manifest.approvals.ttlSeconds * 1000).toISOString(),
+        approvers: [...verdict.approvers], rule: verdict.rule, reason: verdict.reason, renderId: cap.renderId,
+      };
+      const approval: Approval = { ...req0, id: randomUUID(), requestHash: requestHash(req0), status: 'pending' };
+      await d.store.createApproval(approval);
+      await record({ widget: cap.widget, ...bound, outcome: 'pending_approval', rule: verdict.rule, reason: verdict.reason, context: { ...ctxExtra, approvalId: approval.id } });
+      return { outcome: 'pending_approval', rule: verdict.rule, reason: verdict.reason, approvalId: approval.id, status: 202, timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
+    }
+
+    const te = performance.now();
+    const res = await d.backend.execute(a.execute.op, { id: cap.recordId, ...v.input }, { tenantId: principal.tenantId, userId: principal.userId });
+    timing.backendMs += performance.now() - te;
+    const out: ActResult = res.ok
+      ? { outcome: 'executed', rule: verdict.rule, reason: verdict.reason, result: res.body, status: 200 }
+      : { outcome: 'failed', rule: 'backend:rejected', reason: errorText(res.body), status: res.status >= 400 && res.status < 500 ? 422 : 502 };
+    await record({ widget: cap.widget, ...bound, outcome: out.outcome as 'executed' | 'failed', rule: out.rule, reason: out.reason, context: { ...ctxExtra, backendStatus: res.status } });
+    return { ...out, timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
+  }
+
+  // ---------------- Approvals ----------------
+
+  async function listApprovals(token: string) {
+    const principal = await principalOf(token);
+    if (principal === undefined) return { ok: false as const, status: 401 as const, reason: 'Sign in again.' };
+    const list = await d.store.listApprovals(principal.tenantId);
+    return { ok: true as const, approvals: list.map((a) => ({ ...a, canDecide: canDecide(a, { ...principal }, now()).ok })) };
+  }
+
+  async function decide(token: string, approvalId: string, verdict: 'approve' | 'reject', surface: string): Promise<ActResult> {
+    const principal = await principalOf(token);
+    if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
+    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const ctx = await contextOf(principal);
+    const a = await d.store.getApproval(principal.tenantId, approvalId);
+    const kind = `approval.${verdict}`;
+    if (a === undefined) return blocked('approval:not-found', 'No such approval request.', 404);
+    const base = { tenantId: principal.tenantId, actor, kind, surface, widget: a.widget, action: a.action, recordId: a.recordId, renderId: a.renderId };
+    const refuse = async (rule: string, reason: string, status = 403): Promise<ActResult> => {
+      await audit({ ...base, outcome: 'refused', rule, reason, context: contextJson(ctx, { approvalId: a.id }) });
+      return blocked(rule, reason, status);
+    };
+    const check = canDecide(a, { ...principal }, now());
+    if (!check.ok) return refuse(check.rule, check.reason, check.rule === 'approval:not-pending' ? 409 : 403);
+
+    if (verdict === 'reject') {
+      if (!(await d.store.updateApproval(a.tenantId, a.id, 'pending', { ...a, status: 'rejected', decidedBy: actor, decidedAt: iso() }))) return refuse('approval:not-pending', 'Someone else decided first.', 409);
+      await audit({ ...base, outcome: 'rejected', rule: 'approval:rejected', context: contextJson(ctx, { approvalId: a.id }) });
+      return { outcome: 'blocked', rule: 'approval:rejected', reason: 'Rejected.', status: 200 };
+    }
+
+    // Re-check the live stack before running an approved request: flag, permission, record, blocking rules.
+    const w = d.manifest.widgets[a.widget];
+    const spec = w?.actions[a.action];
+    if (w === undefined || spec === undefined || w.lookup === undefined) return refuse('manifest:unknown-action', 'This action no longer exists.');
+    const g = await meets({ ...(spec.requires.flag === undefined ? {} : { flag: spec.requires.flag }) }, ctx);
+    if (!g.ok) return refuse(g.rule, g.reason);
+    let rec: unknown;
+    try {
+      rec = await d.backend.read(w.lookup.op, { id: a.recordId }, { tenantId: a.tenantId, userId: principal.userId });
+    } catch {
+      return refuse('backend:record-not-found', 'That record no longer exists.', 404);
+    }
+    const scope = scopeOf(ctx, rec, a.input);
+    const stillBlocked = spec.rules.find((r) => !isDelegate(r) && r.decision === 'block' && allHold(r.when, scope));
+    if (stillBlocked !== undefined && !isDelegate(stillBlocked)) return refuse(ruleRef(a.widget, a.action, stillBlocked.id), stillBlocked.reason);
+
+    const decidedAt = iso();
+    const approved: Approval = { ...a, status: 'approved', decidedBy: actor, decidedAt, signature: await signApproval(d.keys, a.id, a.requestHash, principal.userId, decidedAt) };
+    if (!(await d.store.updateApproval(a.tenantId, a.id, 'pending', approved))) return refuse('approval:not-pending', 'Someone else decided first.', 409);
+    if (!(await verifyApproval(d.keys, approved))) return refuse('approval:tampered', 'The request changed after it was made.');
+    await audit({ ...base, outcome: 'approved', rule: a.rule, context: contextJson(ctx, { approvalId: a.id }) });
+
+    const res = await d.backend.execute(spec.execute.op, { id: a.recordId, ...a.input }, { tenantId: a.tenantId, userId: a.requestedBy.userId });
+    await d.store.updateApproval(a.tenantId, a.id, 'approved', { ...approved, status: res.ok ? 'executed' : 'failed', result: { status: res.status, ok: res.ok } });
+    const outcome = res.ok ? 'executed' : 'failed';
+    await audit({
+      ...base, actor: a.requestedBy, kind: 'action', outcome, rule: res.ok ? a.rule : 'backend:rejected', ...(res.ok ? {} : { reason: errorText(res.body) }),
+      context: { approvalId: a.id, approvedBy: principal.userId, input: a.input as Record<string, Json>, backendStatus: res.status },
+    });
+    return res.ok
+      ? { outcome: 'executed', rule: a.rule, reason: 'Approved and executed.', result: res.body, status: 200 }
+      : { outcome: 'failed', rule: 'backend:rejected', reason: errorText(res.body), status: 422 };
+  }
+
+  return {
+    render,
+    act,
+    listApprovals,
+    decide,
+    audit: (tenantId) => d.store.listAudit(tenantId),
+    verify: async (tenantId) => verifyChain(await d.store.listAudit(tenantId), tenantId),
+    snapshot: (hash) => d.store.getSnapshot(hash),
+  };
+}
+
+function errorText(body: unknown): string {
+  if (typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'string') return (body as { error: string }).error.slice(0, 300);
+  return 'The service rejected the request.';
+}

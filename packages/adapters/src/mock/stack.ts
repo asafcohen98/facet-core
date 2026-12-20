@@ -34,5 +34,6 @@ export const BILLING_REST_OPS = {
   listInvoices: { method: 'GET', path: '/invoices', query: ['customer'] },
   getInvoice: { method: 'GET', path: '/invoices/{id}' },
   getCredits: { method: 'GET', path: '/customers/{customer}/credits' },
+  checkRefundVelocity: { method: 'GET', path: '/invoices/{id}/refund-check', query: ['amount'] },
   createRefund: { method: 'POST', path: '/invoices/{id}/refunds', body: ['amount', 'reason'] },
 } as const;

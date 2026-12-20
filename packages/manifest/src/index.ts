@@ -58,14 +58,30 @@ export const InputSpec = z.strictObject({
 });
 export type InputSpec = z.infer<typeof InputSpec>;
 
-export const Rule = z.strictObject({
+export const WhenRule = z.strictObject({
   id: ruleId,
   when: z.array(Condition).min(1).max(10),
   decision: z.enum(['allow', 'approval', 'block']),
   approvers: roles.optional(),
   reason: text(300),
 });
+export type WhenRule = z.infer<typeof WhenRule>;
+
+/**
+ * Logic that needs history or cross-record state stays in the company's backend. A delegate rule asks a
+ * backend decision op (a read op called with the record id and the input) and enforces its answer:
+ * `{ decision: 'allow' | 'approval' | 'block', reason?: string }`. An error or an unknown answer blocks.
+ */
+export const DelegateRule = z.strictObject({
+  id: ruleId,
+  delegate: z.strictObject({ op }),
+  approvers: roles.optional(),
+});
+export type DelegateRule = z.infer<typeof DelegateRule>;
+
+export const Rule = z.union([WhenRule, DelegateRule]);
 export type Rule = z.infer<typeof Rule>;
+export const isDelegate = (r: Rule): r is DelegateRule => 'delegate' in r;
 
 export const ActionSpec = z.strictObject({
   label: text(120),
@@ -117,7 +133,7 @@ function flagsOf(doc: z.infer<typeof ManifestDoc>): string[] {
     if (w.requires.flag !== undefined) out.add(w.requires.flag);
     for (const a of Object.values(w.actions)) {
       if (a.requires.flag !== undefined) out.add(a.requires.flag);
-      for (const r of a.rules) fromConds(r.when);
+      for (const r of a.rules) if (!isDelegate(r)) fromConds(r.when);
     }
   }
   return [...out].sort();
@@ -143,6 +159,10 @@ export function loadManifest(yamlText: string): Manifest {
       if (w.lookup === undefined) problems.push(`${where}: the widget needs a lookup op so actions can re-read the record`);
       if (a.default === 'approval' && a.approvers === undefined) problems.push(`${where}: default approval needs approvers`);
       for (const r of a.rules) {
+        if (isDelegate(r)) {
+          if (r.approvers === undefined) problems.push(`${where}.rules.${r.id}: a delegate rule needs approvers (the backend may answer approval)`);
+          continue;
+        }
         if (r.decision === 'approval' && r.approvers === undefined) problems.push(`${where}.rules.${r.id}: approval needs approvers`);
         for (const c of r.when) {
           const paths = ['field' in c ? c.field : undefined, 'value' in c && typeof c.value === 'object' && c.value !== null && 'from' in c.value ? c.value.from : undefined];

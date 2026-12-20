@@ -46,6 +46,10 @@ widgets:
             decision: approval
             approvers: [finance_manager]
             reason: Refunds over $500 need a finance manager's approval.
+          # History lives in the backend: it decides whether this customer had too many refunds today.
+          - id: refund-velocity
+            delegate: { op: checkRefundVelocity }
+            approvers: [finance_manager]
         default: allow
 
   credits:

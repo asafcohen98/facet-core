@@ -1,0 +1,168 @@
+// The engine's seam: render() and act() (+ approvals and audit) against the mocked company stack.
+// Each test is one moment of the demo script.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { MASK, modelView } from '@facet/contract';
+import { createMockAuth, createMockBilling, createMockFlags, DEMO_FLAGS, DEMO_PERMISSIONS, DEMO_USERS } from '@facet/adapters';
+import { loadManifest } from '@facet/manifest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createEngine, createMemoryStore, generatePem, loadSigningKeys, type Engine, type MemoryStore } from './index';
+
+const manifest = loadManifest(readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8'));
+
+let clock = Date.parse('2026-12-21T09:00:00Z');
+let engine: Engine;
+let store: MemoryStore;
+let auth: Awaited<ReturnType<typeof createMockAuth>>;
+let flags: ReturnType<typeof createMockFlags>;
+
+beforeEach(async () => {
+  clock = Date.parse('2026-12-21T09:00:00Z');
+  const now = () => clock;
+  auth = await createMockAuth({ users: DEMO_USERS, permissions: DEMO_PERMISSIONS, clock: now });
+  flags = createMockFlags(DEMO_FLAGS);
+  store = createMemoryStore(now);
+  const { privatePem, publicPem } = generatePem();
+  engine = createEngine({ manifest, auth, flags, backend: createMockBilling({ clock: now }), keys: await loadSigningKeys(privatePem, publicPem), store, clock: now });
+});
+
+const as = (user: string) => auth.tokenFor(user);
+const invoices = async (user: string) => {
+  const r = await engine.render({ token: await as(user), widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+  if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a rendered view');
+  return r.payload;
+};
+const refundOf = (p: Awaited<ReturnType<typeof invoices>>, number: string) => {
+  const row = p.rows.find((r) => r.values.number === number);
+  const a = row?.actions.find((x) => x.id === 'refund');
+  if (a === undefined) throw new Error(`no refund action on ${number}`);
+  return a;
+};
+
+describe('Render Gate', () => {
+  it('Viewer: contact masked, card and internal note never sent, no Refund action', async () => {
+    const p = await invoices('vera@orbitly');
+    expect(p.rows.map((r) => r.values.number)).toEqual(['ORB-1001', 'ORB-1002']);
+    expect(p.rows[0]!.values.contact_email).toBe(MASK);
+    expect(JSON.stringify(p)).not.toContain('4242');
+    expect(JSON.stringify(p)).not.toContain('renegotiated');
+    expect(p.rows.every((r) => r.actions.length === 0)).toBe(true);
+    expect(p.notices.join(' ')).toMatch(/Refund is not available/);
+  });
+
+  it('Support in Orbitly: contact clear, Refund offered with the approval note and the refundable max', async () => {
+    const p = await invoices('sam@orbitly');
+    expect(p.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
+    expect(p.fields.map((f) => f.key)).not.toContain('card_last4');
+    const refund = refundOf(p, 'ORB-1001');
+    expect(refund.notes).toEqual(["Refunds over $500 need a finance manager's approval."]);
+    expect(refund.inputs.find((i) => i.name === 'amount')?.max).toBe(1240);
+  });
+
+  it('Support in Kestrel Labs: refunds flag off, so no Refund action', async () => {
+    const p = await invoices('kai@kestrel');
+    expect(p.rows.every((r) => r.actions.length === 0)).toBe(true);
+  });
+
+  it('Finance Manager: everything visible, no approval note', async () => {
+    const p = await invoices('fiona@orbitly');
+    expect(p.rows[0]!.values.card_last4).toBe('4242');
+    expect(refundOf(p, 'ORB-1001').notes).toEqual([]);
+  });
+
+  it('a widget behind a flag is unavailable where the flag is off', async () => {
+    const r = await engine.render({ token: await as('kate@kestrel'), widget: 'credits', params: { customer: 'ACME-114' }, surface: 'test' });
+    expect(r.ok && r.payload.kind).toBe('unavailable');
+  });
+
+  it('the model view carries only toModel fields and no capabilities', async () => {
+    const view = JSON.stringify(modelView(await invoices('sam@orbitly')));
+    expect(view).not.toContain('dana@');
+    expect(view).not.toContain('eyJ');
+    expect(view).toContain('ORB-1001');
+  });
+});
+
+describe('Action Gate', () => {
+  it('Support refunds $120 directly', async () => {
+    const r = await engine.act({ token: await as('sam@orbitly'), capability: refundOf(await invoices('sam@orbitly'), 'ORB-1002').capability, input: { amount: 120 }, surface: 'test' });
+    expect(r).toMatchObject({ outcome: 'executed', status: 200 });
+  });
+
+  it('Support refunding $740 goes to approval; the Finance Manager approves and it executes', async () => {
+    const r = await engine.act({ token: await as('sam@orbitly'), capability: refundOf(await invoices('sam@orbitly'), 'ORB-1001').capability, input: { amount: 740, reason: 'downgrade' }, surface: 'test' });
+    expect(r).toMatchObject({ outcome: 'pending_approval', rule: 'manifest:invoices.refund#big-refund' });
+    expect(await engine.decide(await as('sam@orbitly'), r.approvalId!, 'approve', 'test')).toMatchObject({ outcome: 'blocked', rule: 'approval:no-self-approval' });
+    expect(await engine.decide(await as('fiona@orbitly'), r.approvalId!, 'approve', 'test')).toMatchObject({ outcome: 'executed' });
+    const p = await invoices('fiona@orbitly');
+    expect(p.rows.find((x) => x.values.number === 'ORB-1001')!.values.refundable).toBe(500);
+  });
+
+  it('blocks a replayed capability', async () => {
+    const cap = refundOf(await invoices('sam@orbitly'), 'ORB-1002').capability;
+    await engine.act({ token: await as('sam@orbitly'), capability: cap, input: { amount: 10 }, surface: 'test' });
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: cap, input: { amount: 10 }, surface: 'test' })).toMatchObject({ outcome: 'blocked', rule: 'capability:replayed' });
+  });
+
+  it('blocks a capability used by another user or another tenant', async () => {
+    const cap = refundOf(await invoices('sam@orbitly'), 'ORB-1002').capability;
+    expect(await engine.act({ token: await as('kai@kestrel'), capability: cap, input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'capability:other-tenant' });
+    expect(await engine.act({ token: await as('vera@orbitly'), capability: cap, input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'capability:other-user' });
+  });
+
+  it('blocks a forged or expired capability', async () => {
+    expect(await engine.act({ token: await as('vera@orbitly'), capability: 'refund ORB-1001', input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'capability:invalid' });
+    const cap = refundOf(await invoices('sam@orbitly'), 'ORB-1002').capability;
+    clock += 120_000;
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: cap, input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'capability:expired' });
+  });
+
+  it('blocks a swapped record id and a raised amount', async () => {
+    const p = await invoices('sam@orbitly');
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: refundOf(p, 'ORB-1002').capability, input: { amount: 10, id: 'inv_o_1003' }, surface: 'test' })).toMatchObject({ rule: 'input:unknown-field' });
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: refundOf(p, 'ORB-1001').capability, input: { amount: 5000 }, surface: 'test' })).toMatchObject({ rule: 'manifest:invoices.refund#over-refundable' });
+  });
+
+  it('blocks a still-rendered button after the flag is turned off or the role is downgraded', async () => {
+    const p = await invoices('sam@orbitly');
+    flags.set('orbitly', 'refunds_v2', false);
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: refundOf(p, 'ORB-1002').capability, input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'flag:refunds_v2' });
+    flags.set('orbitly', 'refunds_v2', true);
+    const p2 = await invoices('sam@orbitly');
+    auth.setRoles('sam@orbitly', ['viewer']);
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: refundOf(p2, 'ORB-1002').capability, input: { amount: 10 }, surface: 'test' })).toMatchObject({ rule: 'permission:refunds:create' });
+  });
+
+  it('delegates velocity to the backend: the third refund for a customer in 24 h needs approval', async () => {
+    for (const amount of [10, 20]) {
+      const r = await engine.act({ token: await as('fiona@orbitly'), capability: refundOf(await invoices('fiona@orbitly'), 'ORB-1002').capability, input: { amount }, surface: 'test' });
+      expect(r.outcome).toBe('executed');
+    }
+    const third = await engine.act({ token: await as('fiona@orbitly'), capability: refundOf(await invoices('fiona@orbitly'), 'ORB-1002').capability, input: { amount: 5 }, surface: 'test' });
+    expect(third).toMatchObject({ outcome: 'pending_approval', rule: 'manifest:invoices.refund#refund-velocity' });
+    expect(third.reason).toMatch(/ACME-114 already had 2 refunds/);
+  });
+});
+
+describe('"What they saw" audit log', () => {
+  it('records each render with its exact payload (capabilities by id only), and each decision with its rule', async () => {
+    await invoices('vera@orbitly');
+    await engine.act({ token: await as('vera@orbitly'), capability: 'forged', input: {}, surface: 'test' });
+    const log = await engine.audit('orbitly');
+    expect(log.map((e) => [e.kind, e.outcome, e.rule])).toEqual([
+      ['render', 'rendered', 'manifest:invoices#render'],
+      ['action', 'blocked', 'capability:invalid'],
+    ]);
+    const snap = (await engine.snapshot(log[0]!.snapshot!)) as Awaited<ReturnType<typeof invoices>>;
+    expect(snap.rows[0]!.values.contact_email).toBe(MASK);
+    expect(log[0]!.context).toMatchObject({ roles: ['viewer'], flags: { refunds_v2: true } });
+  });
+
+  it('verifies, and shows where the chain breaks after tampering', async () => {
+    await invoices('sam@orbitly');
+    await invoices('sam@orbitly');
+    expect(await engine.verify('orbitly')).toMatchObject({ ok: true, count: 2 });
+    store.tamper('orbitly', 1);
+    expect(await engine.verify('orbitly')).toMatchObject({ ok: false, brokenAt: 1 });
+  });
+});
