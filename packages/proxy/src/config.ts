@@ -1,6 +1,6 @@
 // Production configuration from the environment: connecting Cordon to the company's own IdP.
 import { readFileSync } from 'node:fs';
-import type { OidcAuthOptions } from '@facet/adapters';
+import { createOpaPolicy, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -34,7 +34,8 @@ export function oidcOptionsFromEnv(env: Env, readFile: (path: string) => string 
   return {
     issuer: required(env, 'FACET_OIDC_ISSUER'),
     audience: audience.length === 1 ? (audience[0] ?? '') : audience,
-    permissions: parsePermissions(readFile(required(env, 'FACET_OIDC_PERMISSIONS'))),
+    // With a policy engine (FACET_POLICY=opa) the decisions are OPA's, so the role map is optional.
+    permissions: env.FACET_POLICY === 'opa' && env.FACET_OIDC_PERMISSIONS === undefined ? {} : parsePermissions(readFile(required(env, 'FACET_OIDC_PERMISSIONS'))),
     claims: {
       ...(env.FACET_OIDC_TENANT_CLAIM === undefined ? {} : { tenant: env.FACET_OIDC_TENANT_CLAIM }),
       ...(env.FACET_OIDC_ROLES_CLAIM === undefined ? {} : { roles: env.FACET_OIDC_ROLES_CLAIM }),
@@ -45,4 +46,17 @@ export function oidcOptionsFromEnv(env: Env, readFile: (path: string) => string 
     allowInsecure: env.FACET_OIDC_ALLOW_INSECURE === '1',
     ...(env.FACET_OIDC_JWKS_URI === undefined ? {} : { jwksUri: env.FACET_OIDC_JWKS_URI }),
   };
+}
+
+/**
+ * FACET_POLICY=opa puts Open Policy Agent behind the IdP: roles and decisions are asked of OPA on every call.
+ * FACET_OPA_URL is required; FACET_OPA_PACKAGE (default cordon) and FACET_OPA_TOKEN are optional.
+ */
+export function policyFromEnv(env: Env): PolicyEngine | undefined {
+  const kind = env.FACET_POLICY ?? 'none';
+  if (kind === 'none') return undefined;
+  if (kind !== 'opa') throw new Error('FACET_POLICY must be none or opa');
+  const url = env.FACET_OPA_URL?.trim();
+  if (url === undefined || url === '') throw new Error('FACET_OPA_URL is required when FACET_POLICY=opa');
+  return createOpaPolicy({ url, ...(env.FACET_OPA_PACKAGE === undefined ? {} : { package: env.FACET_OPA_PACKAGE }), ...(env.FACET_OPA_TOKEN === undefined ? {} : { token: env.FACET_OPA_TOKEN }) });
 }

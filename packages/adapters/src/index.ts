@@ -6,3 +6,4 @@ export * from './mock/billing';
 export * from './mock/stack';
 export * from './openfeature';
 export * from './oidc';
+export * from './opa';

@@ -33,6 +33,20 @@ without a restart), the issuer, the audience, expiry (30 s of clock skew), an as
 | Microsoft Entra ID | `https://login.microsoftonline.com/{tenant-id}/v2.0` | the app's `api://{app-id}` or client id | `roles` (app roles) | `tid` |
 | Keycloak | `https://{host}/realms/{realm}` | add an audience mapper for `cordon` | `realm_access.roles` (a dotted path is followed) | a user-attribute mapper, e.g. `org` |
 
-Roles still change only when the user gets a new token. To make a role change apply to the very next
-call, as in the demo, put a policy engine (Permit, OPA, Cerbos) behind the `check` side of the
-`AuthAdapter`.
+## A live policy engine (OPA)
+
+With the IdP alone, a role changes only when the user gets a new token. To make a role taken away apply
+to the very next render or click, as in the demo, let Open Policy Agent decide:
+
+```bash
+FACET_POLICY=opa
+FACET_OPA_URL=http://opa:8181   # on the private network next to the proxy
+FACET_OPA_PACKAGE=cordon        # optional; data.cordon.roles and data.cordon.allow
+FACET_OPA_TOKEN=…               # optional, when OPA runs with --authentication=token
+```
+
+On every call Cordon asks `data.cordon.roles` (input `user`: id, tenant, token roles, attributes) and,
+per permission, `data.cordon.allow` (input `user`, `permission`, `resource`), which answers `true` or
+`{ allow, reason }`. If OPA does not answer, the user gets no roles and every check is denied.
+`config/opa/cordon.rego` is an example policy with the demo company's roles. With OPA in place,
+`FACET_OIDC_PERMISSIONS` is not needed.

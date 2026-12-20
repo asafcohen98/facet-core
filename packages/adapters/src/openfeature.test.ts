@@ -19,6 +19,8 @@ describe('OpenFeature flags adapter (flagd, in-process, file source)', () => {
     expect(await flags.evaluate({ tenantId: 'orbitly', userId: 'sam@orbitly' }, ['refunds_v2', 'unknown'])).toEqual({ refunds_v2: true, unknown: false });
     expect(await flags.evaluate({ tenantId: 'kestrel', userId: 'kai@kestrel' }, ['refunds_v2'])).toEqual({ refunds_v2: false });
 
+    // flagd's file watcher (fs.watchFile) takes its baseline asynchronously; a write before that is never seen.
+    await new Promise((r) => setTimeout(r, 1500));
     writeFileSync(file, JSON.stringify(flagdDocument({ orbitly: { refunds_v2: false }, kestrel: { refunds_v2: false } })));
     const started = Date.now();
     let value = true;
