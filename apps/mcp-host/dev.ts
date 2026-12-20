@@ -61,6 +61,8 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const host = await createServer({
   configFile: false,
   root: here('.'),
+  // Each server keeps its own dependency cache: sharing one makes them invalidate each other's (504s).
+  cacheDir: here('node_modules/.vite-host'),
   plugins: [headers(hostCsp)],
   server: { host: LISTEN, port: HOST_PORT, strictPort: true, hmr: false, allowedHosts: ALLOWED_HOSTS },
   define: {
@@ -72,6 +74,7 @@ const host = await createServer({
 const sandbox = await createServer({
   configFile: false,
   root: here('sandbox'),
+  cacheDir: here('node_modules/.vite-sandbox'),
   plugins: [headers(sandboxCsp)],
   server: { host: LISTEN, port: SANDBOX_PORT, strictPort: true, hmr: false, allowedHosts: ALLOWED_HOSTS, fs: { allow: [here('.')] } },
   define: { 'import.meta.env.VITE_FACET_MCP_HOST_ORIGINS': JSON.stringify(HOST) },
