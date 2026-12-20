@@ -6,7 +6,8 @@ useDefault = true
 [allowlist]
 description = "Documented local-only development defaults; upstream specs stored verbatim"
 # fct_sk_test_*: fake vendor keys in gateway test fixtures; fct_sk_demo_*_local_only: the dev demo seed.
-regexes = ['''facet_local_dev''', '''hv_demo_[a-z_]+_local_only''', '''fct_sk_test_[a-z]+_0123456789abcdef''', '''fct_sk_demo_[a-z_]+_local_only''']
+# The console's "forge a capability" attack sends an unsigned JWT (alg none, payload {"act":"refund"}): not a credential.
+regexes = ['''eyJhbGciOiJub25lIn0\.eyJhY3QiOiJyZWZ1bmQifQ\.''', '''billing_service_key_local_only''', '''facet_local_dev''', '''hv_demo_[a-z_]+_local_only''', '''fct_sk_test_[a-z]+_0123456789abcdef''', '''fct_sk_demo_[a-z_]+_local_only''']
 paths = [
   '''pnpm-lock\.yaml''',
   # Wazuh's published OpenAPI spec (verbatim, and its JSON derivation) contains documentation

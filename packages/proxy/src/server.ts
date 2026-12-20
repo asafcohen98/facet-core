@@ -46,6 +46,8 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
   }, async (req, reply) => {
     const token = bearer(req);
     if (token === undefined) return unauthorized(reply);
+    // The widget name only selects a manifest entry (unknown names render "unavailable"); no template is loaded.
+    // nosemgrep: javascript.express.security.audit.res-render-injection.res-render-injection
     const r = await o.engine.render({ token, widget: req.body.widget, params: req.body.params ?? {}, surface: surfaceOf(req) });
     if (!r.ok) return unauthorized(reply);
     return { payload: r.payload, timing: r.timing, auditSeq: r.auditSeq };
@@ -132,7 +134,8 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
   }, async (req) => ({ tampered: demo.tamper(req.body.tenant, req.body.seq), verify: await engine.verify(req.body.tenant) }));
   app.get('/demo/audit/stream', (req, reply) => {
     reply.hijack();
-    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'access-control-allow-origin': String(req.headers.origin ?? '*') });
+    // CORS headers come from @fastify/cors (allowlisted origins), set on the reply before it was hijacked.
+    reply.raw.writeHead(200, { ...reply.getHeaders(), 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     reply.raw.write(': connected\n\n');
     const off = demo.subscribe((e: AuditEntry) => reply.raw.write(`data: ${JSON.stringify({ tenantId: e.tenantId, seq: e.seq })}\n\n`));
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);

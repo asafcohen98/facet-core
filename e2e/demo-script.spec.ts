@@ -6,6 +6,10 @@ const signIn = async (page: Page, user: string) => {
   await page.getByTestId(`user-${user}`).click();
   await expect(page.getByTestId('overhead')).toBeVisible();
 };
+const closeDialog = async (page: Page) => {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+};
 const refund = async (page: Page, invoice: string, amount: string) => {
   await page.getByRole('row', { name: new RegExp(invoice) }).getByRole('button', { name: 'Refund' }).click();
   await page.getByLabel('Amount (USD)').fill(amount);
@@ -30,10 +34,10 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await expect(page.getByText('dana@acme-corp.example').first()).toBeVisible();
   await refund(page, 'ORB-1002', '20');
   await expect(page.getByText('Done')).toBeVisible();
-  await page.getByRole('button', { name: 'Close' }).click();
+  await closeDialog(page);
   await refund(page, 'ORB-1001', '740');
   await expect(page.getByText('Sent for approval')).toBeVisible();
-  await page.getByRole('button', { name: 'Close' }).click();
+  await closeDialog(page);
 
   // A prompt-injected agent replays the last action and raises an amount.
   await page.getByRole('button', { name: 'Replay the last action' }).click();
@@ -45,7 +49,7 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await page.getByTestId('role-viewer').click();
   await refund(page, 'ORB-1002', '5');
   await expect(page.getByText('permission:refunds:create')).toBeVisible();
-  await page.getByRole('button', { name: 'Close' }).click();
+  await closeDialog(page);
   await page.getByTestId('role-support').click();
 
   // The Finance Manager approves Support's $740.
