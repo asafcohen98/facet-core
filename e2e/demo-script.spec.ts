@@ -1,0 +1,71 @@
+// The investor demo, end to end in the console: live redaction, live blocks at the Action Gate, and the
+// "what they saw" log with Verify and Tamper.
+import { expect, test, type Page } from '@playwright/test';
+
+const signIn = async (page: Page, user: string) => {
+  await page.getByTestId(`user-${user}`).click();
+  await expect(page.getByTestId('overhead')).toBeVisible();
+};
+const refund = async (page: Page, invoice: string, amount: string) => {
+  await page.getByRole('row', { name: new RegExp(invoice) }).getByRole('button', { name: 'Refund' }).click();
+  await page.getByLabel('Amount (USD)').fill(amount);
+  await page.getByRole('button', { name: 'Confirm refund' }).click();
+};
+
+test.beforeEach(async ({ page, request }) => {
+  await request.post('http://127.0.0.1:4000/demo/reset');
+  await page.goto('/');
+  await page.getByTestId('tenant-orbitly').click();
+});
+
+test('the same request renders differently per role, and the Action Gate re-checks every click', async ({ page }) => {
+  // Viewer: contact redacted, card hidden, no Refund.
+  await signIn(page, 'vera@orbitly');
+  await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
+  await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
+
+  // Support: a small refund runs, a big one goes to approval.
+  await signIn(page, 'sam@orbitly');
+  await expect(page.getByText('dana@acme-corp.example').first()).toBeVisible();
+  await refund(page, 'ORB-1002', '20');
+  await expect(page.getByText('Done')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await refund(page, 'ORB-1001', '740');
+  await expect(page.getByText('Sent for approval')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  // A prompt-injected agent replays the last action and raises an amount.
+  await page.getByRole('button', { name: 'Replay the last action' }).click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
+  await page.getByRole('button', { name: 'Raise the amount' }).click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
+
+  // Role downgraded mid-session: the still-rendered button is refused on the server.
+  await page.getByTestId('role-viewer').click();
+  await refund(page, 'ORB-1002', '5');
+  await expect(page.getByText('permission:refunds:create')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByTestId('role-support').click();
+
+  // The Finance Manager approves Support's $740.
+  await signIn(page, 'fiona@orbitly');
+  await page.getByTestId('approve').first().click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('Approved and executed');
+});
+
+test('the audit log verifies, and shows where it breaks after tampering', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByTestId('render').click();
+  await page.getByTestId('verify').click();
+  await expect(page.getByTestId('chain-status')).toContainText('verified');
+  await page.getByTestId('tamper').click();
+  await expect(page.getByTestId('chain-status')).toContainText('tampered');
+});
+
+test('Kestrel Labs has refunds off, so no Refund button', async ({ page }) => {
+  await page.getByTestId('tenant-kestrel').click();
+  await signIn(page, 'kai@kestrel');
+  await expect(page.getByText(/Refund is not available/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
+});

@@ -1,12 +1,12 @@
-# Facet: project context for Claude Code
+# Cordon: project context for Claude Code
 
 ## What we are building
-Facet is a **self-hosted, isolated GenUI mapping and enforcement proxy**. It sits between external AI
+Cordon (repo and packages still named facet) is a **self-hosted, isolated GenUI mapping and enforcement proxy**. It sits between external AI
 agents (a customer's copilot, an MCP client, a partner agent) and a company's **existing** stack, and
 makes the company's own controls hold when an agent renders UI or takes an action.
 
-Facet does **not** rebuild auth, permissions, feature flags or business logic. Companies already have
-those. Facet connects to them through thin adapters, and enforces a declarative manifest on every
+Cordon does **not** rebuild auth, permissions, feature flags or business logic. Companies already have
+those. Cordon connects to them through thin adapters, and enforces a declarative manifest on every
 render and every action.
 
 The promise we must prove: **the agent sees only what this user may see, can only do what this user may
@@ -59,8 +59,9 @@ do, every click is re-checked server-side, and we can show afterwards exactly wh
 - TypeScript everywhere, Node 22, pnpm workspaces, strict TS, ESM. Packages export TS source.
 - Server: Fastify. Validation: zod. Tokens: jose. YAML: yaml. Tests: Vitest; e2e: Playwright.
 - MCP: official TypeScript SDK + MCP Apps (`@modelcontextprotocol/ext-apps`).
-- **UI: shadcn/ui only** (Tailwind v4 + Radix), default theme with an aqua primary colour. No second
-  component library, no hand-built design system.
+- **UI: shadcn/ui only** (Tailwind v4 + Radix) with the Cordon tokens in `packages/ui/src/styles.css`:
+  dark by default, flat 1px hairlines, crisp radii, monospace for policies, hashes and latency, gate
+  states as 11px uppercase mono pills. No glows, gradients or heavy shadows. No second component library.
 - Add dependencies with `pnpm add` (resolved and pinned in the lockfile); never hand-write versions.
 
 ## Repo layout
@@ -72,6 +73,7 @@ packages/
   engine/      context, render gate, action gate, capability tokens, redaction, approvals, audit
   proxy/       Fastify HTTP server around the engine
   mcp-apps/    MCP Apps adapter on top of the contract
+  ui/          shadcn/ui components + WidgetView (renderer of UiPayload), Cordon tokens
 apps/
   billing-api/ mock company backend (REST): customers, invoices, refunds
   console/     demo harness + manifest admin (shadcn)

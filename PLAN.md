@@ -1,4 +1,4 @@
-# Facet POC: work plan (proxy pivot)
+# Cordon POC: work plan (proxy pivot)
 
 The design is in [docs/architecture.md](docs/architecture.md). The earlier "spec + components in,
 elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-htyhz9`; its security core
@@ -8,12 +8,12 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | Milestone | Status | Notes |
 |---|---|---|
 | P0 Branch, removals, new CLAUDE.md / PLAN.md | done | |
-| P1 Contract, adapters (mock auth, OpenFeature + flagd, REST backend), manifest with `delegate` rules | in progress | |
-| P2 Engine: Render Gate, Action Gate, capability tokens, approvals, audit with snapshots, Verify / Tamper | not started | cache on render, fresh on action |
-| P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | not started | |
-| P4 MCP Apps adapter + reference host, one surface working end to end | not started | must-have |
-| P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | not started | shadcn only |
-| P6 Playwright test of the demo script; README | not started | |
+| P1 Contract, adapters (mock auth, OpenFeature + flagd, REST backend), manifest with `delegate` rules | done | flagd file flip picked up in about 3 s |
+| P2 Engine: Render Gate, Action Gate, capability tokens, approvals, audit with snapshots, Verify / Tamper | done | fresh on action; render uses local JWT verification and the flag SDK's state |
+| P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
+| P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
+| P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P6 Playwright test of the demo script; README | written | e2e not run in the build sandbox (no browser there); runs in CI |
 
 ## Later (not in the POC)
 `facet manifest check` against OpenAPI in CI (fail closed on new fields) · OIDC / JWKS auth adapter ·
@@ -52,3 +52,4 @@ B2B billing and refunds. Tenants **Orbitly** (`refunds_v2` on) and **Kestrel Lab
 | 2026-12-21 | Cache on render, fresh on action. | Low latency for streamed UI; downgrades still caught at the click. |
 | 2026-12-21 | MCP Apps adapter is a week-1 must-have; manifest check deferred. | Without a real agent surface it reads as "an API gateway with a UI". |
 | 2026-12-21 | Stores in memory (behind an interface); Postgres / Redis later. | Demo path first. |
+| 2026-12-21 | Product name Cordon; brand tokens, dark default; internal package names stay `@facet/*` for now. | Asaf's brand pack. |
