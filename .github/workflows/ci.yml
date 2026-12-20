@@ -36,6 +36,8 @@ jobs:
         run: pnpm security:lockfile
       - run: pnpm typecheck
       - run: pnpm lint
+      - name: Manifest contract check (manifest vs the backend's OpenAPI)
+        run: pnpm manifest:check
       - name: Unit, integration and bypass tests
         run: pnpm test
       - name: Build (front ends)

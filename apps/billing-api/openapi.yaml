@@ -1,0 +1,89 @@
+# The demo company's billing API, as its own team publishes it. Cordon's contract check
+# (pnpm manifest:check) compares the mapping manifest against this file in CI.
+openapi: 3.1.0
+info: { title: Billing API (demo company), version: 1.0.0 }
+security: [{ serviceKey: [] }]
+paths:
+  /invoices:
+    get:
+      operationId: listInvoices
+      parameters:
+        - { name: customer, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Invoices, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Invoice" } } } } }
+  /invoices/{id}:
+    get:
+      operationId: getInvoice
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: One invoice, content: { application/json: { schema: { $ref: "#/components/schemas/Invoice" } } } }
+  /invoices/{id}/refund-check:
+    get:
+      operationId: checkRefundVelocity
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: amount, in: query, schema: { type: string } }
+      responses:
+        "200": { description: The backend's decision, content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } } }
+  /invoices/{id}/refunds:
+    post:
+      operationId: createRefund
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RefundRequest" } } }
+      responses:
+        "201": { description: The refund, content: { application/json: { schema: { $ref: "#/components/schemas/Refund" } } } }
+  /customers/{customer}/credits:
+    get:
+      operationId: getCredits
+      parameters:
+        - { name: customer, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Account credits, content: { application/json: { schema: { $ref: "#/components/schemas/Credits" } } } }
+components:
+  securitySchemes:
+    serviceKey: { type: http, scheme: bearer }
+  schemas:
+    Invoice:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string }
+        customer: { type: string }
+        contact_email: { type: string }
+        card_last4: { type: string }
+        amount_paid: { type: number }
+        refunded: { type: number }
+        refundable: { type: number }
+        status: { type: string }
+        issued_on: { type: string, format: date }
+        internal_note: { type: string }
+    Credits:
+      type: object
+      properties:
+        id: { type: string }
+        customer: { type: string }
+        balance: { type: number }
+    Decision:
+      type: object
+      properties:
+        decision: { type: string, enum: [allow, approval, block] }
+        reason: { type: string }
+    Refund:
+      type: object
+      properties:
+        id: { type: string }
+        invoice: { type: string }
+        amount: { type: number }
+        reason: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+    RefundRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: number }
+        reason: { type: string, maxLength: 200 }

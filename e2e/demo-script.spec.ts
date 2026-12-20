@@ -146,3 +146,11 @@ test('a tampered entry is marked as altered, and the guided tour walks the five 
   await page.getByTestId('tour-done').click();
   await expect(page.getByTestId('tour')).toHaveCount(0);
 });
+
+test('the manifest editor shows the backend contract, and what would fail CI', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await expect(page.getByTestId('manifest-contract')).toContainText('in sync');
+  const yaml = page.getByTestId('manifest-yaml');
+  await yaml.fill((await yaml.inputValue()).replace('    withheld: [refunded]\n', ''));
+  await expect(page.getByTestId('manifest-contract')).toContainText('listInvoices returns refunded, which the manifest neither maps nor withholds');
+});

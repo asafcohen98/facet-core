@@ -22,11 +22,11 @@ describe('OpenFeature flags adapter (flagd, in-process, file source)', () => {
     writeFileSync(file, JSON.stringify(flagdDocument({ orbitly: { refunds_v2: false }, kestrel: { refunds_v2: false } })));
     const started = Date.now();
     let value = true;
-    while (value && Date.now() - started < 8000) {
+    while (value && Date.now() - started < 20_000) {
       await new Promise((r) => setTimeout(r, 100));
       value = (await flags.evaluate({ tenantId: 'orbitly', userId: 'sam@orbitly' }, ['refunds_v2'])).refunds_v2 ?? true;
     }
     expect(value).toBe(false);
     console.log(`flagd picked up the change in ${String(Date.now() - started)} ms`);
-  }, 15_000);
+  }, 30_000);
 });

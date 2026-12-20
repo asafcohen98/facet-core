@@ -123,6 +123,7 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
     await demo.reset();
     return demo.state();
   });
+  app.get('/demo/openapi', async (_req, reply) => (demo.openapiText === undefined ? reply.code(404).send({ error: 'no OpenAPI file' }) : reply.type('text/plain; charset=utf-8').send(demo.openapiText)));
   app.get('/demo/manifest', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(demo.manifestText()));
   app.put<{ Body: { text: string } }>('/demo/manifest', {
     bodyLimit: 256 * 1024,

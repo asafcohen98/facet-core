@@ -36,6 +36,11 @@ The Manifest tab edits the mapping manifest live: who sees which field, rule dec
 or the YAML itself. The proxy applies a valid change to the next render and action and records it,
 with the full text, in each tenant's audit chain.
 
+`pnpm manifest:check` compares the manifest with the backend's own OpenAPI file
+(`apps/billing-api/openapi.yaml`) and runs in CI: a field the backend starts returning fails the build until
+the manifest maps it or lists it as `withheld`, and so does a renamed field, a removed operation or an
+input the backend no longer takes. The Manifest tab shows the same check as you edit.
+
 ## Your own stack
 `FACET_AUTH=oidc` connects the proxy to your IdP (Okta, Auth0, Entra ID, Keycloak or any OpenID Connect
 provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come

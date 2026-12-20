@@ -1,4 +1,7 @@
 import { createMockBilling, createRestBackend, BILLING_REST_OPS } from '@facet/adapters';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { buildBillingApi } from './server';
 
@@ -28,5 +31,21 @@ describe('billing API through the REST BackendAdapter', () => {
     await expect(backend.read('getInvoice', { id: 'inv_o_1001' }, { tenantId: 'kestrel', userId: 'kai@kestrel' })).rejects.toThrow();
     const res = await app.inject({ method: 'GET', url: '/invoices', headers: { 'x-tenant-id': 'orbitly' } });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('openapi.yaml describes what the API really returns', () => {
+  const spec = parse(readFileSync(fileURLToPath(new URL('../openapi.yaml', import.meta.url)), 'utf8')) as { components: { schemas: Record<string, { properties: Record<string, unknown> }> } };
+  const keys = (schema: string) => Object.keys(spec.components.schemas[schema]!.properties).sort();
+  const app = buildBillingApi({ billing: createMockBilling(), serviceKey: 'k' });
+  const get = async (url: string) => (await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' } })).json() as Record<string, unknown>;
+
+  it('for invoices, credits and refunds', async () => {
+    const list = (await get('/invoices?customer=ACME-114')) as unknown as Record<string, unknown>[];
+    expect(Object.keys(list[0]!).sort()).toEqual(keys('Invoice'));
+    expect(Object.keys(await get('/invoices/inv_o_1001')).sort()).toEqual(keys('Invoice'));
+    expect(Object.keys(await get('/customers/ACME-114/credits')).sort()).toEqual(keys('Credits'));
+    const refund = await app.inject({ method: 'POST', url: '/invoices/inv_o_1002/refunds', headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' }, payload: { amount: 5 } });
+    expect(Object.keys(refund.json() as object).sort()).toEqual(keys('Refund'));
   });
 });

@@ -2,8 +2,8 @@
 // edit the same text. It is checked here as you type (the same loader the proxy uses) and checked again
 // by the proxy, which applies it to the next render and action and writes the change to the audit log.
 import { useMemo, useState } from 'react';
-import { parseDocument } from 'yaml';
-import { diffManifests, isDelegate, loadManifest, ManifestError, type Manifest, type ManifestChange } from '@facet/manifest';
+import { parse as parseYaml, parseDocument } from 'yaml';
+import { checkManifest, diffManifests, isDelegate, loadManifest, ManifestError, type Finding, type Manifest, type ManifestChange } from '@facet/manifest';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from '@facet/ui';
 import type { ManifestApplied } from './api';
 
@@ -27,7 +27,7 @@ function setIn(text: string, path: readonly (string | number)[], value: unknown)
 
 const fmt = (v: unknown) => (v === undefined ? '' : JSON.stringify(v));
 
-export function ManifestEditor({ applied, roles, onApply }: { applied: string; roles: readonly string[]; onApply: (text: string) => Promise<ManifestApplied> }) {
+export function ManifestEditor({ applied, roles, openapi, onApply }: { applied: string; roles: readonly string[]; openapi: string | undefined; onApply: (text: string) => Promise<ManifestApplied> }) {
   const [draft, setDraft] = useState(applied);
   const [base, setBase] = useState(applied);
   const [result, setResult] = useState<ManifestApplied>();
@@ -42,6 +42,8 @@ export function ManifestEditor({ applied, roles, onApply }: { applied: string; r
   const current = useMemo(() => parse(applied), [applied]);
   const changes: ManifestChange[] = parsed.ok && current.ok ? diffManifests(current.manifest, parsed.manifest) : [];
   const m = parsed.ok ? parsed.manifest : undefined;
+  const spec = useMemo(() => (openapi === undefined ? undefined : (parseYaml(openapi, { maxAliasCount: 0 }) as unknown)), [openapi]);
+  const contract: Finding[] | undefined = m === undefined || spec === undefined ? undefined : checkManifest(m, spec);
   const edit = (path: readonly (string | number)[], value: unknown) => {
     setResult(undefined);
     setDraft((t) => setIn(t, path, value));
@@ -192,6 +194,15 @@ export function ManifestEditor({ applied, roles, onApply }: { applied: string; r
                   <li key={c.path} className="break-all"><code>{c.path}</code> <span className="text-muted-foreground">{c.change === 'changed' ? `${fmt(c.from)} → ${fmt(c.to)}` : c.change}</span></li>
                 ))}
               </ul>
+            )}
+            {contract !== undefined && (
+              <div className="grid gap-1 rounded-md border p-2 text-xs" data-testid="manifest-contract">
+                <span className="font-medium">
+                  Backend contract (the billing API&apos;s OpenAPI){' '}
+                  {contract.length === 0 ? <Badge variant="allow">in sync</Badge> : <Badge variant="deny">CI would fail</Badge>}
+                </span>
+                {contract.map((f) => <span key={`${f.path}:${f.message}`} className={f.level === 'error' ? 'text-deny' : 'text-approval'}><code className="break-all">{f.path}</code> {f.message}</span>)}
+              </div>
             )}
             {result !== undefined && (result.ok
               ? <p className="text-allow text-xs" data-testid="manifest-result">Applied as version {result.hash.slice(0, 12)}. The next render and action use it, and each tenant&apos;s audit log records the change.</p>

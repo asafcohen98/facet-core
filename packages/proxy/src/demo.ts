@@ -18,6 +18,8 @@ export type ManifestApplyResult =
   | { readonly ok: false; readonly problems: readonly string[] };
 
 export interface Demo {
+  /** The backend's OpenAPI description (the console's contract check), when one is configured. */
+  readonly openapiText?: string;
   /** The manifest in force, as text. */
   manifestText(): string;
   /** Validates and applies a new manifest (the console's manifest editor). Invalid text changes nothing. */
@@ -35,6 +37,7 @@ export interface Demo {
 
 export interface DemoStackOptions {
   readonly manifestText: string;
+  readonly openapiText?: string;
   readonly backend: BackendAdapter & { reset?: () => void | Promise<void> };
   /** Builds the FlagsAdapter; `write` updates the company's flag source (flagd file, or memory). */
   readonly flags: { adapter: FlagsAdapter; write: (state: Readonly<Record<string, Readonly<Record<string, boolean>>>>) => Promise<void> };
@@ -55,6 +58,7 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
   const tenantIds = DEMO_TENANTS.map((t) => t.id);
 
   const demo: Demo = {
+    ...(o.openapiText === undefined ? {} : { openapiText: o.openapiText }),
     manifestText: () => current.text,
     async applyManifest(text) {
       let next: Manifest;

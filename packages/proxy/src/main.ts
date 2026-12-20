@@ -2,7 +2,7 @@
 // policy engine, OpenFeature backed by a flagd flag file it writes, and the /demo routes the console uses.
 // FACET_AUTH=oidc connects to the company's own IdP (see docs/connect-your-idp.md): no demo routes, and
 // the flag file (or a flagd service) is the company's.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
@@ -47,7 +47,9 @@ async function build() {
   const demoBackend = Object.assign(backend, {
     reset: async () => void (await fetch(new URL('/demo/reset', billingUrl), { method: 'POST', headers: { authorization: `Bearer ${serviceKey}`, 'x-tenant-id': 'orbitly' } })),
   });
-  const { engine, demo } = await createDemoStack({ manifestText, backend: demoBackend, flags: { adapter: flags, write } });
+  const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
+  const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
+  const { engine, demo } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
   return buildProxy({ engine, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true });
 }
 

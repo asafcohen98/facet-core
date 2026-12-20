@@ -102,6 +102,8 @@ export const WidgetSpec = z.strictObject({
   /** Reads one record by id; the Action Gate uses it to re-read the record before every action. */
   lookup: z.strictObject({ op }).optional(),
   recordId: key.default('id'),
+  /** Backend fields deliberately kept inside the proxy (never sent). The contract check fails on any field the backend returns that is neither mapped nor withheld. */
+  withheld: z.array(key).max(200).default([]),
   requires: Requires.default({}),
   fields: z.record(key, FieldSpec),
   actions: z.record(key, ActionSpec).default({}),
@@ -265,3 +267,5 @@ export function diffManifests(before: Manifest, after: Manifest): ManifestChange
   walk(a, b, '');
   return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
 }
+
+export * from './check';

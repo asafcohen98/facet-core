@@ -63,6 +63,10 @@ export const api = {
   effectiveFlags: async (tenant: string) => json<Record<string, boolean>>(await fetch(new URL(`/demo/flags/effective?tenant=${encodeURIComponent(tenant)}`, PROXY))),
   reset: async () => json<DemoState>(await post('/demo/reset', {})),
   manifest: async () => (await fetch(new URL('/demo/manifest', PROXY))).text(),
+  openapi: async () => {
+    const res = await fetch(new URL('/demo/openapi', PROXY));
+    return res.ok ? res.text() : undefined;
+  },
   applyManifest: async (text: string) => json<ManifestApplied>(await fetch(new URL('/demo/manifest', PROXY), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })),
   audit: async (tenant: string) => json<{ entries: AuditEntry[]; verify: Verify }>(await fetch(new URL(`/demo/audit?tenant=${encodeURIComponent(tenant)}`, PROXY))),
   snapshot: async (hash: string) => json<unknown>(await fetch(new URL(`/demo/snapshot/${hash}`, PROXY))),

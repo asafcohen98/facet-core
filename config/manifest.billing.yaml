@@ -14,6 +14,8 @@ widgets:
     source: { op: listInvoices, params: [customer] }
     lookup: { op: getInvoice }
     recordId: id
+    # Returned by the backend, never sent: refunded is derivable from amount_paid and refundable.
+    withheld: [refunded]
     requires: { permission: "invoices:read" }
     fields:
       number:        { label: Invoice, toModel: true }

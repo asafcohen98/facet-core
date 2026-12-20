@@ -38,10 +38,12 @@ export function App() {
   const [audit, setAudit] = useState<{ entries: AuditEntry[]; verify: Verify }>();
   const [snapshot, setSnapshot] = useState<{ entry: AuditEntry; body: unknown }>();
   const [manifest, setManifest] = useState('');
+  const [openapi, setOpenapi] = useState<string>();
 
   useEffect(() => {
     void api.state().then(setState);
     void api.manifest().then(setManifest);
+    void api.openapi().then(setOpenapi);
   }, []);
   const users = useMemo(() => state?.users.filter((u) => u.tenantId === tenant) ?? [], [state, tenant]);
   const user = users.find((u) => u.id === userId);
@@ -269,7 +271,7 @@ export function App() {
           </div>
         </TabsContent>
         <TabsContent value="manifest">
-          <ManifestEditor applied={manifest} roles={state.roles} onApply={async (text) => {
+          <ManifestEditor applied={manifest} roles={state.roles} openapi={openapi} onApply={async (text) => {
             const r = await api.applyManifest(text);
             if (r.ok) {
               setManifest(text);
