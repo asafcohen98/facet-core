@@ -99,3 +99,50 @@ test('the manifest editor refuses an invalid manifest before it reaches the prox
   await expect(page.getByTestId('manifest-problems')).toContainText('widgets.invoices.fields.contact_email.otherwise');
   await expect(page.getByTestId('manifest-apply')).toBeDisabled();
 });
+
+test('the MCP host tab renders the widget app inside the console, on the widget being shown', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('tab', { name: 'In an MCP host' }).click();
+  const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
+  await expect(host.getByText(/Connected as Sam/)).toBeVisible();
+  await expect(host.locator('#tool')).toHaveValue('invoices');
+  await host.getByRole('button', { name: 'Send' }).click();
+  const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
+  await expect(app.getByText('ORB-1001')).toBeVisible();
+});
+
+test('a direct backend call is refused cleanly, and the next attack gets a fresh capability', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('button', { name: 'Call the backend directly' }).click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('capability:missing');
+  await page.getByRole('button', { name: 'Raise the amount' }).click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
+  await page.getByRole('button', { name: 'Swap the invoice' }).click();
+  await expect(page.getByTestId('attack-outcome')).not.toContainText('capability:replayed');
+  await expect(page.getByTestId('attack-history')).toContainText('capability:missing');
+});
+
+test('a flag change shows progress until the proxy reads it, then the Refund button is gone', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
+  await page.getByTestId('flag-refunds_v2').click();
+  await expect(page.getByTestId('flag-pending-refunds_v2')).toBeVisible();
+  await expect(page.getByTestId('flag-pending-refunds_v2')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
+});
+
+test('a tampered entry is marked as altered, and the guided tour walks the five moments', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByTestId('tamper').click();
+  await expect(page.getByTestId('tampered-entry')).toHaveText('altered');
+
+  await page.getByTestId('tour-start').click();
+  await expect(page.getByTestId('tour-step')).toHaveText('1 / 5');
+  await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
+  for (let i = 2; i <= 5; i++) {
+    await page.getByTestId('tour-next').click();
+    await expect(page.getByTestId('tour-step')).toHaveText(`${String(i)} / 5`);
+  }
+  await page.getByTestId('tour-done').click();
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+});

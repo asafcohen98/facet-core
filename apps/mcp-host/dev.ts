@@ -38,7 +38,8 @@ export const sandboxCsp = [
   "font-src data:",
   "connect-src 'self'",
   "frame-src 'none'",
-  `frame-ancestors ${HOST}`,
+  // frame-ancestors is checked against every frame above, so the console that embeds the host is listed too.
+  `frame-ancestors ${HOST} ${CONSOLE}`,
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",

@@ -54,7 +54,8 @@ describe('agent-facing routes', () => {
 describe('bypass suite: a prompt-injected agent', () => {
   it('cannot call a backend operation by name', async () => {
     const res = await act('sam@orbitly', { op: 'createRefund', id: 'inv_o_1001', amount: 900 });
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ outcome: 'blocked', rule: 'capability:missing' });
     const res2 = await app.inject({ method: 'POST', url: '/v1/createRefund', headers: { authorization: `Bearer ${await token('sam@orbitly')}` }, payload: {} });
     expect(res2.statusCode).toBe(404);
   });

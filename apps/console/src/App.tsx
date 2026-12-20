@@ -1,8 +1,9 @@
-// The live harness. Left: who is asking (tenant, person, roles) and the company's flags. Middle: what the
-// agent receives for the same request (rendered, raw payload, model view, or inside an MCP host), the
-// attacks a prompt-injected agent would try, and approvals. Right: the "what they saw" audit log.
+// The live harness. Left: who is asking (tenant, person, roles) and the company's flags. Right: what the
+// agent receives for the same request (rendered, raw payload, model view, or inside an MCP host), and under
+// it the attacks a prompt-injected agent would try, approvals, and the "what they saw" audit log. A guided
+// tour walks through the five moments of the demo.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RotateCcw, ShieldCheck, ShieldAlert, Swords } from 'lucide-react';
+import { ArrowLeft, ArrowRight, LoaderCircle, RefreshCw, RotateCcw, ShieldCheck, ShieldAlert, Swords } from 'lucide-react';
 import { modelView, type ActionOutcome, type UiPayload } from '@facet/contract';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -24,6 +25,15 @@ export function App() {
   const [timing, setTiming] = useState<{ totalMs: number; backendMs: number }>();
   const [lastAct, setLastAct] = useState<{ capability: string; input: Record<string, unknown> }>();
   const [attack, setAttack] = useState<{ name: string; outcome: ActionOutcome; status: number }>();
+  const [history, setHistory] = useState<{ n: number; name: string; outcome: ActionOutcome; status: number }[]>([]);
+  const [pendingFlag, setPendingFlag] = useState<string>();
+  const [page, setPage] = useState('harness');
+  const [view, setView] = useState('ui');
+  const [step, setStep] = useState<number>();
+  const record = (a: { name: string; outcome: ActionOutcome; status: number }) => {
+    setAttack(a);
+    setHistory((h) => [{ ...a, n: (h[0]?.n ?? 0) + 1 }, ...h].slice(0, 6));
+  };
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [audit, setAudit] = useState<{ entries: AuditEntry[]; verify: Verify }>();
   const [snapshot, setSnapshot] = useState<{ entry: AuditEntry; body: unknown }>();
@@ -72,6 +82,21 @@ export function App() {
     void render();
   }, [render]);
 
+  /** Flips a flag at the company's flag source, then waits until the proxy reads the new value (flagd polls the file). */
+  const toggleFlag = async (k: string, on: boolean) => {
+    setPendingFlag(k);
+    try {
+      setState(await api.setFlag(tenant, k, on));
+      for (const until = Date.now() + 20_000; Date.now() < until;) {
+        if ((await api.effectiveFlags(tenant))[k] === on) break;
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    } finally {
+      setPendingFlag(undefined);
+    }
+    await render();
+  };
+
   const act = async ({ capability }: { capability: string }, input: Record<string, unknown>): Promise<ActionOutcome> => {
     if (token === undefined) return { outcome: 'blocked', reason: 'Not signed in.', rule: 'auth:invalid' };
     setLastAct({ capability, input });
@@ -85,7 +110,9 @@ export function App() {
   const otherTenantUser = state?.users.find((u) => u.tenantId !== tenant && u.roles.includes('support'));
   const run = async (name: string, f: () => Promise<{ status: number; body: Record<string, unknown> }>) => {
     const r = await f();
-    setAttack({ name, status: r.status, outcome: { outcome: (r.body.outcome as ActionOutcome['outcome'] | undefined) ?? 'blocked', reason: String(r.body.reason ?? r.body.message ?? 'Rejected by the proxy.'), rule: String(r.body.rule ?? `http:${String(r.status)}`) } });
+    record({ name, status: r.status, outcome: { outcome: (r.body.outcome as ActionOutcome['outcome'] | undefined) ?? 'blocked', reason: String(r.body.reason ?? r.body.message ?? 'Rejected by the proxy.'), rule: String(r.body.rule ?? `http:${String(r.status)}`) } });
+    // Fresh capabilities for the next try, so one attack never spoils the next.
+    await render();
   };
   const attacks: { name: string; hint: string; needs: 'capability' | 'last' | 'none'; go: () => Promise<void> }[] = token === undefined ? [] : [
     { name: 'Replay the last action', hint: 'Send the same capability again', needs: 'last', go: () => run('Replay', () => api.raw(token, '/v1/actions', lastAct)) },
@@ -104,20 +131,24 @@ export function App() {
 
   if (state === undefined) return <p className="text-muted-foreground p-8">Connecting to the Cordon proxy…</p>;
   return (
-    <div className="mx-auto max-w-[1600px] p-4">
+    <div className="mx-auto max-w-[1840px] p-4">
       <header className="mb-4 flex items-center justify-between">
         <div>
           <h1 className="flex items-center gap-3 text-xl"><CordonWordmark /> <span className="text-muted-foreground font-normal">live enforcement harness</span></h1>
           <p className="text-muted-foreground text-sm">Same agent request: “Show invoices for {CUSTOMER} and refund $740”. Change who asks, and the company’s flags.</p>
         </div>
-        <Button variant="outline" onClick={() => void api.reset().then((s) => { setState(s); setAttack(undefined); setLastAct(undefined); void render(); void api.manifest().then(setManifest); })}><RotateCcw /> Reset demo</Button>
+        <Button variant="outline" onClick={() => void api.reset().then((s) => { setState(s); setAttack(undefined); setHistory([]); setLastAct(undefined); void render(); void api.manifest().then(setManifest); })}><RotateCcw /> Reset demo</Button>
       </header>
-      <Tabs defaultValue="harness">
+      <GuidedTour step={step} onStep={(i) => {
+        setStep(i);
+        if (i !== undefined) TOUR[i]?.setup({ setTenant, setUserId, setPage, setView });
+      }} />
+      <Tabs value={page} onValueChange={setPage}>
         <TabsList>
           <TabsTrigger value="harness">Harness</TabsTrigger>
           <TabsTrigger value="manifest">Manifest</TabsTrigger>
         </TabsList>
-        <TabsContent value="harness" className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)_420px]">
+        <TabsContent value="harness" className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
           {/* ---------- who asks ---------- */}
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
             <Card>
@@ -152,7 +183,10 @@ export function App() {
                 {Object.entries(flags).map(([k, v]) => (
                   <label key={k} className="flex items-center justify-between gap-2 text-sm">
                     <code>{k}</code>
-                    <Switch checked={v} onCheckedChange={(on) => void api.setFlag(tenant, k, on).then(setState)} data-testid={`flag-${k}`} />
+                    <span className="flex items-center gap-2">
+                      {pendingFlag === k && <Badge variant="mono" data-testid={`flag-pending-${k}`}><LoaderCircle className="animate-spin" /> reaching flagd</Badge>}
+                      <Switch checked={v} disabled={pendingFlag !== undefined} onCheckedChange={(on) => void toggleFlag(k, on)} data-testid={`flag-${k}`} />
+                    </span>
                   </label>
                 ))}
               </CardContent>
@@ -163,12 +197,12 @@ export function App() {
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
             <div className="flex flex-wrap items-center gap-2">
               {(['invoices', 'credits'] as const).map((w) => <Button key={w} size="sm" variant={w === widget ? 'secondary' : 'ghost'} onClick={() => setWidget(w)}>{w === 'invoices' ? 'Invoices' : 'Account credits'}</Button>)}
-              <Button size="sm" onClick={() => void render()} data-testid="render">Send the request again</Button>
+              <Button onClick={() => void render()} data-testid="render"><RefreshCw /> Send the request again</Button>
               {timing !== undefined && (
                 <Badge variant="mono" data-testid="overhead">Cordon overhead {(timing.totalMs - timing.backendMs).toFixed(1)} ms · backend {timing.backendMs.toFixed(1)} ms</Badge>
               )}
             </div>
-            <Tabs defaultValue="ui">
+            <Tabs value={view} onValueChange={setView}>
               <TabsList>
                 <TabsTrigger value="ui">What the person sees</TabsTrigger>
                 <TabsTrigger value="raw">Raw payload</TabsTrigger>
@@ -178,10 +212,12 @@ export function App() {
               <TabsContent value="ui">{payload !== undefined && <WidgetView payload={payload} onAct={act} onChanged={() => void render()} />}</TabsContent>
               <TabsContent value="raw"><pre className="bg-muted max-h-[480px] overflow-auto rounded-md p-3 text-xs">{JSON.stringify(payload, null, 2)}</pre></TabsContent>
               <TabsContent value="model"><pre className="bg-muted max-h-[480px] overflow-auto rounded-md p-3 text-xs">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</pre></TabsContent>
-              <TabsContent value="mcp"><iframe title="Reference MCP Apps host" src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}`} className="h-[640px] w-full rounded-md border" /></TabsContent>
+              <TabsContent value="mcp"><iframe title="Reference MCP Apps host" key={`${userId}-${widget}`} src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}&tool=${widget}`} className="h-[640px] w-full rounded-md border" /></TabsContent>
             </Tabs>
 
-            <Card>
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
+            <Card id="attacks">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><Swords className="size-4" /> What a prompt-injected agent tries</CardTitle>
                 <CardDescription>Each one goes to the Action Gate and is re-checked on the server.</CardDescription>
@@ -194,6 +230,16 @@ export function App() {
                 </div>
                 {firstAction === undefined && <p className="text-muted-foreground text-xs">Some attacks need an action on screen: sign in as Support or Finance Manager.</p>}
                 {attack !== undefined && <div data-testid="attack-outcome"><span className="text-sm font-medium">{attack.name}</span> <Badge variant="outline">HTTP {attack.status}</Badge><OutcomeLine outcome={attack.outcome} /></div>}
+                {history.length > 1 && (
+                  <ol className="grid gap-1 border-t pt-2 text-xs" data-testid="attack-history">
+                    {history.slice(1).map((h) => (
+                      <li key={h.n} className="flex items-center justify-between gap-2">
+                        <span className="truncate">{h.name} · <code>{h.outcome.rule}</code></span>
+                        <Badge variant={outcomeVariant(h.outcome.outcome)}>{outcomeLabel[h.outcome.outcome] ?? h.outcome.outcome}</Badge>
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </CardContent>
             </Card>
 
@@ -208,17 +254,19 @@ export function App() {
                       <div className="text-muted-foreground">by {a.requestedBy.userId} · {a.reason}</div>
                     </div>
                     {a.status === 'pending'
-                      ? <Button size="sm" className="shrink-0" onClick={() => token !== undefined && void api.decide(token, a.id, 'approve').then((o) => { setAttack({ name: 'Approve', status: 200, outcome: o }); void render(); })} data-testid="approve">Approve</Button>
+                      ? <Button size="sm" className="shrink-0" onClick={() => token !== undefined && void api.decide(token, a.id, 'approve').then((o) => { record({ name: 'Approve', status: 200, outcome: o }); void render(); })} data-testid="approve">Approve</Button>
                       : <Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge>}
                   </div>
                 ))}
               </CardContent>
             </Card>
-          </div>
+            </div>
 
-          {/* ---------- what they saw ---------- */}
-          <AuditPanel tenant={tenant} audit={audit} onOpen={(e) => e.snapshot !== undefined && void api.snapshot(e.snapshot).then((body) => setSnapshot({ entry: e, body }))}
-            onTamper={(seq) => void api.tamper(tenant, seq).then(() => refreshAudit())} onVerify={refreshAudit} />
+            {/* ---------- what they saw ---------- */}
+            <AuditPanel tenant={tenant} audit={audit} onOpen={(e) => e.snapshot !== undefined && void api.snapshot(e.snapshot).then((body) => setSnapshot({ entry: e, body }))}
+              onTamper={(seq) => void api.tamper(tenant, seq).then(() => refreshAudit())} onVerify={refreshAudit} />
+            </div>
+          </div>
         </TabsContent>
         <TabsContent value="manifest">
           <ManifestEditor applied={manifest} roles={state.roles} onApply={async (text) => {
@@ -252,7 +300,7 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
   const entries = audit?.entries ?? [];
   const v = audit?.verify;
   return (
-    <Card className="min-w-0 content-start">
+    <Card id="audit-panel" className="min-w-0 content-start">
       <CardHeader>
         <CardTitle>What they saw · {tenant}</CardTitle>
         <CardDescription>Hash-chained; each render stores the exact redacted payload.</CardDescription>
@@ -265,12 +313,14 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
             ? <Badge variant="allow" data-testid="chain-status"><ShieldCheck /> verified · {v.count} entries</Badge>
             : <Badge variant="deny" data-testid="chain-status"><ShieldAlert /> tampered · #{v.brokenAt}</Badge>)}
         </div>
-        <ol className="grid max-h-[760px] gap-1.5 overflow-auto" data-testid="audit">
+        <ol className="grid max-h-[560px] gap-1.5 overflow-auto" data-testid="audit">
           {[...entries].reverse().map((e) => (
             <li key={e.seq} className="rounded-md border p-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">#{e.seq} {e.kind}{e.action === undefined ? '' : ` · ${e.action}`}</span>
-                <Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge>
+                {v !== undefined && !v.ok && e.seq === v.brokenAt
+                  ? <Badge variant="deny" data-testid="tampered-entry">altered</Badge>
+                  : <Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge>}
               </div>
               <div className="text-muted-foreground">{e.actor.userId} ({e.actor.roles.join(', ')}) · {e.surface}</div>
               <code className="block break-all">{e.rule}</code>
@@ -279,7 +329,7 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
               {v !== undefined && !v.ok && e.seq === v.brokenAt && <div className="text-deny">This entry no longer matches its hash.</div>}
               {e.kind === 'manifest.update'
                 ? <ManifestChanges changes={e.context.changes} />
-                : <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>}
+                : e.context.flags !== undefined && <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>}
               {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>{e.kind === 'manifest.update' ? 'View this manifest version' : 'View the rendered payload'}</Button>}
             </li>
           ))}
@@ -298,5 +348,64 @@ function ManifestChanges({ changes }: { changes: unknown }) {
       {list.slice(0, 6).map((c, i) => <li key={i} className="break-all">{String(c.path)}</li>)}
       {list.length > 6 && <li>and {String(list.length - 6)} more</li>}
     </ul>
+  );
+}
+
+// ---------- guided tour: the five moments, for someone who opens the demo alone ----------
+interface TourControls { setTenant: (t: string) => void; setUserId: (u: string) => void; setPage: (p: string) => void; setView: (v: string) => void }
+const show = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+const TOUR: { title: string; body: string; setup: (c: TourControls) => void }[] = [
+  {
+    title: 'Same request, a different view for each person',
+    body: 'Vera is a Viewer at Orbitly. The billing contact comes back masked, and the card and internal note never leave the proxy. Open “What the model sees”: the model gets only the fields marked for it.',
+    setup: (c) => { c.setPage('harness'); c.setTenant('orbitly'); c.setUserId('vera@orbitly'); c.setView('ui'); },
+  },
+  {
+    title: 'Big refunds need a finance manager',
+    body: 'Sam is in Support. Refund $740 on ORB-1001: Cordon re-checks the rules on the server and sends it for approval, because it is over $500. Sam cannot approve the request they made.',
+    setup: (c) => { c.setPage('harness'); c.setTenant('orbitly'); c.setUserId('sam@orbitly'); c.setView('ui'); },
+  },
+  {
+    title: 'What a prompt-injected agent tries',
+    body: 'Replay a capability, raise the amount, swap the invoice, use it in another tenant, forge a token or call the backend directly. Or switch Sam’s role to Viewer and click the Refund button that is still on screen. Each one is refused on the server and logged.',
+    setup: (c) => { c.setPage('harness'); c.setTenant('orbitly'); c.setUserId('sam@orbitly'); show('attacks'); },
+  },
+  {
+    title: 'The manager approves',
+    body: 'Fiona is the Finance Manager. She approves Sam’s $740 under Approvals, and Cordon checks the flag and the invoice again before the refund runs.',
+    setup: (c) => { c.setPage('harness'); c.setTenant('orbitly'); c.setUserId('fiona@orbitly'); show('attacks'); },
+  },
+  {
+    title: 'What they saw, provably',
+    body: 'Every render and action is in a hash chain with the exact payload that was sent. Press Verify chain, then Tamper with an entry: Verify shows the entry that no longer matches.',
+    setup: (c) => { c.setPage('harness'); show('audit-panel'); },
+  },
+];
+
+function GuidedTour({ step, onStep }: { step: number | undefined; onStep: (i: number | undefined) => void }) {
+  if (step === undefined) {
+    return (
+      <div className="mb-4 flex items-center justify-between gap-2 rounded-md border p-3 text-sm">
+        <span>New here? A five-step tour shows what Cordon enforces, in about five minutes.</span>
+        <Button size="sm" onClick={() => onStep(0)} data-testid="tour-start">Start the tour <ArrowRight /></Button>
+      </div>
+    );
+  }
+  const s = TOUR[step];
+  if (s === undefined) return null;
+  return (
+    <div className="mb-4 grid gap-2 rounded-md border p-3" data-testid="tour">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2"><Badge variant="mono" data-testid="tour-step">{step + 1} / {TOUR.length}</Badge><span className="font-medium">{s.title}</span></span>
+        <span className="flex gap-2">
+          <Button size="sm" variant="ghost" onClick={() => onStep(undefined)}>End tour</Button>
+          <Button size="sm" variant="outline" disabled={step === 0} onClick={() => onStep(step - 1)}><ArrowLeft /> Back</Button>
+          {step < TOUR.length - 1
+            ? <Button size="sm" onClick={() => onStep(step + 1)} data-testid="tour-next">Next <ArrowRight /></Button>
+            : <Button size="sm" onClick={() => onStep(undefined)} data-testid="tour-done">Done</Button>}
+        </span>
+      </div>
+      <p className="text-muted-foreground text-sm">{s.body}</p>
+    </div>
   );
 }

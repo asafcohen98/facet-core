@@ -325,6 +325,8 @@ export function createEngine(d: EngineDeps): Engine {
       return { ...blocked(rule, reason, status), timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
     };
 
+    // A request that names an operation instead of carrying a capability never reaches the backend.
+    if (req.capability === '') return deny('-', 'capability:missing', 'No capability token: Cordon only runs actions it issued a capability for.');
     let cap;
     try {
       cap = await verifyCapability(d.keys, req.capability, now());
@@ -442,7 +444,7 @@ export function createEngine(d: EngineDeps): Engine {
     const outcome = res.ok ? 'executed' : 'failed';
     await audit({
       ...base, actor: a.requestedBy, kind: 'action', outcome, rule: res.ok ? a.rule : 'backend:rejected', ...(res.ok ? {} : { reason: errorText(res.body) }),
-      context: { approvalId: a.id, approvedBy: principal.userId, input: a.input as Record<string, Json>, backendStatus: res.status },
+      context: { approvalId: a.id, approvedBy: principal.userId, input: a.input as Record<string, Json>, backendStatus: res.status, flags: { ...ctx.flags } },
     });
     return res.ok
       ? { outcome: 'executed', rule: a.rule, reason: 'Approved and executed.', result: res.body, status: 200 }

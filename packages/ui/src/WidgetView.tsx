@@ -2,7 +2,7 @@
 // Gate, and one button per action the payload carries. Clicking opens a confirmation with the action's
 // inputs and notes; the caller sends the capability and input to the Action Gate. Values are text.
 import { useState } from 'react';
-import { CheckCircle2, Clock, Lock, ShieldX } from 'lucide-react';
+import { CheckCircle2, Clock, LoaderCircle, Lock, ShieldX } from 'lucide-react';
 import type { ActionOutcome, UiAction, UiField, UiPayload, Value } from '@facet/contract';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -88,7 +88,7 @@ export function WidgetView({ payload, onAct, onChanged }: WidgetViewProps) {
           <TableBody>
             {payload.rows.map((r) => (
               <TableRow key={r.id}>
-                {payload.fields.map((f) => <TableCell key={f.key}><Cell f={f} v={r.values[f.key]} /></TableCell>)}
+                {payload.fields.map((f) => <TableCell key={f.key} className="whitespace-nowrap"><Cell f={f} v={r.values[f.key]} /></TableCell>)}
                 {hasActions && (
                   <TableCell className="text-right">
                     {r.actions.map((a) => (
@@ -156,7 +156,11 @@ function ActionDialog({ action, subject, onClose, onAct, onChanged }: { action: 
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{outcome === undefined ? 'Cancel' : 'Close'}</Button>
-          {outcome === undefined && <Button onClick={() => void submit()} disabled={busy}>Confirm {action.label.toLowerCase()}</Button>}
+          {outcome === undefined && (
+            <Button onClick={() => void submit()} disabled={busy}>
+              {busy ? <><LoaderCircle className="animate-spin" /> Cordon is checking…</> : `Confirm ${action.label.toLowerCase()}`}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

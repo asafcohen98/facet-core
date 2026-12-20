@@ -60,6 +60,7 @@ export const api = {
   token: async (userId: string) => (await json<{ token: string }>(await post('/demo/token', { userId }))).token,
   setRoles: async (userId: string, roles: string[]) => json<DemoState>(await post('/demo/roles', { userId, roles })),
   setFlag: async (tenant: string, flag: string, value: boolean) => json<DemoState>(await post('/demo/flags', { tenant, flag, value })),
+  effectiveFlags: async (tenant: string) => json<Record<string, boolean>>(await fetch(new URL(`/demo/flags/effective?tenant=${encodeURIComponent(tenant)}`, PROXY))),
   reset: async () => json<DemoState>(await post('/demo/reset', {})),
   manifest: async () => (await fetch(new URL('/demo/manifest', PROXY))).text(),
   applyManifest: async (text: string) => json<ManifestApplied>(await fetch(new URL('/demo/manifest', PROXY), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })),

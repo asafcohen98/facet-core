@@ -61,10 +61,13 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
         properties: { capability: { type: 'string', maxLength: 4096 }, input: { type: 'object', maxProperties: 20 } },
       },
     },
+    // A malformed body (say, a backend op named directly) is still an attempt: the engine refuses it and logs it.
+    attachValidation: true,
   }, async (req, reply) => {
     const token = bearer(req);
     if (token === undefined) return unauthorized(reply);
-    const r = await o.engine.act({ token, capability: req.body.capability, input: req.body.input ?? {}, surface: surfaceOf(req) });
+    const valid = req.validationError === undefined;
+    const r = await o.engine.act({ token, capability: valid ? req.body.capability : '', input: valid ? (req.body.input ?? {}) : {}, surface: surfaceOf(req) });
     const { status, ...body } = r;
     return reply.code(status).send(body);
   });
@@ -115,6 +118,7 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
     await demo.setFlag(req.body.tenant, req.body.flag, req.body.value);
     return demo.state();
   });
+  app.get<{ Querystring: { tenant: string } }>('/demo/flags/effective', { schema: { querystring: { type: 'object', required: ['tenant'], properties: { tenant: TENANT } } } }, async (req) => demo.effectiveFlags(req.query.tenant));
   app.post('/demo/reset', async () => {
     await demo.reset();
     return demo.state();

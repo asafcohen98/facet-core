@@ -26,6 +26,8 @@ export interface Demo {
   tokenFor(userId: string): Promise<string>;
   setRoles(userId: string, roles: readonly string[]): void;
   setFlag(tenant: string, flag: string, value: boolean): Promise<void>;
+  /** The flags as the proxy reads them right now (flagd picks up a change after a few seconds). */
+  effectiveFlags(tenant: string): Promise<Readonly<Record<string, boolean>>>;
   reset(): Promise<void>;
   tamper(tenant: string, seq: number): boolean;
   subscribe(listener: (e: AuditEntry) => void): () => void;
@@ -79,6 +81,7 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
       (flagState[tenant] ??= {})[flag] = value;
       await o.flags.write(flagState);
     },
+    effectiveFlags: (tenant) => o.flags.adapter.evaluate({ tenantId: tenant, userId: 'harness' }, current.manifest.flags),
     async reset() {
       for (const u of DEMO_USERS) auth.setRoles(u.id, u.roles);
       for (const [t, f] of Object.entries(DEMO_FLAGS)) flagState[t] = { ...f };

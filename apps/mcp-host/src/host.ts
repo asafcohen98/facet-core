@@ -68,6 +68,9 @@ async function connect(person: Person): Promise<void> {
     o.value = t.name;
     return o;
   }));
+  // The console opens the host on the widget it is showing (?tool=invoices).
+  const wanted = new URLSearchParams(location.search).get('tool');
+  if (wanted !== null && [...toolSelect.options].some((o) => o.value === wanted)) toolSelect.value = wanted;
   document.body.dataset.connected = person;
   status.textContent = `Connected as ${names.get(person) ?? person}. ${String(toolSelect.options.length)} tools offered to the assistant.`;
 }
