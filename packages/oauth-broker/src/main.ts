@@ -29,7 +29,7 @@ const optional = <K extends string>(k: string, key: K): { [P in K]?: string } =>
 
 const storeKind = opt('CORDON_BROKER_STORE') ?? 'memory';
 if (storeKind !== 'memory' && storeKind !== 'postgres') throw new Error('CORDON_BROKER_STORE must be memory or postgres');
-const store = storeKind === 'postgres' ? await createPostgresBrokerStore(new pg.Pool({ connectionString: need('DATABASE_URL'), max: 5 })) : undefined;
+const store = storeKind === 'postgres' ? await createPostgresBrokerStore(new pg.Pool({ connectionString: opt('DATABASE_URL_UNPOOLED') ?? need('DATABASE_URL'), max: 5 })) : undefined;
 
 const app = await buildBroker({
   ...(store === undefined ? {} : { store }),

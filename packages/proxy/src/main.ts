@@ -71,8 +71,9 @@ async function build() {
       auth = policy === undefined ? identity : withPolicy(identity, policy);
     }
     const onError = (err: unknown) => process.stderr.write(`cordon: ${err instanceof Error ? err.message : String(err)}\n`);
-    // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY).
-    const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined;
+    // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY). LISTEN needs a
+    // direct connection, so DATABASE_URL_UNPOOLED (as Neon and others name it) wins over a pooled DATABASE_URL.
+    const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL, max: 10 }) : undefined;
     const db = pool === undefined ? undefined : fromPgPool(pool);
     const base = db === undefined ? createMemoryStore() : await createPostgresStore(db);
     const caps = capabilitiesFromEnv(process.env);
