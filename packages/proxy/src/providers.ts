@@ -7,7 +7,7 @@
 //   CORDON_RENDER_CACHE_TTL_MS (default 15000; the Action Gate never uses the cache)
 import {
   createDemoFlagProvider, createDemoIdentity, createDemoPolicyProvider, createHttpFlagProvider, createMockAuth, createMockFlags,
-  createOidcIdentity, createOpaPolicyProvider, createOpenFeatureFlagProvider, createWebhookPolicyProvider, DEMO_FLAGS, DEMO_OPERATOR_PERMISSIONS, DEMO_PERMISSIONS, DEMO_USERS,
+  createIssuerRouter, createOidcIdentity, createOpaPolicyProvider, createOpenFeatureFlagProvider, createWebhookPolicyProvider, DEMO_FLAGS, DEMO_OPERATOR_PERMISSIONS, DEMO_PERMISSIONS, DEMO_USERS,
   fromProviders, type AuthAdapter, type FlagProvider, type FlagsAdapter, type IdentityProvider, type PolicyProvider,
 } from '@facet/adapters';
 import { OpenFeature, type Provider } from '@openfeature/server-sdk';
@@ -69,7 +69,7 @@ export async function providersFromEnv(env: Env, deps: ProviderDeps = {}): Promi
   // The mocked company, for whichever seams stay on demo.
   const mockAuth = await createMockAuth({ users: DEMO_USERS, permissions: DEMO_PERMISSIONS });
 
-  const identity: IdentityProvider = kinds.identity === 'demo'
+  const companyIdentity: IdentityProvider = kinds.identity === 'demo'
     ? createDemoIdentity(mockAuth)
     : createOidcIdentity({
       jwksUrl: need(env, 'CORDON_OIDC_JWKS_URL', 'when CORDON_IDENTITY_PROVIDER=oidc'),
@@ -80,6 +80,21 @@ export async function providersFromEnv(env: Env, deps: ProviderDeps = {}): Promi
       ...optional(env, 'CORDON_OIDC_EMAIL_CLAIM', 'emailClaim'),
       ...optional(env, 'CORDON_OIDC_FIXED_TENANT', 'fixedTenant'),
       claims: (opt(env, 'CORDON_OIDC_CLAIMS') ?? '').split(',').map((c) => c.trim()).filter(Boolean),
+    });
+  // CORDON_BROKER_ISSUER: also accept the tokens Cordon's OAuth broker issues for the proxy (MCP clients
+  // signed in per employee). Its tokens always carry tid, roles and email.
+  const brokerIssuer = opt(env, 'CORDON_BROKER_ISSUER')?.replace(/\/$/, '');
+  const identity: IdentityProvider = brokerIssuer === undefined || kinds.identity !== 'oidc'
+    ? companyIdentity
+    : createIssuerRouter({
+      [need(env, 'CORDON_OIDC_ISSUER', 'when CORDON_IDENTITY_PROVIDER=oidc')]: companyIdentity,
+      [brokerIssuer]: createOidcIdentity({
+        issuer: brokerIssuer,
+        jwksUrl: opt(env, 'CORDON_BROKER_JWKS_URL') ?? `${brokerIssuer}/jwks`,
+        audience: opt(env, 'CORDON_BROKER_AUDIENCE') ?? need(env, 'CORDON_OIDC_AUDIENCE', 'when CORDON_IDENTITY_PROVIDER=oidc'),
+        algorithms: ['EdDSA'],
+        claims: (opt(env, 'CORDON_OIDC_CLAIMS') ?? '').split(',').map((c) => c.trim()).filter(Boolean),
+      }),
     });
 
   // With a real IdP and the demo policy, the demo's role → permission map decides from the token's roles.

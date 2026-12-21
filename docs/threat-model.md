@@ -21,8 +21,10 @@ session, plus anyone who can read or write Cordon's own storage.
 | Signing key leaked or due for rotation | Keys carry an id; instances accept a list of public keys, so a key is replaced with no downtime (`docs/operations.md`). |
 | Snapshots of what users saw kept too long or read from the database | Payloads sit beside the chain by hash: purge after `CORDON_SNAPSHOT_RETENTION_DAYS` without breaking verification, or encrypt them with `CORDON_SNAPSHOT_KEYS` (AES-256-GCM, bound to the hash). |
 | Tokens or personal data in logs | Log lines carry only the method, route and status; authorization, cookies and signatures are redacted, no query strings, bodies or client addresses. |
+| Malicious MCP client registers itself and rides on a person's company sign-in | Cordon's own consent screen names the client before the company IdP; redirect URIs must be https or loopback (optionally an allowlist); PKCE S256 required; codes single-use, 60 s. |
+| MCP client's token replayed against the proxy, or a stolen refresh token | Tokens are audience-bound (MCP server only); the server exchanges, never forwards; refresh tokens rotate and a replay ends the sign-in. |
 | Forged policy webhook or flag answer | Calls to company services are signed (HMAC `x-cordon-signature`) or carry a bearer token; answers must be 200, JSON and under 64 KB, and redirects are refused. |
 
 Not covered yet: rate limits shared across instances (each instance counts on its own, so the
 effective limit grows with the number of replicas), per-tenant quotas, signing keys held in a KMS or
-HSM, per-employee OAuth for MCP clients, and an independent security review.
+HSM, a shared store for the OAuth broker (one replica today), and an independent security review.

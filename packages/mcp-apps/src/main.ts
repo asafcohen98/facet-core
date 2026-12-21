@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadManifest } from '@facet/manifest';
 import { PayloadCache, httpProxyClient } from './mcp';
+import { createMcpOAuth } from './oauth';
 import { buildServer } from './server';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
@@ -15,8 +16,30 @@ const CONFIG_SLOT = '<!--facet-widget-config-->';
 // The widget id is from the manifest (a validated key), so it is safe inside the JSON script element.
 const appHtml = (widget: string) => template.replace(CONFIG_SLOT, () => `<script type="application/json" id="facet-widget-config">${JSON.stringify({ widget })}</script>`);
 
+// CORDON_MCP_RESOURCE (this endpoint's public URL) turns on per-employee sign-in through Cordon's OAuth
+// broker (CORDON_MCP_AUTH_ISSUER), with this server's exchange client (CORDON_MCP_CLIENT_ID / _SECRET) and
+// the proxy's audience (CORDON_MCP_PROXY_AUDIENCE).
+const resource = process.env.CORDON_MCP_RESOURCE;
+const required = (k: string) => {
+  const v = process.env[k];
+  if (v === undefined || v === '') throw new Error(`${k} is required when CORDON_MCP_RESOURCE is set`);
+  return v;
+};
+const oauth = resource === undefined || resource === '' ? undefined : createMcpOAuth({
+  resource,
+  issuer: required('CORDON_MCP_AUTH_ISSUER'),
+  ...(process.env.CORDON_MCP_AUTH_INTERNAL_URL === undefined ? {} : {
+    // The broker as this server reaches it (inside the cluster), when that differs from its public issuer URL.
+    jwksUrl: `${process.env.CORDON_MCP_AUTH_INTERNAL_URL}/jwks`, tokenUrl: `${process.env.CORDON_MCP_AUTH_INTERNAL_URL}/token`,
+  }),
+  clientId: required('CORDON_MCP_CLIENT_ID'),
+  clientSecret: required('CORDON_MCP_CLIENT_SECRET'),
+  proxyAudience: required('CORDON_MCP_PROXY_AUDIENCE'),
+});
+
 const app = buildServer({ logger: true }, {
   deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache: new PayloadCache(), appHtml },
   allowedOrigins: env('FACET_MCP_ALLOWED_ORIGINS', 'http://127.0.0.1:5177,http://localhost:5177').split(','),
+  ...(oauth === undefined ? {} : { oauth }),
 });
 await app.listen({ host: env('MCP_HOST', '127.0.0.1'), port: Number(env('MCP_PORT', '4100')) });

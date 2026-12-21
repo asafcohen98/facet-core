@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Cordon's images, one Dockerfile with three targets:
+# Cordon's images, one Dockerfile with four targets:
 #   docker build --target proxy   -t cordon-proxy .
 #   docker build --target mcp     -t cordon-mcp .
+#   docker build --target broker  -t cordon-broker .
 #   docker build --target console -t cordon-console --build-arg VITE_FACET_PROXY_URL=https://cordon.example .
 # Every image runs as a non-root user and needs nothing written outside /tmp and /app/.facet.
 
@@ -38,6 +39,19 @@ USER node
 EXPOSE 4100
 HEALTHCHECK --interval=15s --timeout=3s CMD node -e "fetch('http://127.0.0.1:4100/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["/app/packages/mcp-apps/node_modules/.bin/tsx", "/app/packages/mcp-apps/src/main.ts"]
+
+# ---------- the OAuth broker: per-employee sign-in for MCP clients ----------
+FROM base AS broker-build
+RUN pnpm install --frozen-lockfile --filter "@facet/oauth-broker..."
+
+FROM node:22-bookworm-slim AS broker
+ENV NODE_ENV=production CORDON_BROKER_HOST=0.0.0.0 CORDON_BROKER_PORT=4400
+WORKDIR /app
+COPY --from=broker-build --chown=root:root /app /app
+USER node
+EXPOSE 4400
+HEALTHCHECK --interval=15s --timeout=3s CMD node -e "fetch('http://127.0.0.1:4400/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["/app/packages/oauth-broker/node_modules/.bin/tsx", "/app/packages/oauth-broker/src/main.ts"]
 
 # ---------- the console (static files) ----------
 FROM base AS console-build

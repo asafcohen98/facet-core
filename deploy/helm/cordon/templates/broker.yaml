@@ -1,0 +1,51 @@
+{{- if .Values.broker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cordon.name" . }}-broker
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: broker
+spec:
+  replicas: {{ .Values.broker.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: broker }
+  template:
+    metadata:
+      labels: {{- include "cordon.labels" . | nindent 8 }}
+        app.kubernetes.io/component: broker
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: broker
+          image: "{{ .Values.image.registry }}/cordon-broker:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 4400 }]
+          env:
+            - { name: CORDON_BROKER_SIGNING_KEY, value: /keys/broker }
+            {{- range $k, $v := .Values.broker.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          envFrom: [{ secretRef: { name: {{ .Values.broker.existingSecret }} } }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
+          resources: {{- toYaml .Values.broker.resources | nindent 12 }}
+          securityContext: {{- include "cordon.securityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: keys, mountPath: /keys, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: keys
+          secret: { secretName: {{ .Values.broker.signingKeySecret }}, defaultMode: 0440 }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cordon.name" . }}-broker
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: broker }
+  ports: [{ name: http, port: 80, targetPort: http }]
+{{- end }}

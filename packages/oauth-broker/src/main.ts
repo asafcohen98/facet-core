@@ -1,0 +1,47 @@
+// Runs Cordon's OAuth broker. Settings (see docs/mcp-sign-in.md):
+//   CORDON_BROKER_ISSUER          its public URL (https in production)
+//   CORDON_BROKER_RESOURCES       the MCP server URL(s) tokens are for, comma-separated
+//   CORDON_BROKER_UPSTREAM_ISSUER, _CLIENT_ID, _CLIENT_SECRET, _SCOPE: Cordon's confidential client at the company IdP
+//   CORDON_BROKER_TENANT_CLAIM, _ROLES_CLAIM, _EMAIL_CLAIM, _NAME_CLAIM, _FIXED_TENANT: how to read the IdP's ID token
+//   CORDON_BROKER_EXCHANGE_CLIENT_ID, _SECRET, _AUDIENCE: the MCP server's client for token exchange, and the proxy's audience
+//   CORDON_BROKER_SIGNING_KEY     path (without .pem) of its Ed25519 key; created when unset
+//   CORDON_BROKER_REDIRECT_HOSTS  optional allowlist of client redirect hosts (e.g. claude.ai,chatgpt.com)
+//   CORDON_BROKER_HOST, CORDON_BROKER_PORT (default 127.0.0.1:4400)
+import { buildBroker } from './broker';
+import { brokerKeyFromFile } from './keys';
+
+const env = process.env;
+const need = (k: string): string => {
+  const v = env[k]?.trim();
+  if (v === undefined || v === '') throw new Error(`${k} is required`);
+  return v;
+};
+const opt = (k: string) => (env[k]?.trim() === '' ? undefined : env[k]?.trim());
+const list = (k: string) => (opt(k) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const optional = <K extends string>(k: string, key: K): { [P in K]?: string } => {
+  const v = opt(k);
+  return (v === undefined ? {} : { [key]: v }) as { [P in K]?: string };
+};
+
+const app = await buildBroker({
+  issuer: need('CORDON_BROKER_ISSUER'),
+  resources: list('CORDON_BROKER_RESOURCES'),
+  upstream: {
+    issuer: need('CORDON_BROKER_UPSTREAM_ISSUER'),
+    clientId: need('CORDON_BROKER_UPSTREAM_CLIENT_ID'),
+    clientSecret: need('CORDON_BROKER_UPSTREAM_CLIENT_SECRET'),
+    ...optional('CORDON_BROKER_UPSTREAM_SCOPE', 'scope'),
+    ...optional('CORDON_BROKER_TENANT_CLAIM', 'tenantClaim'),
+    ...optional('CORDON_BROKER_ROLES_CLAIM', 'rolesClaim'),
+    ...optional('CORDON_BROKER_EMAIL_CLAIM', 'emailClaim'),
+    ...optional('CORDON_BROKER_NAME_CLAIM', 'nameClaim'),
+    ...optional('CORDON_BROKER_FIXED_TENANT', 'fixedTenant'),
+  },
+  exchange: [{ clientId: need('CORDON_BROKER_EXCHANGE_CLIENT_ID'), clientSecret: need('CORDON_BROKER_EXCHANGE_SECRET'), audience: need('CORDON_BROKER_EXCHANGE_AUDIENCE') }],
+  key: await brokerKeyFromFile(opt('CORDON_BROKER_SIGNING_KEY') ?? '.facet/broker-signing', { create: opt('CORDON_BROKER_SIGNING_KEY') === undefined }),
+  redirectHosts: list('CORDON_BROKER_REDIRECT_HOSTS'),
+  logger: true,
+});
+if (list('CORDON_BROKER_RESOURCES').length === 0) throw new Error('CORDON_BROKER_RESOURCES is required');
+if (need('CORDON_BROKER_EXCHANGE_SECRET').length < 32) throw new Error('CORDON_BROKER_EXCHANGE_SECRET must be at least 32 characters');
+await app.listen({ host: opt('CORDON_BROKER_HOST') ?? '127.0.0.1', port: Number(opt('CORDON_BROKER_PORT') ?? 4400) });

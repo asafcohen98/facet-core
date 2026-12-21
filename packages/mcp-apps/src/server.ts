@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { createFacetMcpServer, type FacetMcpDeps } from './mcp';
+import type { McpOAuth } from './oauth';
 
 export const API_SECURITY_HEADERS = {
   'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
@@ -22,6 +23,12 @@ export interface McpEndpointOptions {
   readonly deps: FacetMcpDeps;
   /** Browser origins allowed to call /mcp (web hosts). Requests without an Origin header are not browsers. */
   readonly allowedOrigins: readonly string[];
+  /**
+   * Per-employee sign-in for MCP clients through Cordon's authorization server. Absent: the bearer
+   * token is the person's own token from the company's IdP, passed to the proxy as is (the embedded and
+   * reference-host setups).
+   */
+  readonly oauth?: McpOAuth;
 }
 
 /** `Authorization: Bearer <token>` → token. The token is the person's own, from the company's IdP. */
@@ -75,6 +82,14 @@ export function buildServer(opts: FastifyServerOptions = {}, mcp?: McpEndpointOp
     if (mcp === undefined) return;
 
     const allowed = new Set(mcp.allowedOrigins);
+    const oauth = mcp.oauth;
+    if (oauth !== undefined) {
+      // Protected-resource metadata (RFC 9728): where MCP clients learn which authorization server to use.
+      const meta = async (_req: FastifyRequest, reply: FastifyReply) => reply.header('access-control-allow-origin', '*').send(oauth.metadata);
+      const path = new URL(oauth.metadataUrl).pathname;
+      instance.get(path, meta);
+      if (path !== '/.well-known/oauth-protected-resource') instance.get('/.well-known/oauth-protected-resource', meta);
+    }
     await instance.register(cors, {
       origin: (origin, cb) => cb(null, origin !== undefined && allowed.has(origin)),
       methods: ['GET', 'POST', 'DELETE'],
@@ -95,9 +110,17 @@ export function buildServer(opts: FastifyServerOptions = {}, mcp?: McpEndpointOp
       // DNS-rebinding and cross-site protection: a browser may call only from an allowed origin.
       if (origin !== undefined && !allowed.has(origin)) return reply.code(403).send({ error: 'origin_not_allowed' });
       // The proxy verifies the token on every render and action (the company's IdP decides who this is).
-      const token = bearer(req.headers.authorization);
-      if (token === undefined) {
-        return reply.code(401).header('www-authenticate', 'Bearer realm="facet-mcp"').send({ error: 'unauthenticated' });
+      const given = bearer(req.headers.authorization);
+      const challenge = (error?: string) => oauth === undefined
+        ? 'Bearer realm="facet-mcp"'
+        : `Bearer resource_metadata="${oauth.metadataUrl}", scope="cordon"${error === undefined ? '' : `, error="${error}"`}`;
+      if (given === undefined) return reply.code(401).header('www-authenticate', challenge()).send({ error: 'unauthenticated' });
+      let token = given;
+      if (oauth !== undefined) {
+        // Only tokens Cordon issued for this server are accepted, and they never go further than here.
+        const forProxy = await oauth.proxyTokenFor(given);
+        if (forProxy === undefined) return reply.code(401).header('www-authenticate', challenge('invalid_token')).send({ error: 'invalid_token' });
+        token = forProxy;
       }
       const authInfo: AuthInfo = { token, clientId: 'mcp-host', scopes: [] };
       const res = await handler.fetch(toWebRequest(req), { authInfo, ...(req.body === undefined ? {} : { parsedBody: req.body }) });

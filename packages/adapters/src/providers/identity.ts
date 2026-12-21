@@ -1,5 +1,5 @@
 // Identity providers: the demo company's mocked IdP, and OIDC / JWT against the company's JWKS.
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from 'jose';
 import { readClaim } from '../oidc';
 import { AuthError, type AuthAdapter } from '../types';
 import type { IdentityProvider, VerifiedIdentity } from './types';
@@ -62,6 +62,27 @@ export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
       }
       const id: VerifiedIdentity = { sub: String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims, ...(typeof email === 'string' ? { email } : {}) };
       return id;
+    },
+  };
+}
+
+/**
+ * Several issuers, each with its own verifier, chosen by the token's `iss` (read before verifying, only
+ * to pick the verifier, which then checks everything). Used when the proxy accepts both the company
+ * IdP's tokens and the tokens Cordon's OAuth broker issues to MCP clients.
+ */
+export function createIssuerRouter(byIssuer: Readonly<Record<string, IdentityProvider>>): IdentityProvider {
+  return {
+    async verify(token) {
+      let iss: unknown;
+      try {
+        iss = decodeJwt(token).iss;
+      } catch {
+        throw new AuthError('the token is not a JWT');
+      }
+      const provider = typeof iss === 'string' && Object.hasOwn(byIssuer, iss) ? byIssuer[iss] : undefined;
+      if (provider === undefined) throw new AuthError('the token is not from a trusted issuer');
+      return provider.verify(token);
     },
   };
 }

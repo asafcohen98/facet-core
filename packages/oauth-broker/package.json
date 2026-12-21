@@ -1,0 +1,22 @@
+{
+  "name": "@facet/oauth-broker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cordon's OAuth authorization server for MCP clients: dynamic client registration, PKCE, consent, sign-in through the company's IdP, and token exchange for the proxy",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/formbody": "9.0.2",
+    "fastify": "5.12.10",
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "tsx": "4.23.16"
+  }
+}

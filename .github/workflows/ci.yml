@@ -76,6 +76,7 @@ jobs:
         run: |
           docker build --target proxy -t cordon-proxy:ci .
           docker build --target mcp -t cordon-mcp:ci .
+          docker build --target broker -t cordon-broker:ci .
           docker build --target console -t cordon-console:ci --build-arg VITE_FACET_PROXY_URL=https://cordon.example --build-arg VITE_CORDON_OIDC_ISSUER=https://idp.example --build-arg VITE_CORDON_OIDC_CLIENT_ID=cordon-console .
       - name: The proxy image starts as a non-root user and serves its health check and JWKS
         run: |
@@ -87,8 +88,8 @@ jobs:
       - name: Helm chart lints and renders
         run: |
           docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" lint /charts/cordon
-          docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" template t /charts/cordon --set signingKey.alsoAccept[0]=old.pub.pem > rendered.yaml
-          grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml && grep -q 'fsGroup: 1000' rendered.yaml
+          docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" template t /charts/cordon --set signingKey.alsoAccept[0]=old.pub.pem --set broker.enabled=true > rendered.yaml
+          grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml && grep -q 'fsGroup: 1000' rendered.yaml && grep -q 'cordon-broker:' rendered.yaml
 
   semgrep:
     runs-on: ubuntu-latest

@@ -281,6 +281,9 @@ importers:
       fastify:
         specifier: 5.12.10
         version: 5.12.10
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -291,9 +294,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@facet-app/test-idp':
+        specifier: workspace:*
+        version: link:../../apps/test-idp
       '@facet/adapters':
         specifier: workspace:*
         version: link:../adapters
+      '@facet/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@facet/oauth-broker':
+        specifier: workspace:*
+        version: link:../oauth-broker
       '@facet/proxy':
         specifier: workspace:*
         version: link:../proxy
@@ -318,6 +330,22 @@ importers:
       vite:
         specifier: 8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
+
+  packages/oauth-broker:
+    dependencies:
+      '@fastify/formbody':
+        specifier: 9.0.2
+        version: 9.0.2
+      fastify:
+        specifier: 5.12.10
+        version: 5.12.10
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
+    devDependencies:
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
 
   packages/proxy:
     dependencies:
@@ -699,6 +727,9 @@ packages:
 
   '@fastify/fast-json-stringify-compiler@5.2.0':
     resolution: {integrity: sha512-LPTVA0w4oPITWHAvox9NgI1rDSrjUnjxX6QN5MCb9FY+HqvDsUmgLucbj9eQakqC8lYwO7UgkDPHEQLJNl9vtg==}
+
+  '@fastify/formbody@9.0.2':
+    resolution: {integrity: sha512-VJdbcbFlsp7xTAY5/Qrc8SZPyuke0YymWCe11INALPTQfRh2+0y1lnaosJwWIN7GtFfcBa+RBo4VnhxjW2kDNQ==}
 
   '@fastify/forwarded@3.1.2':
     resolution: {integrity: sha512-89WiRG+hW3VQSfCwg4Hb8b43PeyEX15K5+lEfsZ4EUth/FyOjS/lv8HsVuswUNXWiSnxMGNouE/fq/0w3VumHQ==}
@@ -2867,6 +2898,11 @@ snapshots:
   '@fastify/fast-json-stringify-compiler@5.2.0':
     dependencies:
       fast-json-stringify: 7.4.2
+
+  '@fastify/formbody@9.0.2':
+    dependencies:
+      fast-querystring: 1.1.2
+      fastify-plugin: 6.0.1
 
   '@fastify/forwarded@3.1.2': {}
 

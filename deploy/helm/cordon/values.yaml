@@ -41,6 +41,21 @@ mcp:
     requests: { cpu: 100m, memory: 192Mi }
     limits: { memory: 384Mi }
 
+# Per-employee sign-in for MCP clients (Claude, ChatGPT…): Cordon's OAuth broker. See docs/mcp-sign-in.md.
+broker:
+  enabled: false
+  replicas: 1   # keeps sign-ins in progress in memory: one replica until a shared store is added
+  # Plain settings: CORDON_BROKER_ISSUER, CORDON_BROKER_RESOURCES, CORDON_BROKER_UPSTREAM_ISSUER, _CLIENT_ID,
+  # CORDON_BROKER_EXCHANGE_CLIENT_ID, CORDON_BROKER_EXCHANGE_AUDIENCE, CORDON_BROKER_REDIRECT_HOSTS…
+  env: {}
+  # A Secret with CORDON_BROKER_UPSTREAM_CLIENT_SECRET and CORDON_BROKER_EXCHANGE_SECRET.
+  existingSecret: cordon-broker
+  # A Secret holding broker.pem and broker.pub.pem (its Ed25519 signing key).
+  signingKeySecret: cordon-broker-key
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
 # A Secret holding signing.pem and signing.pub.pem (pnpm keys:new). During a rotation, list the other
 # public key files to accept in alsoAccept (keys of the same Secret).
 signingKey:
