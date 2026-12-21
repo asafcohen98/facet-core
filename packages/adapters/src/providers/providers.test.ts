@@ -177,6 +177,25 @@ describe('cache: Render Gate may use it, Action Gate never does', () => {
     expect(policyCalls).toBe(3);
     expect(flagCalls).toBe(1);
   });
+
+  it('never caches a denial that only says the policy service did not answer', async () => {
+    let up = false;
+    let calls = 0;
+    const policy: PolicyProvider = {
+      authorize: async () => {
+        calls++;
+        return up ? { allow: true } : { allow: false, reason: 'The policy service is not answering, so this is denied.', ruleCode: 'policy-unavailable' };
+      },
+    };
+    const flags: FlagProvider = { evaluate: async () => true };
+    const identity: IdentityProvider = { verify: async () => ({ sub: 'sam', tenantId: 'northwind', roles: ['support'], claims: {} }) };
+    const { auth } = fromProviders({ identity, policy, flags, renderCacheTtlMs: 15_000, clock: () => 0 });
+    const p = await auth.verify('t');
+    expect((await auth.check(p, 'refunds:create')).allow).toBe(false); // a cold start: denied, fail-closed
+    up = true;
+    expect(await auth.check(p, 'refunds:create')).toEqual({ allow: true }); // the next screen asks again
+    expect(calls).toBe(2);
+  });
 });
 
 describe('agentOf: a delegated token names the agent acting for the person', () => {

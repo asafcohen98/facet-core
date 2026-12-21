@@ -66,7 +66,9 @@ export function fromProviders(o: ComposeOptions): { auth: AuthAdapter; flags: Fl
         action: permission,
         ...(resource === undefined ? {} : { resource }),
       }, { bypassCache: live }).catch((): PolicyDecision => ({ allow: false, reason: 'The policy service is not answering, so this is denied.', ruleCode: 'policy-unavailable' }));
-      decisions.set(k, d);
+      // A denial only because the service did not answer (or answered nonsense) is not its decision:
+      // deny now, fail-closed, but ask again next time rather than keep a cold start for the whole TTL.
+      if (d.ruleCode !== 'policy-unavailable' && d.ruleCode !== 'policy-malformed') decisions.set(k, d);
       return d;
     },
   };
