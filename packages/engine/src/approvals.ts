@@ -30,6 +30,8 @@ export interface Approval extends ApprovalRequest {
   readonly decidedBy?: { readonly userId: string; readonly roles: readonly string[] };
   readonly decidedAt?: string;
   readonly signature?: string;
+  /** The key that signed the decision (rotation). Absent on records signed before rotation existed. */
+  readonly signatureKid?: string;
   readonly result?: { readonly status: number; readonly ok: boolean };
 }
 
@@ -49,7 +51,9 @@ export async function signApproval(keys: SigningKeys, id: string, hash: string, 
 export async function verifyApproval(keys: SigningKeys, a: Approval): Promise<boolean> {
   if (a.status !== 'approved' || a.signature === undefined || a.decidedBy === undefined || a.decidedAt === undefined) return false;
   if (requestHash(a) !== a.requestHash) return false;
-  return webcrypto.subtle.verify('Ed25519', keys.publicKey, Buffer.from(a.signature, 'base64url'), signedBytes(a.id, a.requestHash, a.decidedBy.userId, a.decidedAt));
+  const key = keys.verifiers.get(a.signatureKid ?? keys.kid);
+  if (key === undefined) return false;
+  return webcrypto.subtle.verify('Ed25519', key, Buffer.from(a.signature, 'base64url'), signedBytes(a.id, a.requestHash, a.decidedBy.userId, a.decidedAt));
 }
 
 export type ApproveCheck = { readonly ok: true } | { readonly ok: false; readonly rule: string; readonly reason: string };

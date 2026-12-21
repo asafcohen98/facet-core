@@ -44,6 +44,8 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
   });
 
   app.get('/healthz', async () => ({ status: 'ok', service: 'facet-proxy' }));
+  // The public keys capabilities and approvals are signed with, for anyone who wants to check them.
+  app.get('/.well-known/jwks.json', async () => o.engine.jwks());
   app.get('/readyz', async () => ({ status: 'ready' }));
 
   // ---------- Render Gate ----------

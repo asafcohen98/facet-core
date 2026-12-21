@@ -43,7 +43,11 @@ const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 &
 export async function verifyCapability(keys: SigningKeys, token: string, now: number): Promise<Capability> {
   if (typeof token !== 'string' || token.length === 0 || token.length > 4096) throw new CapabilityError('invalid', 'No valid capability.');
   try {
-    const { payload } = await jwtVerify(token, keys.publicKey, {
+    const { payload } = await jwtVerify(token, (header) => {
+      const key = header.kid === undefined ? undefined : keys.verifiers.get(header.kid);
+      if (key === undefined) throw new CapabilityError('invalid', 'No valid capability.');
+      return key;
+    }, {
       algorithms: [SIGNING_ALG], issuer: ISSUER, audience: AUDIENCE, typ: TYP,
       requiredClaims: ['sub', 'jti', 'iat', 'exp'], currentDate: new Date(now), clockTolerance: 2, maxTokenAge: CAPABILITY_TTL_SECONDS + 2,
     });

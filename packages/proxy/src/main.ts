@@ -69,7 +69,12 @@ async function build() {
       auth,
       flags,
       backend,
-      keys: await signingKeysFromFile(env('FACET_SIGNING_KEY', join(root, '.facet/signing')), { create: true }),
+      // CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
+      // accepts during a rotation (see docs/operations.md).
+      keys: await signingKeysFromFile(process.env.CORDON_SIGNING_KEY ?? env('FACET_SIGNING_KEY', join(root, '.facet/signing')), {
+        create: process.env.CORDON_SIGNING_KEY === undefined,
+        alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
+      }),
       store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,

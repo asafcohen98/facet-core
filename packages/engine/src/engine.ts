@@ -92,6 +92,8 @@ export interface Engine {
   onChange(listener: (e: ChangeEvent) => void): () => void;
   /** The hash of the manifest in force (of its text), when known. */
   manifestHash(): string | undefined;
+  /** The public keys this instance signs and verifies with. */
+  jwks(): { readonly keys: readonly unknown[] };
   /**
    * Takes on a manifest already recorded elsewhere (its snapshot), without writing to the audit log:
    * at start-up, and when another instance applied it.
@@ -508,7 +510,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (stillBlocked !== undefined && !isDelegate(stillBlocked)) return refuse(ruleRef(a.widget, a.action, stillBlocked.id), stillBlocked.reason);
 
     const decidedAt = iso();
-    const approved: Approval = { ...a, status: 'approved', decidedBy: actor, decidedAt, signature: await signApproval(d.keys, a.id, a.requestHash, principal.userId, decidedAt) };
+    const approved: Approval = { ...a, status: 'approved', decidedBy: actor, decidedAt, signature: await signApproval(d.keys, a.id, a.requestHash, principal.userId, decidedAt), signatureKid: d.keys.kid };
     if (!(await d.store.updateApproval(a.tenantId, a.id, 'pending', approved))) return refuse('approval:not-pending', 'Someone else decided first.', 409);
     if (!(await verifyApproval(d.keys, approved))) return refuse('approval:tampered', 'The request changed after it was made.');
     await audit({ ...base, outcome: 'approved', rule: a.rule, context: contextJson(ctx, { approvalId: a.id }) });
@@ -545,6 +547,7 @@ export function createEngine(d: EngineDeps): Engine {
       return () => changeListeners.delete(listener);
     },
     manifestHash: () => manifestHash,
+    jwks: () => d.keys.jwks,
     adoptManifest: (hash) => queueLoad(hash),
   };
 

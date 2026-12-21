@@ -23,7 +23,8 @@
     "security:semgrep-test": "semgrep --test .semgrep/rules",
     "start:servers": "pnpm --parallel --filter @facet/proxy --filter @facet/mcp-apps --filter @facet-app/billing-api run start",
     "security:dast": "bash scripts/dast-baseline.sh",
-    "manifest:check": "tsx packages/manifest/src/cli.ts config/manifest.billing.yaml apps/billing-api/openapi.yaml"
+    "manifest:check": "tsx packages/manifest/src/cli.ts config/manifest.billing.yaml apps/billing-api/openapi.yaml",
+    "keys:new": "tsx packages/engine/src/new-key.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
