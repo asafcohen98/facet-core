@@ -26,7 +26,8 @@ if [ -n "${IDP_URL:-}" ] && [ -n "${SSO_PROXY_URL:-}" ] && [ -n "${ADMIN_URL:-}"
     CORDON_IDENTITY_PROVIDER=oidc CORDON_OIDC_ISSUER="$IDP_URL" CORDON_OIDC_JWKS_URL=http://127.0.0.1:5190/jwks CORDON_OIDC_AUDIENCE=cordon \
     nohup pnpm --filter @facet/proxy start >"$LOGS/sso-proxy.log" 2>&1 &
   (cd apps/console && VITE_FACET_PROXY_URL="$SSO_PROXY_URL" VITE_CORDON_OIDC_ISSUER="$IDP_URL" VITE_CORDON_OIDC_CLIENT_ID=cordon-console pnpm exec vite build --outDir dist-sso >"$LOGS/admin-build.log" 2>&1)
-  (cd apps/console && FACET_ALLOWED_HOSTS=.vercel.run nohup pnpm exec vite preview --host 0.0.0.0 --port 5181 --strictPort --outDir dist-sso >"$LOGS/admin.log" 2>&1 &)
+  # A second `vite preview` in the same project is refused (Vite's command lock), so serve the static build directly.
+  (cd apps/console/dist-sso && nohup python3 -m http.server 5181 --bind 0.0.0.0 >"$LOGS/admin.log" 2>&1 &)
   echo "admin console: $ADMIN_URL"
 fi
 echo "console: $CONSOLE_URL"
