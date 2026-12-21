@@ -46,7 +46,17 @@ async function readCapped(res: Response, max: number): Promise<string> {
 
 export function buildPath(template: string, params: Readonly<Record<string, unknown>>): { path: string; used: Set<string> } {
   const used = new Set<string>();
+  // Cordon passes a record's id as `id`. An API that names it otherwise (`{alertId}`, `{invoice_id}`) gets
+  // it in the one path parameter left unfilled, so its own OpenAPI file works as it is.
+  const names = [...template.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1] ?? '');
+  const unfilled = names.filter((n) => typeof params[n] !== 'string' && typeof params[n] !== 'number');
+  const idFor = unfilled.length === 1 && !names.includes('id') && (typeof params.id === 'string' || typeof params.id === 'number') ? unfilled[0] : undefined;
   const path = template.replace(/\{([A-Za-z0-9_]+)\}/g, (_m, name: string) => {
+    if (name === idFor) {
+      used.add('id');
+      used.add(name);
+      return encodeURIComponent(String(params.id));
+    }
     const v = params[name];
     if (typeof v !== 'string' && typeof v !== 'number') throw new BackendError('bad_response', `missing path parameter ${name}`);
     used.add(name);

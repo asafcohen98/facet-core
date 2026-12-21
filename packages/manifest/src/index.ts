@@ -290,3 +290,4 @@ export function manifestOps(m: Manifest): string[] {
   }
   return [...ops].sort();
 }
+export * from './generate';

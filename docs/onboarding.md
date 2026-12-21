@@ -38,12 +38,32 @@ CORDON_OIDC_ROLES_CLAIM=roles
 
 Each of your customers is a tenant in Cordon: its own activity log, flags, budgets and rules.
 
-## 3. One screen and one action (2 hours)
+## 3. Your screens and actions (30 minutes)
 
-Describe one widget in `config/manifest.yaml`, from your OpenAPI operations: the fields (and which
-roles see them clearly), the fields an AI model may read (`toModel: true`; everything else stays out of
-the model), one action with its rules, and what AI agents may do with it (`agents: allow | approval |
-never`). The check in step 1 tells you if the manifest names anything your OpenAPI file lacks.
+Start from your OpenAPI file instead of a blank page:
+
+```bash
+pnpm manifest:generate /path/to/your-openapi.yaml --out config/manifest.yaml
+```
+
+The draft has one widget for each kind of record your API lists or reads, its fields, and the actions
+your API takes on one record, including any endpoint that answers allow, approval or block before an
+action. It runs as it is, and safely: fields that look sensitive (email, phone, card, notes, IP
+addresses) are masked or hidden, only fields that name a record (title, status, number) reach the AI
+model, each widget and action needs its own permission, and every action through an AI agent waits for
+a person's approval (a delete is never offered to agents). It also passes the contract check against the
+same file.
+
+The command lists what only you can decide, usually a dozen lines:
+
+- the permission names your API already checks, in place of the drafted `alerts:read` or
+  `invoices:create_refund` (until you rename them, no button shows);
+- your role names, in place of `admin`, for who sees restricted fields and who approves;
+- limits and approval amounts on money fields;
+- which actions agents may take without an approval.
+
+It also lists what it left out, such as an action whose body is not a simple form, so you can add it by
+hand.
 
 ## 4. Your API trusts Cordon, call by call (1 hour)
 

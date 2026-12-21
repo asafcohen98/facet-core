@@ -24,6 +24,7 @@
     "start:servers": "pnpm --parallel --filter @facet/proxy --filter @facet/mcp-apps --filter @facet-app/billing-api run start",
     "security:dast": "bash scripts/dast-baseline.sh",
     "manifest:check": "tsx packages/manifest/src/cli.ts config/manifest.billing.yaml apps/billing-api/openapi.yaml",
+    "manifest:generate": "tsx packages/manifest/src/generate-cli.ts",
     "keys:new": "tsx packages/engine/src/new-key.ts"
   },
   "devDependencies": {
