@@ -3,6 +3,7 @@
 // own tenant unless they hold the all-tenants permission. Opening what a person saw is itself written
 // to that tenant's log, because it shows customer data to someone new.
 import type { AuthAdapter, Principal } from '@facet/adapters';
+import { isDelegate, type Manifest } from '@facet/manifest';
 import { AuthError } from '@facet/adapters';
 import { verifyChain, type AuditEntry, type ChainVerdict } from './audit';
 import { GOVERNANCE_CHAIN, PERMISSION_APPROVE, PERMISSION_PROPOSE, type GovernanceResult } from './governance';
@@ -30,11 +31,79 @@ export interface AuditPage {
   readonly verify: ChainVerdict;
 }
 
+/** One part of the company's stack that Cordon depends on, and a cheap way to see that it answers. */
+export interface HealthCheck {
+  readonly id: string;
+  readonly name: string;
+  /** What is configured, in a few words ("OIDC", "Postgres"). */
+  readonly kind: string;
+  check(): Promise<{ readonly status: 'ok' | 'down'; readonly detail: string }>;
+}
+export interface ComponentHealth { readonly id: string; readonly name: string; readonly kind: string; readonly status: 'ok' | 'down'; readonly detail: string }
+
+/** Cordon's own time per request (total minus backend), for the last requests this instance served. */
+export interface LatencyBook {
+  record(ms: number): void;
+  summary(): { readonly count: number; readonly p50: number; readonly p95: number } | undefined;
+}
+export function createLatencyBook(size = 1000): LatencyBook {
+  const samples: number[] = [];
+  return {
+    record(ms) {
+      if (!Number.isFinite(ms) || ms < 0) return;
+      samples.push(ms);
+      if (samples.length > size) samples.shift();
+    },
+    summary() {
+      if (samples.length === 0) return undefined;
+      const sorted = [...samples].sort((a, b) => a - b);
+      const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
+      return { count: sorted.length, p50: at(0.5), p95: at(0.95) };
+    },
+  };
+}
+
+/** What a pilot has shown so far for one tenant, from its audit log. */
+export interface PilotOverview {
+  readonly tenant: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly totals: { readonly screens: number; readonly actionsRun: number; readonly blocked: number; readonly approvalsRequested: number; readonly people: number };
+  readonly topBlocks: readonly { readonly rule: string; readonly count: number }[];
+  readonly surfaces: Readonly<Record<string, number>>;
+  readonly latency?: { readonly count: number; readonly p50: number; readonly p95: number };
+  readonly verify: ChainVerdict;
+}
+
+/** The manifest in force, read as who sees which field and what each action needs. */
+export interface PolicyView {
+  readonly manifestHash?: string;
+  readonly roles: readonly string[];
+  readonly widgets: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly fields: readonly { readonly key: string; readonly label: string; readonly roles?: readonly string[]; readonly otherwise: 'mask' | 'hide'; readonly toModel: boolean }[];
+    readonly actions: readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly requires: { readonly permission?: string; readonly flag?: string; readonly roles?: readonly string[] };
+      readonly rules: readonly { readonly id: string; readonly decision: 'allow' | 'approval' | 'block' | 'backend'; readonly reason: string; readonly approvers?: readonly string[] }[];
+      readonly otherwise: 'allow' | 'approval' | 'block';
+    }[];
+  }[];
+}
+
 export interface AdminReads {
   me(token: string): Promise<GovernanceResult<AdminIdentity>>;
   audit(token: string, q?: { readonly tenant?: string; readonly before?: number; readonly limit?: number }): Promise<GovernanceResult<AuditPage>>;
   /** The payload behind one entry of a tenant's log. */
   snapshot(token: string, q: { readonly tenant?: string; readonly seq: number }): Promise<GovernanceResult<{ readonly entry: AuditEntry; readonly payload: unknown; readonly purged: boolean }>>;
+  /** What the pilot has shown so far for a tenant: totals, the rules that blocked most, Cordon's own latency. */
+  overview(token: string, q?: { readonly tenant?: string }): Promise<GovernanceResult<PilotOverview>>;
+  /** Whether each part of the stack Cordon depends on answers right now. */
+  health(token: string): Promise<GovernanceResult<{ readonly components: readonly ComponentHealth[]; readonly checkedAt: string }>>;
+  /** The rules in force, by role. */
+  policy(token: string): Promise<GovernanceResult<PolicyView>>;
 }
 
 export interface AdminReadsDeps {
@@ -43,6 +112,10 @@ export interface AdminReadsDeps {
   /** Tenants an all-tenants admin can pick from. */
   readonly tenants?: () => readonly string[] | Promise<readonly string[]>;
   readonly clock?: () => number;
+  readonly checks?: readonly HealthCheck[];
+  readonly latency?: LatencyBook;
+  readonly manifest?: () => Manifest;
+  readonly manifestHash?: () => string | undefined;
 }
 
 const TENANT = /^[A-Za-z0-9._:@-]{1,128}$/;
@@ -72,7 +145,103 @@ export function createAdminReads(d: AdminReadsDeps): AdminReads {
     return { ok: false, status: 403, reason: tenant === p.tenantId ? `You need ${PERMISSION_AUDIT_READ}.` : `Reading another tenant's log needs ${PERMISSION_AUDIT_READ_ALL}.` };
   };
 
+  /** Any of the admin permissions: enough to see the stack's health and the rules in force. */
+  const anyAdmin = async (token: string): Promise<GovernanceResult<Principal>> => {
+    const p = await principal(token);
+    if (p === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
+    const rights = await Promise.all([PERMISSION_PROPOSE, PERMISSION_APPROVE, PERMISSION_AUDIT_READ, PERMISSION_AUDIT_READ_ALL].map((perm) => allows(p, perm)));
+    return rights.some(Boolean) ? { ok: true, value: p } : { ok: false, status: 403, reason: 'This account has no Cordon admin permissions.' };
+  };
+
   return {
+    async overview(token, q = {}) {
+      const s = await scope(token, q.tenant);
+      if (!s.ok) return s;
+      const all = await d.store.listAudit(s.value.tenant);
+      const people = new Set<string>();
+      const surfaces: Record<string, number> = {};
+      const blocks = new Map<string, number>();
+      let screens = 0;
+      let actionsRun = 0;
+      let blocked = 0;
+      let approvalsRequested = 0;
+      for (const e of all) {
+        if (e.kind === 'render' || e.kind === 'action') people.add(e.actor.userId);
+        if (e.kind === 'render' && e.outcome === 'rendered') {
+          screens += 1;
+          surfaces[e.surface] = (surfaces[e.surface] ?? 0) + 1;
+        }
+        if (e.kind === 'action' && e.outcome === 'executed') actionsRun += 1;
+        if (e.outcome === 'pending_approval') approvalsRequested += 1;
+        if (e.outcome === 'blocked' || e.outcome === 'refused') {
+          blocked += 1;
+          blocks.set(e.rule, (blocks.get(e.rule) ?? 0) + 1);
+        }
+      }
+      const latency = d.latency?.summary();
+      const first = all[0];
+      const last = all.at(-1);
+      return {
+        ok: true,
+        value: {
+          tenant: s.value.tenant,
+          ...(first === undefined ? {} : { from: first.at }),
+          ...(last === undefined ? {} : { to: last.at }),
+          totals: { screens, actionsRun, blocked, approvalsRequested, people: people.size },
+          topBlocks: [...blocks].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([rule, count]) => ({ rule, count })),
+          surfaces,
+          ...(latency === undefined ? {} : { latency }),
+          verify: verifyChain(all, s.value.tenant),
+        },
+      };
+    },
+
+    async health(token) {
+      const a = await anyAdmin(token);
+      if (!a.ok) return a;
+      const components = await Promise.all((d.checks ?? []).map(async (c): Promise<ComponentHealth> => {
+        try {
+          const r = await Promise.race([c.check(), new Promise<{ status: 'down'; detail: string }>((res) => setTimeout(() => res({ status: 'down', detail: 'No answer within 3 seconds.' }), 3000).unref?.())]);
+          return { id: c.id, name: c.name, kind: c.kind, ...r };
+        } catch (e) {
+          return { id: c.id, name: c.name, kind: c.kind, status: 'down', detail: e instanceof Error ? e.message.slice(0, 200) : 'The check failed.' };
+        }
+      }));
+      return { ok: true, value: { components, checkedAt: new Date(now()).toISOString() } };
+    },
+
+    async policy(token) {
+      const a = await anyAdmin(token);
+      if (!a.ok) return a;
+      const m = d.manifest?.();
+      if (m === undefined) return { ok: false, status: 404, reason: 'No manifest is loaded.' };
+      const roles = new Set<string>();
+      const widgets = Object.entries(m.widgets).map(([id, w]) => {
+        for (const r of w.requires.roles ?? []) roles.add(r);
+        const fields = Object.entries(w.fields).map(([key, f]) => {
+          for (const r of f.show?.roles ?? []) roles.add(r);
+          return { key, label: f.label, ...(f.show === undefined ? {} : { roles: f.show.roles }), otherwise: f.otherwise, toModel: f.toModel };
+        });
+        const actions = Object.entries(w.actions).map(([aid, act]) => {
+          for (const r of [...(act.requires.roles ?? []), ...(act.approvers ?? [])]) roles.add(r);
+          const rules = act.rules.map((r) => {
+            for (const x of r.approvers ?? []) roles.add(x);
+            const approvers = r.approvers ?? act.approvers;
+            return isDelegate(r)
+              ? { id: r.id, decision: 'backend' as const, reason: `The backend's ${r.delegate.op} decides.`, ...(r.approvers === undefined ? {} : { approvers: r.approvers }) }
+              : { id: r.id, decision: r.decision, reason: r.reason, ...(approvers === undefined ? {} : { approvers }) };
+          });
+          return {
+            id: aid, label: act.label, rules, otherwise: act.default,
+            requires: { ...(act.requires.permission === undefined ? {} : { permission: act.requires.permission }), ...(act.requires.flag === undefined ? {} : { flag: act.requires.flag }), ...(act.requires.roles === undefined ? {} : { roles: act.requires.roles }) },
+          };
+        });
+        return { id, title: w.title, fields, actions };
+      });
+      const hash = d.manifestHash?.();
+      return { ok: true, value: { ...(hash === undefined ? {} : { manifestHash: hash }), roles: [...roles].sort(), widgets } };
+    },
+
     async me(token) {
       const p = await principal(token);
       if (p === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };

@@ -68,6 +68,27 @@ export interface AdminMe {
   tenants: string[];
 }
 export interface AuditPage { tenant: string; entries: AuditEntry[]; total: number; nextBefore?: number; verify: Verify }
+export interface PilotOverview {
+  tenant: string;
+  from?: string;
+  to?: string;
+  totals: { screens: number; actionsRun: number; blocked: number; approvalsRequested: number; people: number };
+  topBlocks: { rule: string; count: number }[];
+  surfaces: Record<string, number>;
+  latency?: { count: number; p50: number; p95: number };
+  verify: Verify;
+}
+export interface Health { components: { id: string; name: string; kind: string; status: 'ok' | 'down'; detail: string }[]; checkedAt: string }
+export interface PolicyView {
+  manifestHash?: string;
+  roles: string[];
+  widgets: {
+    id: string;
+    title: string;
+    fields: { key: string; label: string; roles?: string[]; otherwise: 'mask' | 'hide'; toModel: boolean }[];
+    actions: { id: string; label: string; requires: { permission?: string; flag?: string; roles?: string[] }; rules: { id: string; decision: 'allow' | 'approval' | 'block' | 'backend'; reason: string; approvers?: string[] }[]; otherwise: 'allow' | 'approval' | 'block' }[];
+  }[];
+}
 export interface OpenedSnapshot { entry: AuditEntry; payload: unknown; purged: boolean }
 export type Got<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 
@@ -84,6 +105,9 @@ export const adminApi = {
   audit: async (token: string, tenant: string, before?: number) =>
     got<AuditPage>(await getAs(`/v1/admin/audit?tenant=${encodeURIComponent(tenant)}&limit=50${before === undefined ? '' : `&before=${String(before)}`}`, token)),
   snapshot: async (token: string, tenant: string, seq: number) => got<OpenedSnapshot>(await getAs(`/v1/admin/audit/${String(seq)}/snapshot?tenant=${encodeURIComponent(tenant)}`, token)),
+  overview: async (token: string, tenant: string) => got<PilotOverview>(await getAs(`/v1/admin/overview?tenant=${encodeURIComponent(tenant)}`, token)),
+  health: async (token: string) => got<Health>(await getAs('/v1/admin/health', token)),
+  policy: async (token: string) => got<PolicyView>(await getAs('/v1/admin/policy', token)),
   manifestText: async (token: string, hash: string) => {
     const res = await getAs(`/v1/admin/manifest/versions/${hash}`, token);
     return res.ok ? res.text() : undefined;

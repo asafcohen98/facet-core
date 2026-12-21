@@ -92,6 +92,8 @@ export interface Engine {
   onChange(listener: (e: ChangeEvent) => void): () => void;
   /** The hash of the manifest in force (of its text), when known. */
   manifestHash(): string | undefined;
+  /** The manifest in force. */
+  currentManifest(): Manifest;
   /** The public keys this instance signs and verifies with. */
   jwks(): { readonly keys: readonly unknown[] };
   /**
@@ -547,6 +549,7 @@ export function createEngine(d: EngineDeps): Engine {
       return () => changeListeners.delete(listener);
     },
     manifestHash: () => manifestHash,
+    currentManifest: () => manifest,
     jwks: () => d.keys.jwks,
     adoptManifest: (hash) => queueLoad(hash),
   };

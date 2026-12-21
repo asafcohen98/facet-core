@@ -265,6 +265,7 @@ test('the admin console tab: a finance manager reads her tenant only, a support 
   await signIn(page, 'sam@orbitly');
   await nav(page, 'admin');
   await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');
+  await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).first()).toBeVisible();
   await page.getByTestId('demo-admin').selectOption('ada@cordon-ops');

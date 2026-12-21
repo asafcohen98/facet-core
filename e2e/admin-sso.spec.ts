@@ -38,6 +38,10 @@ test('a finance manager signs in with the company IdP, reads her tenant\'s log a
 
   await signInAs(page, 'Fiona Park');
   await expect(page.getByTestId('admin-who')).toContainText('Fiona Park');
+  // The pilot overview opens first, with its success criteria checked against the log.
+  await expect(page.getByTestId('pov-overview')).toContainText('Pilot at orbitly');
+  await expect(page.getByTestId('pov-criteria')).toContainText('Every screen and action is in a log that verifies');
+  await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   await expect(page.getByTestId('admin-tenant')).toHaveCount(0);
   const row = page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).filter({ hasText: 'render' }).first();
@@ -48,8 +52,14 @@ test('a finance manager signs in with the company IdP, reads her tenant\'s log a
   // Opening it was written to the same log, under her name.
   await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'viewed by admin' }).first()).toContainText('fiona@orbitly');
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
-  // No manifest rights for her.
-  await expect(page.getByRole('tab', { name: 'Manifest' })).toHaveCount(0);
+  // No rights to change the rules, but she can read who sees what, check the integrations and get the report.
+  await expect(page.getByTestId('pov-nav-rules')).toHaveCount(0);
+  await page.getByTestId('pov-nav-access').click();
+  await expect(page.getByTestId('pov-access-invoices')).toContainText('masked');
+  await page.getByTestId('pov-nav-integrations').click();
+  await expect(page.getByTestId('pov-health-keys')).toContainText('answering');
+  await page.getByTestId('pov-nav-report').click();
+  await expect(page.getByTestId('pov-report-result')).toContainText('success criteria met');
 
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sso-sign-in')).toBeVisible();
@@ -63,8 +73,9 @@ test('a support agent has no admin access, and a platform admin sees every tenan
   await signInAs(page, 'Ada Brooks');
   await expect(page.getByTestId('admin-who')).toContainText('Ada Brooks');
   await page.getByTestId('admin-tenant').selectOption('kestrel');
+  await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
-  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await page.getByTestId('pov-nav-rules').click();
   await expect(page.getByTestId('admin-manifest-text')).toHaveValue(/widgets:/);
   await expect(page.getByTestId('admin-propose')).toBeVisible();
 });

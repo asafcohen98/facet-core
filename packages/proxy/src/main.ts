@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
-import { createAdminReads, createEngine, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
+import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
@@ -18,6 +18,7 @@ import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/
 import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
 import { createDemoStack, flagdFileWriter } from './demo';
+import { healthChecks } from './health';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -102,8 +103,21 @@ async function build() {
     });
     await governance.init();
     const hook = process.env.FACET_CHANGES_HOOK_SECRET;
-    const adminReads = createAdminReads({ auth, store, tenants: () => tenants });
-    return buildProxy({ engine, governance, adminReads, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    const latency = createLatencyBook();
+    const e = process.env;
+    const identityUrl = e.CORDON_OIDC_JWKS_URL ?? e.FACET_OIDC_JWKS_URI;
+    const policyUrl = e.CORDON_OPA_URL ?? e.CORDON_POLICY_WEBHOOK_URL ?? e.FACET_OPA_URL;
+    const adminReads = createAdminReads({
+      auth, store, tenants: () => tenants, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(),
+      checks: healthChecks({
+        identity: { kind: kinds.identity === 'oidc' || authMode === 'oidc' ? 'OIDC' : 'Demo sign-in', ...(identityUrl === undefined ? {} : { url: identityUrl }) },
+        policy: { kind: { demo: 'Roles from the sign-in provider', webhook: 'Policy webhook', opa: 'Open Policy Agent' }[kinds.policy], ...(policyUrl === undefined ? {} : { url: policyUrl }) },
+        flags: { kind: { demo: 'OpenFeature (flagd)', openfeature: 'OpenFeature', http: 'HTTP flag service' }[kinds.flags], ...(e.CORDON_FLAGS_HTTP_URL === undefined ? {} : { url: e.CORDON_FLAGS_HTTP_URL }) },
+        backendUrl: e.CORDON_BACKEND_URL ?? billingUrl,
+        store: { kind: pool === undefined ? 'In memory' : 'Postgres', store }, engine,
+      }),
+    });
+    return buildProxy({ engine, governance, adminReads, latency, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -115,8 +129,8 @@ async function build() {
   });
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
-  const { engine, demo, governance, adminReads } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
-  return buildProxy({ engine, governance, adminReads, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
+  const { engine, demo, governance, adminReads, latency } = await createDemoStack({ manifestText, backendUrl: billingUrl, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
+  return buildProxy({ engine, governance, adminReads, latency, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
 }
 
 const app = await build();

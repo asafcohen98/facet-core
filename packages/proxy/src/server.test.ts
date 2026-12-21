@@ -9,12 +9,12 @@ import { buildProxy, createDemoStack } from './index';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo, governance, adminReads } = await createDemoStack({
+const { engine, demo, governance, adminReads, latency } = await createDemoStack({
   manifestText,
   backend: createMockBilling(),
   flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
 });
-const app = await buildProxy({ engine, demo, governance, adminReads });
+const app = await buildProxy({ engine, demo, governance, adminReads, latency });
 
 const token = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
 const render = async (userId: string) => {
@@ -214,5 +214,37 @@ describe('admin console reads', () => {
     expect(after.entries[0]).toMatchObject({ kind: 'audit.snapshot.view', outcome: 'viewed', actor: { userId: 'fiona@orbitly' }, context: { seq: shown.seq } });
     expect((await get('fiona@orbitly', '/v1/admin/audit/999999/snapshot')).statusCode).toBe(404);
     expect((await get('kate@kestrel', `/v1/admin/audit/${String(shown.seq)}/snapshot?tenant=orbitly`)).statusCode).toBe(403);
+  });
+
+  it('sums up the pilot for a tenant: screens, blocks by rule, people and Cordon\'s own time', async () => {
+    await render('sam@orbitly');
+    await act('sam@orbitly', { op: 'createRefund', id: 'inv_o_1001', amount: 900 });
+    const o = (await get('fiona@orbitly', '/v1/admin/overview')).json() as {
+      tenant: string; totals: { screens: number; blocked: number; people: number }; topBlocks: { rule: string; count: number }[]; surfaces: Record<string, number>; latency?: { count: number; p95: number }; verify: { ok: boolean };
+    };
+    expect(o.tenant).toBe('orbitly');
+    expect(o.totals.screens).toBeGreaterThan(0);
+    expect(o.totals.blocked).toBeGreaterThan(0);
+    expect(o.totals.people).toBeGreaterThan(0);
+    expect(o.topBlocks[0]!.count).toBeGreaterThan(0);
+    expect(o.latency!.count).toBeGreaterThan(0);
+    expect(o.latency!.p95).toBeGreaterThanOrEqual(0);
+    expect(o.verify.ok).toBe(true);
+    expect((await get('fiona@orbitly', '/v1/admin/overview?tenant=kestrel')).statusCode).toBe(403);
+    expect((await get('sam@orbitly', '/v1/admin/overview')).statusCode).toBe(403);
+  });
+
+  it('checks each part of the stack, and lists the rules in force by role', async () => {
+    const h = (await get('fiona@orbitly', '/v1/admin/health')).json() as { components: { id: string; status: string; detail: string }[] };
+    expect(h.components.map((c) => c.id)).toEqual(['identity', 'policy', 'flags', 'backend', 'audit', 'keys']);
+    expect(h.components.find((c) => c.id === 'keys')!.status).toBe('ok');
+    expect(h.components.every((c) => c.detail.length > 0)).toBe(true);
+    const p = (await get('fiona@orbitly', '/v1/admin/policy')).json() as { roles: string[]; widgets: { id: string; fields: { key: string; roles?: string[] }[]; actions: { id: string; rules: { decision: string }[] }[] }[] };
+    expect(p.roles).toEqual(expect.arrayContaining(['support', 'finance_manager']));
+    const invoices = p.widgets.find((w) => w.id === 'invoices')!;
+    expect(invoices.fields.find((f) => f.key === 'contact_email')!.roles).toEqual(expect.arrayContaining(['support']));
+    expect(invoices.actions[0]!.rules.some((r) => r.decision === 'approval')).toBe(true);
+    expect((await get('vera@orbitly', '/v1/admin/health')).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/v1/admin/policy' })).statusCode).toBe(401);
   });
 });

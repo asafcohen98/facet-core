@@ -4,7 +4,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createMockAuth, DEMO_FLAGS, DEMO_OPERATOR_PERMISSIONS, DEMO_OPERATORS, DEMO_PERMISSIONS, DEMO_TENANTS, DEMO_USERS, flagdDocument, type BackendAdapter, type FlagsAdapter, type MockAuth } from '@facet/adapters';
-import { createAdminReads, createEngine, createManifestGovernance, createMemoryStore, generatePem, loadSigningKeys, type AuditEntry, type AdminReads, type Engine, type ManifestGovernance, type MemoryStore } from '@facet/engine';
+import { healthChecks } from './health';
+import { createAdminReads, createEngine, createLatencyBook, type LatencyBook, createManifestGovernance, createMemoryStore, generatePem, loadSigningKeys, type AuditEntry, type AdminReads, type Engine, type ManifestGovernance, type MemoryStore } from '@facet/engine';
 import { checkManifest, loadManifest, type Manifest } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 
@@ -33,12 +34,14 @@ export interface Demo {
 export interface DemoStackOptions {
   readonly manifestText: string;
   readonly openapiText?: string;
+  /** The backend's address, for the health check. */
+  readonly backendUrl?: string;
   readonly backend: BackendAdapter & { reset?: () => void | Promise<void> };
   /** Builds the FlagsAdapter; `write` updates the company's flag source (flagd file, or memory). */
   readonly flags: { adapter: FlagsAdapter; write: (state: Readonly<Record<string, Readonly<Record<string, boolean>>>>) => Promise<void> };
 }
 
-export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: Engine; demo: Demo; governance: ManifestGovernance; adminReads: AdminReads }> {
+export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: Engine; demo: Demo; governance: ManifestGovernance; adminReads: AdminReads; latency: LatencyBook }> {
   const original = loadManifest(o.manifestText);
   let current: { text: string; manifest: Manifest } = { text: o.manifestText, manifest: original };
   const auth: MockAuth = await createMockAuth({ users: [...DEMO_USERS, ...DEMO_OPERATORS], permissions: { ...DEMO_PERMISSIONS, ...DEMO_OPERATOR_PERMISSIONS } });
@@ -55,7 +58,14 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
     ...(spec === undefined ? {} : { check: (m: Manifest) => checkManifest(m, spec).filter((f) => f.level === 'error').map((f) => `${f.path}: ${f.message}`) }),
   });
   await governance.init();
-  const adminReads = createAdminReads({ auth, store, tenants: () => tenantIds });
+  const latency = createLatencyBook();
+  const adminReads = createAdminReads({
+    auth, store, tenants: () => tenantIds, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(),
+    checks: healthChecks({
+      identity: { kind: 'Demo sign-in' }, policy: { kind: 'Demo roles' }, flags: { kind: 'OpenFeature (flagd file)' },
+      backendUrl: o.backendUrl ?? 'http://127.0.0.1:4200', store: { kind: 'In memory', store }, engine,
+    }),
+  });
   engine.onChange((e) => {
     if (e.reason !== 'manifest') return;
     void governance.current().then((c) => { if (c.text !== '' && c.text !== current.text) current = { text: c.text, manifest: loadManifest(c.text) }; });
@@ -99,7 +109,7 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
     tamper: (tenant, seq) => store.tamper(tenant, seq),
     subscribe: (l) => store.subscribe(l),
   };
-  return { engine, demo, governance, adminReads };
+  return { engine, demo, governance, adminReads, latency };
 }
 
 /** Writes the flag state as a flagd flag-definition file (the company's flag source in the demo). */

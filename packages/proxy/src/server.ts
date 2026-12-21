@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { AdminReads, Engine, AuditEntry, GovernanceResult, ManifestGovernance } from '@facet/engine';
+import type { AdminReads, Engine, AuditEntry, GovernanceResult, LatencyBook, ManifestGovernance } from '@facet/engine';
 import type { Demo } from './demo';
 
 export interface ProxyOptions {
@@ -16,6 +16,8 @@ export interface ProxyOptions {
   readonly governance?: ManifestGovernance;
   /** The admin console's reads (audit log, verification, what a person saw), with the admin's own IdP token. */
   readonly adminReads?: AdminReads;
+  /** Where render times go, for the admin console's overview (Cordon's own time, backend excluded). */
+  readonly latency?: LatencyBook;
   readonly allowedOrigins?: readonly string[];
   /** true: log to stdout. A stream: log there (tests). */
   readonly logger?: boolean | { readonly stream: { write(line: string): void } };
@@ -107,6 +109,7 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     // nosemgrep: javascript.express.security.audit.res-render-injection.res-render-injection
     const r = await o.engine.render({ token, widget: req.body.widget, params: req.body.params ?? {}, surface: surfaceOf(req) });
     if (!r.ok) return unauthorized(reply);
+    o.latency?.record(r.timing.totalMs - r.timing.backendMs);
     return { payload: r.payload, timing: r.timing, auditSeq: r.auditSeq };
   });
 
@@ -235,6 +238,26 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
       const token = bearer(req);
       if (token === undefined) return unauthorized(reply);
       const r = await admin.audit(token, req.query);
+      return r.ok ? r.value : fail(reply, r);
+    });
+    app.get<{ Querystring: { tenant?: string } }>('/v1/admin/overview', {
+      schema: { querystring: { type: 'object', additionalProperties: false, properties: { tenant: TENANT_Q } } },
+    }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await admin.overview(token, req.query);
+      return r.ok ? r.value : fail(reply, r);
+    });
+    app.get('/v1/admin/health', async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await admin.health(token);
+      return r.ok ? r.value : fail(reply, r);
+    });
+    app.get('/v1/admin/policy', async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await admin.policy(token);
       return r.ok ? r.value : fail(reply, r);
     });
     app.get<{ Params: { seq: number }; Querystring: { tenant?: string } }>('/v1/admin/audit/:seq/snapshot', {

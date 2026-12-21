@@ -1,73 +1,472 @@
-// The admin console a company runs: its admins sign in with the company's IdP and read the "what they
-// saw" log of their own tenant (or every tenant, with the all-tenants permission), check the chain, open
-// what a person was shown (which is itself logged), and propose, approve and roll back manifest changes.
-// Everything goes through the proxy's /v1/admin routes with the admin's own token; nothing here is demo-only.
-import { useCallback, useEffect, useState } from 'react';
-import { FileText, GitPullRequestArrow, History, LogOut, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
+// The Cordon console a company runs during a pilot (and after it): its admins sign in with the company's
+// IdP and see, for their own tenant (or every tenant, with the all-tenants permission), how the pilot is
+// going, what waits for approval, the "what they saw" log, who sees what by role, the rules and their
+// history, whether every integration answers, and a report to hand to the people who decide. Everything goes
+// through the proxy's /v1/admin routes with the admin's own token; nothing here is demo-only.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  Tabs, TabsContent, TabsList, TabsTrigger,
+  CheckCircle2, CircleDashed, Download, FileCog, FileText, GitPullRequestArrow, History, Inbox, LayoutDashboard, LogOut, Plug, Printer,
+  RefreshCw, ScrollText, ShieldAlert, ShieldCheck, Users, XCircle,
+} from 'lucide-react';
+import {
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Tabs, TabsList, TabsTrigger, cn,
 } from '@facet/ui';
-import { adminApi, api, type AdminMe, type AuditEntry, type AuditPage, type Governance, type OpenedSnapshot } from './api';
+import { adminApi, api, type AdminMe, type Approval, type AuditEntry, type AuditPage, type Governance, type Health, type OpenedSnapshot, type PilotOverview, type PolicyView } from './api';
 import { outcomeLabel, outcomeVariant } from './outcomes';
 
 const MANIFEST_LOG = '_cordon';
-const tenantName = (t: string) => (t === MANIFEST_LOG ? 'Manifest changes' : t);
+const tenantName = (t: string) => (t === MANIFEST_LOG ? 'Rule changes' : t);
 const at = (iso: string) => (iso === '' ? 'at start-up' : new Date(iso).toLocaleString());
+const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+/** The p95 Cordon may add to a screen for the pilot to pass. */
+const LATENCY_TARGET_MS = 50;
 
-export function AdminConsole({ token, signedInAs, onSignOut }: {
+type PageId = 'overview' | 'approvals' | 'activity' | 'access' | 'rules' | 'integrations' | 'report';
+const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readAudit },
+  { id: 'approvals', label: 'Approvals', icon: Inbox, allowed: () => true },
+  { id: 'activity', label: 'Activity log', icon: ScrollText, allowed: (me) => me.can.readAudit },
+  { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
+  { id: 'rules', label: 'Rules', icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
+  { id: 'integrations', label: 'Integrations', icon: Plug, allowed: () => true },
+  { id: 'report', label: 'Pilot report', icon: FileText, allowed: (me) => me.can.readAudit },
+];
+
+export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }: {
   /** The admin's current token: from the IdP, or a demo token in the harness. */
   token: () => Promise<string>;
   signedInAs?: string;
   onSignOut?: () => void;
+  /** Inside another page (the demo harness): pages as tabs, not a full-screen sidebar. */
+  embedded?: boolean;
 }) {
   const [me, setMe] = useState<AdminMe>();
   const [error, setError] = useState<string>();
+  const [page, setPage] = useState<PageId>();
+  const [tenant, setTenant] = useState<string>();
   useEffect(() => {
     setMe(undefined);
     setError(undefined);
     void (async () => {
       const r = await adminApi.me(await token());
-      if (r.ok) setMe(r.value);
-      else setError(r.status === 401 ? 'Your sign-in has expired. Sign in again.' : r.error);
+      if (r.ok) {
+        setMe(r.value);
+        setTenant(r.value.tenants.includes(r.value.tenantId) ? r.value.tenantId : (r.value.tenants[0] ?? r.value.tenantId));
+        setPage(PAGES.find((p) => p.allowed(r.value))?.id ?? 'integrations');
+      } else setError(r.status === 401 ? 'Your sign-in has expired. Sign in again.' : r.error);
     })();
   }, [token]);
 
   if (error !== undefined) {
     return (
-      <Card data-testid="admin-error">
-        <CardHeader><CardTitle>Cordon admin</CardTitle><CardDescription>{error}</CardDescription></CardHeader>
+      <Card data-testid="admin-error" className="max-w-md">
+        <CardHeader><CardTitle>Cordon</CardTitle><CardDescription>{error}</CardDescription></CardHeader>
         {onSignOut !== undefined && <CardContent><Button variant="outline" onClick={onSignOut}><LogOut /> Sign out</Button></CardContent>}
       </Card>
     );
   }
-  if (me === undefined) return <p className="text-muted-foreground text-sm">Checking your access…</p>;
-  const manifestRights = me.can.propose || me.can.approve;
-  return (
-    <div className="grid gap-4" data-testid="admin-console">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span data-testid="admin-who">Signed in as <span className="font-medium">{signedInAs ?? me.userId}</span></span>
-          <Badge variant="mono">{me.tenantId}</Badge>
-          {me.can.readAllTenants && <Badge variant="outline">all tenants</Badge>}
-          {me.can.approve && <Badge variant="outline">approves manifest changes</Badge>}
+  if (me === undefined || page === undefined || tenant === undefined) return <p className="text-muted-foreground p-4 text-sm">Checking your access…</p>;
+  const pages = PAGES.filter((p) => p.allowed(me));
+  const tenants = me.tenants.filter((t) => t !== MANIFEST_LOG);
+  const who = signedInAs ?? me.userId;
+  const tenantPicker = tenants.length > 1 && (
+    <select className="bg-background w-full rounded-md border px-2 py-1.5 text-sm" aria-label="Company" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="admin-tenant">
+      {tenants.map((t) => <option key={t} value={t}>{tenantName(t)}</option>)}
+    </select>
+  );
+  const body = (
+    <div className="grid min-w-0 content-start gap-5" data-testid="admin-console">
+      {page === 'overview' && <OverviewPage tenant={tenant} token={token} onGo={setPage} />}
+      {page === 'approvals' && <ApprovalsPage token={token} />}
+      {page === 'activity' && (
+        <>
+          <PageHeader title="Activity log" description="Every screen, action, approval and rule change, newest first. Opening what a person saw is recorded in the same log." />
+          <AuditLog key={tenant} tenant={tenant} token={token} />
+        </>
+      )}
+      {page === 'access' && <AccessPage token={token} />}
+      {page === 'rules' && (
+        <>
+          <PageHeader title="Rules" description="The manifest in force. A change applies only when a second admin approves it, and every version can be restored." />
+          <ManifestAdmin me={me} token={token} />
+        </>
+      )}
+      {page === 'integrations' && <IntegrationsPage token={token} />}
+      {page === 'report' && <ReportPage tenant={tenant} token={token} />}
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="grid gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span data-testid="admin-who">Signed in as <span className="font-medium">{who}</span> <Badge variant="mono">{me.tenantId}</Badge></span>
+          <div className="w-56">{tenantPicker}</div>
         </div>
-        {onSignOut !== undefined && <Button size="sm" variant="outline" onClick={onSignOut} data-testid="sign-out"><LogOut /> Sign out</Button>}
+        <Tabs value={page} onValueChange={(v) => setPage(v as PageId)}>
+          <TabsList className="max-w-full justify-start overflow-x-auto">
+            {pages.map((p) => <TabsTrigger key={p.id} value={p.id} data-testid={`pov-nav-${p.id}`}>{p.label}</TabsTrigger>)}
+          </TabsList>
+        </Tabs>
+        {body}
       </div>
-      <Tabs defaultValue={me.can.readAudit ? 'audit' : 'manifest'}>
-        <TabsList>
-          {me.can.readAudit && <TabsTrigger value="audit">Audit log</TabsTrigger>}
-          {manifestRights && <TabsTrigger value="manifest">Manifest</TabsTrigger>}
-        </TabsList>
-        {me.can.readAudit && <TabsContent value="audit"><AuditLog me={me} token={token} /></TabsContent>}
-        {manifestRights && <TabsContent value="manifest"><ManifestAdmin me={me} token={token} /></TabsContent>}
-      </Tabs>
+    );
+  }
+
+  return (
+    <div className="min-h-screen md:grid md:grid-cols-[236px_minmax(0,1fr)]">
+      <aside className="bg-card/40 flex flex-col gap-4 border-b p-3 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 md:p-4 print:hidden">
+        <CordonWordmark />
+        {tenantPicker !== false && <label className="grid gap-1 text-xs"><span className="text-muted-foreground">Company</span>{tenantPicker}</label>}
+        <nav aria-label="Console" className="flex gap-1 overflow-x-auto md:grid md:overflow-visible">
+          {pages.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" onClick={() => setPage(id)} aria-current={id === page ? 'page' : undefined} data-testid={`pov-nav-${id}`}
+              className={cn('flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
+                id === page ? 'bg-accent text-foreground font-medium' : 'text-muted-foreground hover:text-foreground hover:bg-accent/60')}>
+              <Icon className="size-4 shrink-0" />
+              <span className="whitespace-nowrap">{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="mt-auto grid gap-2 border-t pt-3 text-sm">
+          <div data-testid="admin-who" className="min-w-0">
+            <div className="truncate font-medium">{who}</div>
+            <div className="text-muted-foreground truncate text-xs">{me.roles.join(', ')}{me.can.readAllTenants ? ' · every company' : ''}</div>
+          </div>
+          {onSignOut !== undefined && <Button size="sm" variant="outline" className="justify-start" onClick={onSignOut} data-testid="sign-out"><LogOut /> Sign out</Button>}
+        </div>
+      </aside>
+      <main className="mx-auto w-full max-w-[1200px] px-5 py-6 md:px-8">{body}</main>
     </div>
   );
 }
 
-function AuditLog({ me, token }: { me: AdminMe; token: () => Promise<string> }) {
-  const [tenant, setTenant] = useState(me.tenants[0] ?? me.tenantId);
+function PageHeader({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <p className="text-muted-foreground max-w-[80ch] text-sm">{description}</p>
+      </div>
+      {action}
+    </header>
+  );
+}
+
+/** Loads one admin read, again whenever the token or the key changes, and on demand. */
+function useRead<T>(token: () => Promise<string>, key: string, read: (t: string) => Promise<{ ok: true; value: T } | { ok: false; error: string }>) {
+  const [value, setValue] = useState<T>();
+  const [error, setError] = useState<string>();
+  const reader = useRef(read);
+  reader.current = read;
+  const load = useCallback(async () => {
+    const r = await reader.current(await token());
+    if (r.ok) { setValue(r.value); setError(undefined); } else setError(r.error);
+  }, [token, key]);
+  useEffect(() => { void load(); }, [load]);
+  return { value, error, load };
+}
+
+/** The pilot's success criteria, each checked against what Cordon recorded. */
+function criteria(o: PilotOverview | undefined, h: Health | undefined, p: PolicyView | undefined) {
+  const fields = p?.widgets.flatMap((w) => w.fields) ?? [];
+  const toModel = fields.filter((f) => f.toModel).length;
+  const down = h?.components.filter((c) => c.status === 'down') ?? [];
+  return [
+    { id: 'log', label: 'Every screen and action is in a log that verifies', met: o === undefined ? undefined : o.verify.ok && o.totals.screens > 0,
+      detail: o === undefined ? '' : o.verify.ok ? `${String(o.verify.count)} entries, chain intact.` : `The chain breaks at entry ${String(o.verify.brokenAt)}.` },
+    { id: 'blocks', label: 'Actions outside the rules are stopped on the server', met: o === undefined ? undefined : o.totals.blocked > 0,
+      detail: o === undefined ? '' : o.totals.blocked > 0 ? `${String(o.totals.blocked)} stopped so far.` : 'None attempted yet.' },
+    { id: 'model', label: 'Sensitive fields stay out of the AI model', met: p === undefined ? undefined : toModel < fields.length,
+      detail: p === undefined ? '' : `${String(toModel)} of ${String(fields.length)} fields are sent to the model.` },
+    { id: 'latency', label: `Cordon adds under ${String(LATENCY_TARGET_MS)} ms per screen (p95)`, met: o?.latency === undefined ? undefined : o.latency.p95 < LATENCY_TARGET_MS,
+      detail: o?.latency === undefined ? 'No screens timed on this instance yet.' : `p95 ${o.latency.p95.toFixed(1)} ms over ${String(o.latency.count)} screens.` },
+    { id: 'integrations', label: 'Every integration answers', met: h === undefined ? undefined : down.length === 0,
+      detail: h === undefined ? '' : down.length === 0 ? `${String(h.components.length)} of ${String(h.components.length)} answer.` : `Not answering: ${down.map((c) => c.name).join(', ')}.` },
+  ];
+}
+
+function Criterion({ met }: { met: boolean | undefined }) {
+  if (met === undefined) return <CircleDashed className="text-muted-foreground size-4 shrink-0" aria-label="not measured yet" />;
+  return met ? <CheckCircle2 className="text-allow size-4 shrink-0" aria-label="met" /> : <XCircle className="text-approval size-4 shrink-0" aria-label="not met yet" />;
+}
+
+function OverviewPage({ tenant, token, onGo }: { tenant: string; token: () => Promise<string>; onGo: (p: PageId) => void }) {
+  const o = useRead(token, `overview:${tenant}`, (t) => adminApi.overview(t, tenant));
+  const h = useRead(token, 'health', (t) => adminApi.health(t));
+  const p = useRead(token, 'policy', (t) => adminApi.policy(t));
+  const v = o.value;
+  const list = criteria(v, h.value, p.value);
+  const tiles = [
+    { label: 'Screens served', value: v?.totals.screens },
+    { label: 'Actions run', value: v?.totals.actionsRun },
+    { label: 'Actions stopped', value: v?.totals.blocked },
+    { label: 'People covered', value: v?.totals.people },
+  ];
+  return (
+    <div className="grid gap-6" data-testid="pov-overview">
+      <PageHeader
+        title={`Pilot at ${tenantName(tenant)}`}
+        description={v?.from === undefined ? 'Nothing recorded yet. The first screen an employee opens through Cordon starts the pilot.' : `From ${day(v.from)} to ${day(v.to)}, as recorded in the activity log.`}
+        action={<Button variant="outline" size="sm" onClick={() => { void o.load(); void h.load(); }}><RefreshCw /> Refresh</Button>}
+      />
+      {o.error !== undefined && <p className="text-deny text-sm">{o.error}</p>}
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
+        {tiles.map((t) => (
+          <div key={t.label} className="rounded-lg border p-4">
+            <div className="text-3xl font-semibold tabular-nums">{t.value ?? '–'}</div>
+            <div className="text-muted-foreground text-sm">{t.label}</div>
+          </div>
+        ))}
+      </section>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Success criteria</CardTitle>
+            <CardDescription>What the pilot set out to show, checked against what Cordon recorded.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="grid gap-3" data-testid="pov-criteria">
+              {list.map((c) => (
+                <li key={c.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 text-sm">
+                  <span className="pt-0.5"><Criterion met={c.met} /></span>
+                  <div><div className="font-medium">{c.label}</div><div className="text-muted-foreground">{c.detail}</div></div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+        <div className="grid content-start gap-5">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <CardTitle>Most frequent stops</CardTitle>
+              {v !== undefined && (v.verify.ok
+                ? <Badge variant="allow" data-testid="pov-chain"><ShieldCheck /> log verified</Badge>
+                : <Badge variant="deny" data-testid="pov-chain"><ShieldAlert /> log broken</Badge>)}
+            </CardHeader>
+            <CardContent>
+              {v === undefined || v.topBlocks.length === 0
+                ? <p className="text-muted-foreground text-sm">No action has been stopped yet.</p>
+                : (
+                  <ul className="grid divide-y text-sm">
+                    {v.topBlocks.map((b) => <li key={b.rule} className="flex items-center justify-between gap-3 py-2"><code className="truncate">{b.rule}</code><span className="tabular-nums">{b.count}</span></li>)}
+                  </ul>
+                )}
+              <Button variant="link" className="mt-2 h-auto p-0" onClick={() => onGo('activity')}>Open the activity log</Button>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Where employees used it</CardTitle></CardHeader>
+            <CardContent className="grid gap-1 text-sm">
+              {v === undefined || Object.keys(v.surfaces).length === 0
+                ? <p className="text-muted-foreground">No screens yet.</p>
+                : Object.entries(v.surfaces).sort((a, b) => b[1] - a[1]).map(([s, n]) => <div key={s} className="flex justify-between gap-3"><span>{surfaceName(s)}</span><span className="tabular-nums">{n}</span></div>)}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const surfaceName = (s: string) => ({ mcp: 'Claude and other MCP hosts', embed: "The company's own app (SDK)", console: 'Cordon console', admin: 'Admin console', api: 'API' } as Record<string, string>)[s] ?? s;
+
+function ApprovalsPage({ token }: { token: () => Promise<string> }) {
+  const [list, setList] = useState<Approval[]>();
+  const [message, setMessage] = useState<{ ok: boolean; text: string }>();
+  const load = useCallback(async () => setList((await api.approvals(await token())).approvals ?? []), [token]);
+  useEffect(() => { void load(); }, [load]);
+  const decide = async (id: string, verdict: 'approve' | 'reject') => {
+    const r = await api.decide(await token(), id, verdict);
+    setMessage({ ok: r.outcome === 'executed', text: r.reason });
+    await load();
+  };
+  const pending = (list ?? []).filter((a) => a.status === 'pending');
+  const done = (list ?? []).filter((a) => a.status !== 'pending');
+  return (
+    <>
+      <PageHeader title="Approvals" description="Actions over a limit wait here for someone with the right role. Nobody can approve a request they made." />
+      {message !== undefined && <p className={message.ok ? 'text-allow text-sm' : 'text-deny text-sm'} data-testid="pov-approval-result">{message.text}</p>}
+      <Card>
+        <CardHeader><CardTitle>Waiting</CardTitle></CardHeader>
+        <CardContent className="grid gap-2">
+          {list === undefined && <p className="text-muted-foreground text-sm">Loading…</p>}
+          {list !== undefined && pending.length === 0 && <p className="text-muted-foreground text-sm">Nothing is waiting for you.</p>}
+          {pending.map((a) => (
+            <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm" data-testid="pov-approval">
+              <div className="min-w-0">
+                <div className="font-medium">{a.label} ${String(a.input.amount)} on {a.recordId}</div>
+                <div className="text-muted-foreground text-xs">Asked by {a.requestedBy.userId}. {a.reason}</div>
+              </div>
+              {a.canDecide
+                ? <div className="flex gap-2"><Button size="sm" onClick={() => void decide(a.id, 'approve')} data-testid="pov-approve">Approve</Button><Button size="sm" variant="outline" onClick={() => void decide(a.id, 'reject')}>Reject</Button></div>
+                : <Badge variant="approval">needs another approver</Badge>}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+      {done.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Decided</CardTitle></CardHeader>
+          <CardContent className="grid gap-1 text-sm">
+            {done.map((a) => <div key={a.id} className="flex items-center justify-between gap-3"><span className="truncate">{a.label} ${String(a.input.amount)} on {a.recordId}, asked by {a.requestedBy.userId}</span><Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge></div>)}
+          </CardContent>
+        </Card>
+      )}
+    </>
+  );
+}
+
+const roleName = (r: string) => r.split('_').map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
+const decisionWords: Record<string, string> = { allow: 'runs', approval: 'needs approval', block: 'is blocked', backend: 'the backend decides' };
+
+function AccessPage({ token }: { token: () => Promise<string> }) {
+  const p = useRead(token, 'policy', (t) => adminApi.policy(t));
+  const v = p.value;
+  return (
+    <>
+      <PageHeader title="Access by role" description="What each role sees and may do, read from the rules in force. Roles come from the company's sign-in provider or policy engine." />
+      {p.error !== undefined && <p className="text-deny text-sm">{p.error}</p>}
+      {v?.widgets.map((w) => (
+        <Card key={w.id} className="min-w-0" data-testid={`pov-access-${w.id}`}>
+          <CardHeader><CardTitle>{w.title}</CardTitle></CardHeader>
+          <CardContent className="grid gap-5">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-muted-foreground text-left">
+                  <tr><th className="py-2 pr-3 font-normal">Field</th>{v.roles.map((r) => <th key={r} className="px-3 py-2 font-normal">{roleName(r)}</th>)}<th className="px-3 py-2 font-normal">AI model</th></tr>
+                </thead>
+                <tbody>
+                  {w.fields.map((f) => (
+                    <tr key={f.key} className="border-t">
+                      <td className="py-2 pr-3">{f.label}</td>
+                      {v.roles.map((r) => {
+                        const seen = f.roles === undefined || f.roles.includes(r);
+                        return <td key={r} className="px-3 py-2">{seen ? <Badge variant="allow">shown</Badge> : f.otherwise === 'mask' ? <Badge variant="redacted">masked</Badge> : <Badge variant="deny">hidden</Badge>}</td>;
+                      })}
+                      <td className="px-3 py-2">{f.toModel ? <Badge variant="mono">sent</Badge> : <span className="text-muted-foreground">not sent</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {w.actions.length > 0 && (
+              <div className="grid gap-3">
+                {w.actions.map((a) => (
+                  <div key={a.id} className="grid gap-1 rounded-md border p-3 text-sm">
+                    <div className="font-medium">{a.label}</div>
+                    <div className="text-muted-foreground">
+                      Offered to {a.requires.roles === undefined ? 'everyone who sees the screen' : a.requires.roles.map(roleName).join(', ')}
+                      {a.requires.permission === undefined ? '' : `, with the ${a.requires.permission} permission`}
+                      {a.requires.flag === undefined ? '' : `, while the ${a.requires.flag} flag is on`}.
+                    </div>
+                    <ol className="grid gap-1">
+                      {a.rules.map((r) => <li key={r.id}><span className="font-medium">{decisionWords[r.decision] ?? r.decision}:</span> {r.reason}{r.approvers === undefined ? '' : ` Approved by ${r.approvers.map(roleName).join(', ')}.`}</li>)}
+                      <li className="text-muted-foreground">Otherwise it {decisionWords[a.otherwise] ?? a.otherwise}.</li>
+                    </ol>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ))}
+    </>
+  );
+}
+
+function IntegrationsPage({ token }: { token: () => Promise<string> }) {
+  const h = useRead(token, 'health', (t) => adminApi.health(t));
+  return (
+    <>
+      <PageHeader
+        title="Integrations"
+        description="Cordon keeps no users or flags of its own. It reads them live from what the company already runs. Each part is checked now."
+        action={<Button variant="outline" size="sm" onClick={() => void h.load()} data-testid="pov-health-refresh"><RefreshCw /> Check again</Button>}
+      />
+      {h.error !== undefined && <p className="text-deny text-sm">{h.error}</p>}
+      <div className="grid gap-3 md:grid-cols-2" data-testid="pov-health">
+        {h.value?.components.map((c) => (
+          <Card key={c.id} data-testid={`pov-health-${c.id}`}>
+            <CardHeader className="flex flex-row items-start justify-between gap-3">
+              <div className="grid gap-1"><CardTitle>{c.name}</CardTitle><CardDescription>{c.kind}</CardDescription></div>
+              <Badge variant={c.status === 'ok' ? 'allow' : 'deny'}>{c.status === 'ok' ? 'answering' : 'not answering'}</Badge>
+            </CardHeader>
+            <CardContent className="text-muted-foreground text-sm">{c.detail}</CardContent>
+          </Card>
+        ))}
+      </div>
+      {h.value !== undefined && <p className="text-muted-foreground text-xs">Checked {at(h.value.checkedAt)}.</p>}
+    </>
+  );
+}
+
+function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<string> }) {
+  const o = useRead(token, `overview:${tenant}`, (t) => adminApi.overview(t, tenant));
+  const h = useRead(token, 'health', (t) => adminApi.health(t));
+  const p = useRead(token, 'policy', (t) => adminApi.policy(t));
+  const v = o.value;
+  const list = criteria(v, h.value, p.value);
+  const met = list.filter((c) => c.met === true).length;
+  const download = () => {
+    const blob = new Blob([JSON.stringify({ tenant, generatedAt: new Date().toISOString(), overview: v, criteria: list, integrations: h.value, rules: p.value }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `cordon-pilot-${tenant}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return (
+    <>
+      <PageHeader
+        title="Pilot report"
+        description="A summary to share with the people who decide. Every number comes from the activity log, which anyone with access can verify."
+        action={<div className="flex gap-2 print:hidden"><Button size="sm" variant="outline" onClick={download} data-testid="pov-report-json"><Download /> Download data</Button><Button size="sm" onClick={() => window.print()}><Printer /> Print or save as PDF</Button></div>}
+      />
+      <article className="grid gap-6 rounded-lg border p-6" data-testid="pov-report">
+        <header className="grid gap-1">
+          <h2 className="text-xl font-semibold">Cordon pilot at {tenantName(tenant)}</h2>
+          <p className="text-muted-foreground text-sm">{v?.from === undefined ? 'No activity recorded yet.' : `${day(v.from)} to ${day(v.to)}`}</p>
+        </header>
+        <section className="grid gap-2">
+          <h3 className="font-medium">Result</h3>
+          <p className="text-sm" data-testid="pov-report-result">{met} of {list.length} success criteria met.</p>
+          <ul className="grid gap-2">
+            {list.map((c) => <li key={c.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 text-sm"><span className="pt-0.5"><Criterion met={c.met} /></span><span>{c.label}. <span className="text-muted-foreground">{c.detail}</span></span></li>)}
+          </ul>
+        </section>
+        {v !== undefined && (
+          <section className="grid gap-2">
+            <h3 className="font-medium">In numbers</h3>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm md:grid-cols-3">
+              <div><dt className="text-muted-foreground">Screens served</dt><dd className="tabular-nums">{v.totals.screens}</dd></div>
+              <div><dt className="text-muted-foreground">Actions run</dt><dd className="tabular-nums">{v.totals.actionsRun}</dd></div>
+              <div><dt className="text-muted-foreground">Actions stopped</dt><dd className="tabular-nums">{v.totals.blocked}</dd></div>
+              <div><dt className="text-muted-foreground">Sent for approval</dt><dd className="tabular-nums">{v.totals.approvalsRequested}</dd></div>
+              <div><dt className="text-muted-foreground">People covered</dt><dd className="tabular-nums">{v.totals.people}</dd></div>
+              <div><dt className="text-muted-foreground">Cordon time per screen (p95)</dt><dd className="tabular-nums">{v.latency === undefined ? 'not measured' : `${v.latency.p95.toFixed(1)} ms`}</dd></div>
+            </dl>
+          </section>
+        )}
+        {h.value !== undefined && (
+          <section className="grid gap-2">
+            <h3 className="font-medium">Connected to</h3>
+            <ul className="grid gap-1 text-sm">{h.value.components.map((c) => <li key={c.id}>{c.name}: {c.kind} <span className="text-muted-foreground">({c.status === 'ok' ? 'answering' : 'not answering'})</span></li>)}</ul>
+          </section>
+        )}
+        {v !== undefined && (
+          <section className="grid gap-1 text-sm">
+            <h3 className="font-medium">How to check these numbers</h3>
+            <p className="text-muted-foreground">Each entry in the activity log carries the hash of the one before it, so a changed or deleted entry shows up when the chain is verified. The log for {tenantName(tenant)} has {v.verify.count} entries{v.verify.ok ? ' and verifies.' : `, and breaks at entry ${String(v.verify.brokenAt)}.`}</p>
+          </section>
+        )}
+      </article>
+    </>
+  );
+}
+
+function AuditLog({ tenant, token }: { tenant: string; token: () => Promise<string> }) {
   const [page, setPage] = useState<AuditPage>();
   const [older, setOlder] = useState<AuditEntry[]>([]);
   const [error, setError] = useState<string>();
@@ -96,17 +495,8 @@ function AuditLog({ me, token }: { me: AdminMe; token: () => Promise<string> }) 
   const v = page?.verify;
   return (
     <Card className="min-w-0">
-      <CardHeader>
-        <CardTitle>What they saw</CardTitle>
-        <CardDescription>Every render, action, approval and manifest change, newest first. Opening what a person saw is recorded in the same log.</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3">
+      <CardContent className="grid gap-3 pt-6">
         <div className="flex flex-wrap items-center gap-2">
-          {me.tenants.length > 1 && (
-            <select className="bg-background rounded-md border px-2 py-1 text-sm" aria-label="Tenant" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="admin-tenant">
-              {me.tenants.map((t) => <option key={t} value={t}>{tenantName(t)}</option>)}
-            </select>
-          )}
           <Button size="sm" variant="outline" onClick={() => void load()} data-testid="admin-refresh"><RefreshCw /> Refresh</Button>
           {v !== undefined && (v.ok
             ? <Badge variant="allow" data-testid="admin-chain"><ShieldCheck /> chain verified · {v.count} entries</Badge>

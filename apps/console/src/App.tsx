@@ -780,7 +780,7 @@ function DemoAdmin() {
           {DEMO_ADMINS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
       </div>
-      <AdminConsole key={who} token={token} />
+      <AdminConsole key={who} token={token} embedded />
     </div>
   );
 }
