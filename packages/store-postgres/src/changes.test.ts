@@ -33,7 +33,9 @@ async function twoInstances() {
   return { a: await instance(), b: await instance(), auth, pg, errors };
 }
 
-describe('Change bus on Postgres', () => {
+// Each test starts an in-process Postgres (PGlite, WebAssembly) and makes an RSA key, which on a
+// busy CI runner can take longer than vitest's 5 s default on its own.
+describe('Change bus on Postgres', { timeout: 30_000 }, () => {
   it('a role taken away on one instance moves the change version on the other', async () => {
     const { a, b, auth } = await twoInstances();
     const token = await auth.tokenFor('sam@northwind');
