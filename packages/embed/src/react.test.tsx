@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { UiPayload } from '@facet/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CordonActivityEntry, CordonApproval, CordonClient } from './client';
-import { CordonActivity, CordonApprovals, CordonWidget } from './react';
+import { CordonActivity, CordonApprovals, CordonWidget, useCordonView } from './react';
 
 afterEach(cleanup);
 
@@ -130,5 +130,34 @@ describe('<CordonActivity>', () => {
     const { container } = render(<CordonActivity client={client} />);
     await waitFor(() => expect(client.activity).toHaveBeenCalled());
     await waitFor(() => expect(container.innerHTML).toBe(''));
+  });
+});
+
+describe('useCordonView (headless)', () => {
+  function OwnTable({ client }: { client: CordonClient }) {
+    const { state, act } = useCordonView(client, 'invoices', { customer: 'LUMEN-114' });
+    if (state.status !== 'ready') return <p>Loading</p>;
+    return (
+      <ul>
+        {state.rows.map((r) => (
+          <li key={r.id}>
+            <span>{String(r.values.number)} paid {String(r.values.amount_paid)}</span>
+            {r.actions.some((a) => a.id === 'refund') && <button onClick={() => void act(r.id, 'refund', { amount: 240 })}>Give money back</button>}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  it('lets the company\'s own component draw the rows its way, and sends its click through Cordon', async () => {
+    const { client, change } = fakeClient([view(1240, true), view(1000, false)]);
+    render(<OwnTable client={client} />);
+    expect(await screen.findByText('NW-1001 paid 1240')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Give money back' }));
+    await waitFor(() => expect(client.act).toHaveBeenCalledWith('cap-1240', { amount: 240 }));
+    expect(await screen.findByText('NW-1001 paid 1000')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Give money back' })).toBeNull();
+    act(() => change('flags'));
+    await waitFor(() => expect(client.render).toHaveBeenCalledTimes(3));
   });
 });

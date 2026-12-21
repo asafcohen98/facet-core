@@ -8,6 +8,7 @@ import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 import { createCordonClient } from '@facet/embed';
 import { CordonActivity, CordonApprovals, CordonWidget } from '@facet/embed/react';
 import { Button, Switch } from '@facet/ui';
+import { AcmeInvoices } from './AcmeInvoices';
 import './app.css';
 
 interface Config { issuer: string; clientId: string; cordonUrl: string; cordonConsoleUrl: string }
@@ -94,9 +95,9 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
             <p className="text-muted-foreground text-sm">{c.id} · {c.plan}</p>
             <p className="mt-2 text-sm"><span className="font-medium">Open ticket:</span> {c.ticket}</p>
           </section>
-          <section data-testid="acme-invoices"><CordonWidget client={cordon} widget="invoices" params={{ customer: c.id }} live /></section>
+          <section data-testid="acme-invoices"><AcmeInvoices key={c.id} client={cordon} customer={c.id} /></section>
           <section data-testid="acme-credits"><CordonWidget client={cordon} widget="credits" params={{ customer: c.id }} live /></section>
-          <p className="text-muted-foreground text-xs">Invoices and credits are shown through Cordon, for the person signed in. Acme's page holds no access rules.</p>
+          <p className="text-muted-foreground text-xs">Invoices is Acme's own table; credits is Cordon's ready-made panel. Both get their data and buttons through Cordon, for the person signed in, so Acme's page holds no access rules.</p>
           </>)}
         </main>
       </div>

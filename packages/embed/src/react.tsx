@@ -1,11 +1,12 @@
 // <CordonWidget>: a Cordon widget inside the company's own React app. It renders through the Render
 // Gate with the person's token, sends clicks to the Action Gate, renders again after a change, and,
 // with `live`, follows role, policy and flag changes without a click.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ActionOutcome, UiPayload } from '@facet/contract';
 import { UiPayload as UiPayloadSchema } from '@facet/contract';
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, WidgetView } from '@facet/ui';
 import type { CordonActivityEntry, CordonActivityPage, CordonApproval, CordonClient } from './client';
+import { createCordonView, type CordonView, type CordonViewOptions, type CordonViewState } from './view';
 
 export interface CordonWidgetProps {
   readonly client: CordonClient;
@@ -240,4 +241,19 @@ export function CordonActivity({ client, title }: CordonActivityProps) {
       </Dialog>
     </section>
   );
+}
+
+/**
+ * Headless, for the company's own React components: the widget's rows for this person, already through the
+ * Render Gate, and act() to send a click through the Action Gate. The component keeps its own markup and
+ * style; it shows a button only when the row lists that action.
+ *
+ *   const { state, act } = useCordonView(cordon, 'invoices', { customer: 'LUMEN-114' });
+ */
+export function useCordonView(client: CordonClient, widget: string, params: Record<string, string> = {}, opts: CordonViewOptions = {}): { state: CordonViewState; act: CordonView['act']; has: CordonView['has']; refresh: CordonView['refresh']; view: CordonView } {
+  const key = JSON.stringify(params);
+  const live = opts.live;
+  const view = useMemo(() => createCordonView(client, widget, JSON.parse(key) as Record<string, string>, live === undefined ? {} : { live }), [client, widget, key, live]);
+  const state = useSyncExternalStore(view.subscribe, view.get, view.get);
+  return { state, act: view.act, has: view.has, refresh: view.refresh, view };
 }
