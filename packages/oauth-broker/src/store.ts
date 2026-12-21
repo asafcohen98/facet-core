@@ -8,7 +8,14 @@ export interface BrokerUser {
   readonly email?: string;
   readonly name?: string;
 }
-export interface RegisteredClient { readonly clientId: string; readonly name: string; readonly redirectUris: readonly string[]; readonly createdAt: number }
+export interface RegisteredClient {
+  readonly clientId: string;
+  readonly name: string;
+  readonly redirectUris: readonly string[];
+  readonly createdAt: number;
+  /** SHA-256 of the secret, for a client that registered as confidential; the secret itself is never stored. */
+  readonly secretHash?: string;
+}
 export interface PendingAuthorization {
   readonly clientId: string;
   readonly redirectUri: string;

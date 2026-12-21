@@ -181,13 +181,18 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
     const bad = uris.find((u) => !redirectAllowed(u, o.redirectHosts ?? []));
     if (bad !== undefined) return oauthError(reply, 400, 'invalid_redirect_uri', `Not an allowed redirect URI: ${bad.slice(0, 200)}`);
     const method = b.token_endpoint_auth_method ?? 'none';
-    if (method !== 'none') return oauthError(reply, 400, 'invalid_client_metadata', 'Only public clients (token_endpoint_auth_method "none") can register.');
+    if (method !== 'none' && method !== 'client_secret_post' && method !== 'client_secret_basic') {
+      return oauthError(reply, 400, 'invalid_client_metadata', 'token_endpoint_auth_method must be none, client_secret_post or client_secret_basic.');
+    }
     const name = [...(str(b.client_name, 100) ?? 'An unnamed MCP client')].filter((ch) => ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127).join('');
-    const client: RegisteredClient = { clientId: `mcp_${random(18)}`, name, redirectUris: uris, createdAt: now() };
+    // Some hosts (Claude among them) register as confidential clients. They still use PKCE; the secret is checked as well.
+    const secret = method === 'none' ? undefined : random(32);
+    const client: RegisteredClient = { clientId: `mcp_${random(18)}`, name, redirectUris: uris, createdAt: now(), ...(secret === undefined ? {} : { secretHash: s256(secret) }) };
     if (!(await store.putClient(client))) return oauthError(reply, 503, 'temporarily_unavailable', 'Too many registered clients.');
     return reply.code(201).send({
       client_id: client.clientId, client_id_issued_at: Math.floor(client.createdAt / 1000), client_name: name, redirect_uris: uris,
-      token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope: SCOPE,
+      ...(secret === undefined ? {} : { client_secret: secret, client_secret_expires_at: 0 }),
+      token_endpoint_auth_method: method, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope: SCOPE,
     });
   });
 
@@ -316,13 +321,25 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
     return id === undefined || secret === undefined ? undefined : { id: decodeURIComponent(id), secret: decodeURIComponent(secret) };
   };
 
+  /** The registered client making a token request: its id from the body or Basic auth, and its secret if it has one. */
+  const registeredClient = async (req: FastifyRequest, b: Record<string, string | undefined>): Promise<RegisteredClient | 'bad_secret' | undefined> => {
+    const basic = basicAuth(req);
+    const id = basic?.id ?? b.client_id;
+    if (id === undefined || (basic !== undefined && b.client_id !== undefined && b.client_id !== basic.id)) return undefined;
+    const client = await store.getClient(id);
+    if (client?.secretHash === undefined) return client;
+    const secret = basic?.secret ?? b.client_secret;
+    return secret !== undefined && sameSecret(s256(secret), client.secretHash) ? client : 'bad_secret';
+  };
+
   app.post<{ Body: Record<string, string | undefined> }>('/token', async (req, reply) => {
     const b = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, string | undefined>;
     const grant = b.grant_type;
 
     if (grant === 'authorization_code') {
+      const client = await registeredClient(req, b);
+      if (client === 'bad_secret') return oauthError(reply, 401, 'invalid_client', 'Wrong client secret.');
       const c = b.code === undefined ? undefined : await store.takeCode(s256(b.code));
-      const client = b.client_id === undefined ? undefined : await store.getClient(b.client_id);
       if (c === undefined || c.expiresAt < now() || client === undefined || c.clientId !== client.clientId || c.redirectUri !== b.redirect_uri) {
         return oauthError(reply, 400, 'invalid_grant', 'The code is unknown, used, expired or not for this client.');
       }
@@ -332,6 +349,8 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
     }
 
     if (grant === 'refresh_token') {
+      const caller = await registeredClient(req, b);
+      if (caller === 'bad_secret') return oauthError(reply, 401, 'invalid_client', 'Wrong client secret.');
       const hash = b.refresh_token === undefined ? undefined : s256(b.refresh_token);
       const r = hash === undefined ? undefined : await store.takeRefresh(hash);
       if (r === undefined) {
@@ -340,7 +359,7 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
         return oauthError(reply, 400, 'invalid_grant', 'The refresh token is unknown, used or expired.');
       }
       const client = await store.getClient(r.clientId);
-      if (r.expiresAt < now() || client === undefined || b.client_id !== r.clientId) return oauthError(reply, 400, 'invalid_grant', 'The refresh token is not valid for this client.');
+      if (r.expiresAt < now() || client === undefined || caller?.clientId !== r.clientId) return oauthError(reply, 400, 'invalid_grant', 'The refresh token is not valid for this client.');
       if (b.resource !== undefined && b.resource.replace(/\/$/, '') !== r.resource.replace(/\/$/, '')) return oauthError(reply, 400, 'invalid_target', 'The resource does not match.');
       if (await store.familyRevoked(r.family)) return oauthError(reply, 400, 'invalid_grant', 'This sign-in was ended.');
       return issueFor(client, r.user, r.resource, r.family);

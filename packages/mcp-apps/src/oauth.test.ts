@@ -72,13 +72,13 @@ afterAll(async () => {
 });
 
 /** An MCP client's OAuth state, kept in memory. */
-function memoryProvider(redirect: string): OAuthClientProvider & { lastAuthorizationUrl?: URL } {
+function memoryProvider(redirect: string, method: 'none' | 'client_secret_post' | 'client_secret_basic' = 'none'): OAuthClientProvider & { lastAuthorizationUrl?: URL } {
   let info: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
   let tokens: Awaited<ReturnType<OAuthClientProvider['tokens']>>;
   let verifier = '';
   const p: OAuthClientProvider & { lastAuthorizationUrl?: URL } = {
     get redirectUrl() { return redirect; },
-    get clientMetadata() { return { client_name: 'Test MCP client', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }; },
+    get clientMetadata() { return { client_name: 'Test MCP client', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: method }; },
     clientInformation: () => info,
     saveClientInformation: (i) => { info = i; },
     tokens: () => tokens,
@@ -110,8 +110,8 @@ async function signInInBrowser(authorizationUrl: URL, person: string, decision: 
   return new URL(back.headers.get('location') ?? '');
 }
 
-async function signedInClient(person: string) {
-  const provider = memoryProvider('http://127.0.0.1:65530/callback');
+async function signedInClient(person: string, method: 'none' | 'client_secret_post' | 'client_secret_basic' = 'none') {
+  const provider = memoryProvider('http://127.0.0.1:65530/callback', method);
   expect(await auth(provider, { serverUrl: `${MCP}/mcp` })).toBe('REDIRECT');
   const back = await signInInBrowser(provider.lastAuthorizationUrl!, person);
   expect(back.searchParams.get('iss')).toBe(BROKER);
@@ -175,11 +175,25 @@ describe('MCP sign-in per employee', () => {
     expect(back.searchParams.get('error')).toBe('access_denied');
   });
 
+  it('registers clients that ask for a secret (as Claude does), and holds them to it', async () => {
+    for (const method of ['client_secret_post', 'client_secret_basic'] as const) {
+      const { client, provider } = await signedInClient('sam@northwind', method);
+      const info = await provider.clientInformation();
+      expect(info?.client_secret).toBeTruthy();
+      expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+      await client.close();
+      // The refresh token alone is not enough without the client's secret.
+      const tokens = await provider.tokens();
+      const res = await fetch(`${BROKER}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokens!.refresh_token!, client_id: info!.client_id, client_secret: 'wrong' }) });
+      expect(res.status).toBe(401);
+    }
+  });
+
   it('refuses registrations that would redirect somewhere unsafe', async () => {
     const reg = (uris: string[], extra: Record<string, unknown> = {}) => fetch(`${BROKER}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: uris, ...extra }) });
     expect((await reg(['http://evil.example/cb'])).status).toBe(400);
     expect((await reg(['javascript:alert(1)'])).status).toBe(400);
-    expect((await reg(['https://claude.ai/api/mcp/auth_callback'], { token_endpoint_auth_method: 'client_secret_post' })).status).toBe(400);
+    expect((await reg(['https://claude.ai/api/mcp/auth_callback'], { token_endpoint_auth_method: 'private_key_jwt' })).status).toBe(400);
     expect((await reg(['https://claude.ai/api/mcp/auth_callback'])).status).toBe(201);
     // An unregistered redirect is never followed.
     const bad = await fetch(`${BROKER}/authorize?client_id=nope&redirect_uri=https%3A%2F%2Fevil.example&response_type=code&code_challenge=x&code_challenge_method=S256`, { redirect: 'manual' });
