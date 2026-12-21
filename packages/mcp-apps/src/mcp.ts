@@ -92,7 +92,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
 
   for (const [id, w] of Object.entries(deps.manifest.widgets)) {
     const uri = `ui://facet/${id}`;
-    const input = z.object(Object.fromEntries(w.source.params.map((p) => [p, z.string().max(200).optional().describe(`Filter by ${p}`)])));
+    const input = z.object(Object.fromEntries(w.source.params.map((p) => [p, z.string().max(200).optional().describe(`Filter by ${p} (a name or an id; part of one is enough). Leave it out to show everything.`)])));
     registerAppTool(server, id, {
       title: w.title,
       description: `Show ${w.title} to the person, filtered and redacted for their role. Actions: ${Object.values(w.actions).map((a) => a.label).join(', ') || 'none'} (buttons the person confirms).`,

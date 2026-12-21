@@ -86,6 +86,19 @@ export function seedBilling(): Record<string, TenantBook> {
   };
 }
 
+/** The end customers' names, so a person (or an agent) can look them up by name as well as by id. */
+export const CUSTOMER_NAMES: Readonly<Record<string, string>> = {
+  'LUMEN-114': 'Lumen Labs', 'BLUEPINE-07': 'Bluepine', 'QUARRY-3': 'Quarry & Co', 'NORTHWIND-12': 'Northwind Traders',
+};
+
+/** A customer filter matches the id exactly, or part of the id or name, ignoring case. */
+export function customerMatches(id: string, query: string | undefined): boolean {
+  if (query === undefined) return true;
+  const q = query.trim().toLowerCase();
+  if (q === '') return true;
+  return id.toLowerCase().includes(q) || (CUSTOMER_NAMES[id] ?? '').toLowerCase().includes(q);
+}
+
 /** Refunds per customer per 24 h before the backend asks for approval. */
 export const VELOCITY_LIMIT = 2;
 
@@ -111,7 +124,7 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
       const b = book(ctx);
       switch (op) {
         case 'listInvoices':
-          return copy(b.invoices.filter((i) => params.customer === undefined || i.customer === params.customer));
+          return copy(b.invoices.filter((i) => customerMatches(i.customer, params.customer)));
         case 'getInvoice': {
           const i = b.invoices.find((x) => x.id === params.id);
           if (i === undefined) throw new BackendError('not_found', 'no such invoice');

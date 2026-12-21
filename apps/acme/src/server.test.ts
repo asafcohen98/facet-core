@@ -76,6 +76,9 @@ describe("Acme's answers to Cordon", () => {
     const inv = await app.inject({ url: '/invoices?customer=LUMEN-114', headers: { authorization: 'Bearer bk', 'x-tenant-id': 'northwind' } });
     expect(inv.statusCode).toBe(200);
     expect(JSON.stringify(inv.json())).toContain('NW-1001');
+    // An agent asks by the customer's name, in its own casing.
+    const byName = await app.inject({ url: '/invoices?customer=Lumen%20labs', headers: { authorization: 'Bearer bk', 'x-tenant-id': 'northwind' } });
+    expect((byName.json() as { number: string }[]).map((i) => i.number)).toEqual(['NW-1001', 'NW-1002']);
     expect((await app.inject({ url: '/invoices', headers: { authorization: 'Bearer nope', 'x-tenant-id': 'northwind' } })).statusCode).toBe(401);
     expect((await app.inject('/acme-config.json')).json()).toEqual({ issuer: `${URL_}/idp`, clientId: 'acme-portal', cordonUrl: 'https://cordon.test', cordonConsoleUrl: 'https://cordon.test' });
   });
