@@ -30,11 +30,14 @@ writes that file when you flip a flag (flagd picks the change up within a few se
 ## The demo
 Tenants Orbitly and Kestrel Labs; roles Viewer, Support, Finance Manager; refunds over $500 need a
 finance manager; a third refund for a customer within 24 hours goes to approval by the backend's own
-velocity check. See the demo script in [PLAN.md](PLAN.md).
+velocity check. A second widget, Account credits, has its own action from the same manifest: Support can
+issue a credit up to $100 directly, and a larger one waits for a finance manager. See the demo script in
+[PLAN.md](PLAN.md).
 
-The Manifest tab edits the mapping manifest live: who sees which field, rule decisions and thresholds,
-or the YAML itself. The proxy applies a valid change to the next render and action and records it,
-with the full text, in each tenant's audit chain.
+The Manifest tab edits the mapping manifest: who sees which field, rule decisions and thresholds, or the
+YAML itself. One admin proposes the change, a second one approves it (never their own), and the proxy
+applies it to the next render and action and records it, with the full text, in each tenant's audit
+chain. A version that was in force can be restored in one click.
 
 `pnpm manifest:check` compares the manifest with the backend's own OpenAPI file
 (`apps/billing-api/openapi.yaml`) and runs in CI: a field the backend starts returning fails the build until

@@ -1,9 +1,9 @@
-# Cordon asks `credits:read` as action `read` on kind `credits`.
+# Cordon asks `credits:read` and `credits:issue` as actions `read` and `issue` on kind `credits`.
 apiVersion: api.cerbos.dev/v1
 resourcePolicy:
   version: default
   resource: credits
   rules:
-    - actions: [read]
+    - actions: [read, issue]
       effect: EFFECT_ALLOW
-      roles: [finance_manager]
+      roles: [support, finance_manager]

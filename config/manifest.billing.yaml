@@ -58,8 +58,26 @@ widgets:
     title: Account credits
     kind: detail
     source: { op: getCredits, params: [customer] }
+    lookup: { op: getCreditAccount }
     recordId: id
     requires: { permission: "credits:read", flag: credits_panel }
     fields:
       customer: { label: Customer, toModel: true }
       balance:  { label: Credit balance, format: currency, toModel: true }
+    actions:
+      issue_credit:
+        label: Issue credit
+        execute: { op: issueCredit }
+        requires: { permission: "credits:issue", flag: credits_panel }
+        input:
+          amount: { type: number, label: Amount (USD), min: 1, max: 1000 }
+          reason: { type: string, label: Reason, maxLength: 200 }
+        rules:
+          - id: big-credit
+            when:
+              - { field: input.amount, op: gt, value: 100 }
+              - { notRoles: [finance_manager] }
+            decision: approval
+            approvers: [finance_manager]
+            reason: Credits over $100 need a finance manager's approval.
+        default: allow

@@ -199,8 +199,34 @@ test('the same widget embedded in the company\'s own app, through the SDK, follo
   const desk = page.frameLocator('iframe[title="The company\'s own support desk"]');
   await expect(desk.getByTestId('desk-user')).toContainText('sam@orbitly');
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' }).first()).toBeVisible();
-  // Support has no credits permission: Cordon says so, and the page shows its reason.
-  await expect(desk.getByTestId('desk-credits')).toContainText('Account credits');
+  // The credits panel, with its own action, comes from the same manifest.
+  await expect(desk.getByTestId('desk-credits').getByRole('button', { name: 'Issue credit' })).toBeVisible();
   await page.getByTestId('role-viewer').click();
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' })).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('the credits widget has its own action: Support issues a small credit, a big one waits for the Finance Manager', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('button', { name: 'Account credits' }).click();
+  await expect(page.getByRole('cell', { name: '$300.00' })).toBeVisible();
+  const issue = async (amount: string, reason: string) => {
+    await page.getByRole('button', { name: 'Issue credit' }).click();
+    await page.getByLabel('Amount (USD)').fill(amount);
+    await page.getByLabel('Reason').fill(reason);
+    await page.getByRole('button', { name: 'Confirm issue credit' }).click();
+  };
+  await issue('40', 'Downtime on Dec 19');
+  await expect(page.getByText('Done')).toBeVisible();
+  await closeDialog(page);
+  await expect(page.getByRole('cell', { name: '$340.00' })).toBeVisible();
+  await issue('250', 'Charged twice in November');
+  await expect(page.getByText('Sent for approval')).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText("Credits over $100 need a finance manager's approval.");
+  await closeDialog(page);
+
+  await signIn(page, 'fiona@orbitly');
+  await page.getByRole('button', { name: 'Account credits' }).click();
+  await page.getByTestId('approve').first().click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('Approved and executed');
+  await expect(page.getByRole('cell', { name: '$590.00' })).toBeVisible();
 });

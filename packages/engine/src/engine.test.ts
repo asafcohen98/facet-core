@@ -144,6 +144,48 @@ describe('Action Gate', () => {
   });
 });
 
+describe('A second widget with its own action: account credits', () => {
+  const credits = async (user: string) => {
+    const r = await engine.render({ token: await as(user), widget: 'credits', params: { customer: 'ACME-114' }, surface: 'test' });
+    if (!r.ok) throw new Error('expected a render');
+    return r.payload;
+  };
+  const issueOf = async (user: string) => {
+    const p = await credits(user);
+    if (p.kind === 'unavailable') throw new Error('expected a view');
+    const a = p.rows[0]!.actions.find((x) => x.id === 'issue_credit');
+    if (a === undefined) throw new Error('no Issue credit action');
+    return a;
+  };
+
+  it('Support issues a small credit directly; the balance moves', async () => {
+    const a = await issueOf('sam@orbitly');
+    expect(a.notes).toEqual(["Credits over $100 need a finance manager's approval."]);
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: a.capability, input: { amount: 40, reason: 'Downtime on Dec 19' }, surface: 'test' }))
+      .toMatchObject({ outcome: 'executed', result: { customer: 'ACME-114', amount: 40, balance: 340 } });
+    const after = await credits('sam@orbitly');
+    expect(after.kind !== 'unavailable' && after.rows[0]!.values.balance).toBe(340);
+  });
+
+  it('Support asking for $250 waits for the Finance Manager, who approves; Support cannot approve it', async () => {
+    const a = await issueOf('sam@orbitly');
+    const r = await engine.act({ token: await as('sam@orbitly'), capability: a.capability, input: { amount: 250, reason: 'Double charge in November' }, surface: 'test' });
+    expect(r).toMatchObject({ outcome: 'pending_approval', rule: 'manifest:credits.issue_credit#big-credit' });
+    expect(await engine.decide(await as('sam@orbitly'), r.approvalId!, 'approve', 'test')).toMatchObject({ outcome: 'blocked' });
+    expect(await engine.decide(await as('fiona@orbitly'), r.approvalId!, 'approve', 'test')).toMatchObject({ outcome: 'executed', result: { balance: 550 } });
+  });
+
+  it('the Finance Manager issues $250 directly; nobody can go past the input limits, and the Viewer gets no widget', async () => {
+    const fiona = await issueOf('fiona@orbitly');
+    expect(await engine.act({ token: await as('fiona@orbitly'), capability: fiona.capability, input: { amount: 250, reason: 'Goodwill' }, surface: 'test' })).toMatchObject({ outcome: 'executed' });
+    const sam = await issueOf('sam@orbitly');
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: sam.capability, input: { amount: 5000, reason: 'x' }, surface: 'test' })).toMatchObject({ outcome: 'blocked' });
+    const sam2 = await issueOf('sam@orbitly');
+    expect(await engine.act({ token: await as('sam@orbitly'), capability: sam2.capability, input: { amount: 20 }, surface: 'test' })).toMatchObject({ outcome: 'blocked' });
+    expect(await credits('vera@orbitly')).toMatchObject({ kind: 'unavailable' });
+  });
+});
+
 describe('"What they saw" audit log', () => {
   it('records each render with its exact payload (capabilities by id only), and each decision with its rule', async () => {
     await invoices('vera@orbitly');

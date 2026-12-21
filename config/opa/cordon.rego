@@ -16,8 +16,8 @@ roles := data.assignments[input.user.tenant][input.user.id] if {
 
 grants := {
 	"viewer": {"invoices:read"},
-	"support": {"invoices:read", "refunds:create"},
-	"finance_manager": {"invoices:read", "refunds:create", "credits:read"},
+	"support": {"invoices:read", "refunds:create", "credits:read", "credits:issue"},
+	"finance_manager": {"invoices:read", "refunds:create", "credits:read", "credits:issue"},
 }
 
 default allow := false

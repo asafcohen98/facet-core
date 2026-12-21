@@ -27,6 +27,13 @@ describe('billing API through the REST BackendAdapter', () => {
     expect(await backend.read('checkRefundVelocity', { id: 'inv_o_1002', amount: '5' }, ctx)).toEqual({ decision: 'allow' });
   });
 
+  it('issues a credit, refuses one above its own ceiling, and needs a reason', async () => {
+    expect(await backend.read('getCreditAccount', { id: 'ACME-114' }, ctx)).toEqual({ id: 'ACME-114', customer: 'ACME-114', balance: 300 });
+    expect(await backend.execute('issueCredit', { id: 'ACME-114', amount: 25, reason: 'Outage' }, ctx)).toMatchObject({ ok: true, status: 201, body: { balance: 325, by: 'sam@orbitly' } });
+    expect(await backend.execute('issueCredit', { id: 'ACME-114', amount: 5000, reason: 'x' }, ctx)).toMatchObject({ ok: false, status: 422 });
+    expect(await backend.execute('issueCredit', { id: 'ACME-114', amount: 5 }, ctx)).toMatchObject({ ok: false, status: 400 });
+  });
+
   it('keeps tenants apart and refuses calls without the service key', async () => {
     await expect(backend.read('getInvoice', { id: 'inv_o_1001' }, { tenantId: 'kestrel', userId: 'kai@kestrel' })).rejects.toThrow();
     const res = await app.inject({ method: 'GET', url: '/invoices', headers: { 'x-tenant-id': 'orbitly' } });
@@ -40,12 +47,15 @@ describe('openapi.yaml describes what the API really returns', () => {
   const app = buildBillingApi({ billing: createMockBilling(), serviceKey: 'k' });
   const get = async (url: string) => (await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' } })).json() as Record<string, unknown>;
 
-  it('for invoices, credits and refunds', async () => {
+  it('for invoices, credits, refunds and credit grants', async () => {
     const list = (await get('/invoices?customer=ACME-114')) as unknown as Record<string, unknown>[];
     expect(Object.keys(list[0]!).sort()).toEqual(keys('Invoice'));
     expect(Object.keys(await get('/invoices/inv_o_1001')).sort()).toEqual(keys('Invoice'));
     expect(Object.keys(await get('/customers/ACME-114/credits')).sort()).toEqual(keys('Credits'));
     const refund = await app.inject({ method: 'POST', url: '/invoices/inv_o_1002/refunds', headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' }, payload: { amount: 5 } });
     expect(Object.keys(refund.json() as object).sort()).toEqual(keys('Refund'));
+    expect(Object.keys(await get('/credit-accounts/ACME-114')).sort()).toEqual(keys('Credits'));
+    const grant = await app.inject({ method: 'POST', url: '/credit-accounts/ACME-114/grants', headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' }, payload: { amount: 5, reason: 'Outage' } });
+    expect(Object.keys(grant.json() as object).sort()).toEqual(keys('CreditGrant'));
   });
 });

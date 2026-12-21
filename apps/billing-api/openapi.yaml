@@ -43,6 +43,23 @@ paths:
         - { name: customer, in: path, required: true, schema: { type: string } }
       responses:
         "200": { description: Account credits, content: { application/json: { schema: { $ref: "#/components/schemas/Credits" } } } }
+  /credit-accounts/{id}:
+    get:
+      operationId: getCreditAccount
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: One customer's credit account, content: { application/json: { schema: { $ref: "#/components/schemas/Credits" } } } }
+  /credit-accounts/{id}/grants:
+    post:
+      operationId: issueCredit
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreditGrantRequest" } } }
+      responses:
+        "201": { description: The grant and the new balance, content: { application/json: { schema: { $ref: "#/components/schemas/CreditGrant" } } } }
 components:
   securitySchemes:
     serviceKey: { type: http, scheme: bearer }
@@ -87,3 +104,19 @@ components:
       properties:
         amount: { type: number }
         reason: { type: string, maxLength: 200 }
+    CreditGrantRequest:
+      type: object
+      required: [amount, reason]
+      properties:
+        amount: { type: number, maximum: 1000 }
+        reason: { type: string, maxLength: 200 }
+    CreditGrant:
+      type: object
+      properties:
+        id: { type: string }
+        customer: { type: string }
+        amount: { type: number }
+        reason: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+        balance: { type: number }

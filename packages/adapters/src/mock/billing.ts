@@ -26,10 +26,24 @@ export interface Refund {
   at: string;
 }
 
+export interface CreditGrant {
+  id: string;
+  customer: string;
+  amount: number;
+  reason: string;
+  by: string;
+  at: string;
+  balance: number;
+}
+
+/** The billing team's own ceiling on one credit grant, whatever Cordon's rules say. */
+export const MAX_CREDIT_GRANT = 1000;
+
 interface TenantBook {
   invoices: Invoice[];
   refunds: Refund[];
   credits: Record<string, number>;
+  grants: CreditGrant[];
 }
 
 const inv = (id: string, number: string, customer: string, email: string, card: string, paid: number, issued: string, note: string): Invoice => ({
@@ -47,6 +61,7 @@ export function seedBilling(): Record<string, TenantBook> {
       ],
       refunds: [],
       credits: { 'ACME-114': 300, 'GLOBEX-07': 0 },
+      grants: [],
     },
     kestrel: {
       invoices: [
@@ -55,6 +70,7 @@ export function seedBilling(): Record<string, TenantBook> {
       ],
       refunds: [],
       credits: { 'ACME-114': 50 },
+      grants: [],
     },
   };
 }
@@ -65,6 +81,7 @@ export const VELOCITY_LIMIT = 2;
 export interface MockBilling extends BackendAdapter {
   reset(): void;
   refunds(tenantId: string): readonly Refund[];
+  grants(tenantId: string): readonly CreditGrant[];
 }
 
 export function createMockBilling(opts: { clock?: () => number; ids?: () => string } = {}): MockBilling {
@@ -89,8 +106,9 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
           if (i === undefined) throw new BackendError('not_found', 'no such invoice');
           return copy(i);
         }
-        case 'getCredits': {
-          const c = params.customer ?? '';
+        case 'getCredits':
+        case 'getCreditAccount': {
+          const c = (op === 'getCredits' ? params.customer : params.id) ?? '';
           if (!Object.hasOwn(b.credits, c)) throw new BackendError('not_found', 'no such customer');
           return { id: c, customer: c, balance: b.credits[c] };
         }
@@ -110,6 +128,18 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
     },
     async execute(op, input, ctx) {
       const b = book(ctx);
+      if (op === 'issueCredit') {
+        const customer = typeof input.id === 'string' ? input.id : '';
+        if (!Object.hasOwn(b.credits, customer)) return { ok: false, status: 404, body: { error: 'no such customer' } };
+        const amount = input.amount;
+        if (typeof amount !== 'number' || !(amount > 0)) return { ok: false, status: 422, body: { error: 'amount must be positive' } };
+        if (amount > MAX_CREDIT_GRANT) return { ok: false, status: 422, body: { error: `one credit grant is at most ${String(MAX_CREDIT_GRANT)}` } };
+        const balance = Math.round(((b.credits[customer] ?? 0) + amount) * 100) / 100;
+        b.credits[customer] = balance;
+        const g: CreditGrant = { id: `cg_${String(b.grants.length + 1).padStart(4, '0')}`, customer, amount, reason: typeof input.reason === 'string' ? input.reason : '', by: ctx.userId, at: new Date(now()).toISOString(), balance };
+        b.grants.push(g);
+        return { ok: true, status: 201, body: copy(g) };
+      }
       if (op !== 'createRefund') throw new BackendError('unknown_op', `unknown write op ${op}`);
       const i = b.invoices.find((x) => x.id === input.id);
       if (i === undefined) return { ok: false, status: 404, body: { error: 'no such invoice' } };
@@ -127,5 +157,6 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
       books = seedBilling();
     },
     refunds: (t) => copy(books[t]?.refunds ?? []),
+    grants: (t) => copy(books[t]?.grants ?? []),
   };
 }

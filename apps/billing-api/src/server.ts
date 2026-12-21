@@ -40,6 +40,13 @@ export function buildBillingApi(opts: { billing: MockBilling; serviceKey: string
     r.get<{ Params: { id: string }; Querystring: { amount?: string } }>('/invoices/:id/refund-check', async (req, reply) =>
       read('checkRefundVelocity', { id: req.params.id, ...(req.query.amount === undefined ? {} : { amount: String(req.query.amount) }) }, req, reply));
     r.get<{ Params: { customer: string } }>('/customers/:customer/credits', async (req, reply) => read('getCredits', { customer: req.params.customer }, req, reply));
+    r.get<{ Params: { id: string } }>('/credit-accounts/:id', async (req, reply) => read('getCreditAccount', { id: req.params.id }, req, reply));
+    r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown } }>('/credit-accounts/:id/grants', {
+      schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 } }, required: ['amount', 'reason'] } },
+    }, async (req, reply) => {
+      const res = await opts.billing.execute('issueCredit', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req));
+      return reply.code(res.status).send(res.body);
+    });
     r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown } }>('/invoices/:id/refunds', {
       schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 } }, required: ['amount'] } },
     }, async (req, reply) => {

@@ -20,8 +20,8 @@ export const DEMO_USERS: readonly MockUser[] = [
 
 export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   viewer: ['invoices:read'],
-  support: ['invoices:read', 'refunds:create'],
-  finance_manager: ['invoices:read', 'refunds:create', 'credits:read'],
+  support: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
+  finance_manager: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
 };
 
 /**
@@ -46,6 +46,8 @@ export const BILLING_REST_OPS = {
   listInvoices: { method: 'GET', path: '/invoices', query: ['customer'] },
   getInvoice: { method: 'GET', path: '/invoices/{id}' },
   getCredits: { method: 'GET', path: '/customers/{customer}/credits' },
+  getCreditAccount: { method: 'GET', path: '/credit-accounts/{id}' },
+  issueCredit: { method: 'POST', path: '/credit-accounts/{id}/grants', body: ['amount', 'reason'] },
   checkRefundVelocity: { method: 'GET', path: '/invoices/{id}/refund-check', query: ['amount'] },
   createRefund: { method: 'POST', path: '/invoices/{id}/refunds', body: ['amount', 'reason'] },
 } as const;
