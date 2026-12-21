@@ -47,6 +47,8 @@ test('a finance manager signs in with the company IdP, reads her tenant\'s log a
   const row = page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@northwind' }).filter({ hasText: 'render' }).first();
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: 'What they saw' }).click();
+  await expect(page.getByTestId('admin-snapshot-screen')).toBeVisible();
+  await page.getByTestId('admin-snapshot-raw').click();
   await expect(page.getByTestId('admin-snapshot')).toContainText('"widget": "invoices"');
   await page.keyboard.press('Escape');
   // Opening it was written to the same log, under her name.

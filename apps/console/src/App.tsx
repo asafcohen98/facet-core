@@ -15,6 +15,7 @@ import { AdminConsole } from './AdminConsole';
 import { ChangeRequests } from './ChangeRequests';
 import { outcomeLabel, outcomeVariant } from './outcomes';
 import { ManifestEditor } from './ManifestEditor';
+import { Replay } from './Replay';
 import { DESK, MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
 const CUSTOMER = 'LUMEN-114';
@@ -326,8 +327,8 @@ export function App() {
       {snapshot !== undefined && (
         <Dialog open onOpenChange={(o) => !o && setSnapshot(undefined)}>
           <DialogContent className="max-w-3xl">
-            <DialogHeader><DialogTitle>Entry #{snapshot.entry.seq}: {snapshot.entry.kind === 'manifest.update' ? 'the rules that took effect' : 'exactly what was shown'}</DialogTitle></DialogHeader>
-            <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs">{isManifestSnapshot(snapshot.body) ? snapshot.body.manifest : JSON.stringify(snapshot.body, null, 2)}</pre>
+            <DialogHeader><DialogTitle>Entry #{snapshot.entry.seq}: {snapshot.entry.kind === 'manifest.update' ? 'the rules that took effect' : 'the screen as they saw it'}</DialogTitle></DialogHeader>
+            {isManifestSnapshot(snapshot.body) ? <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs">{snapshot.body.manifest}</pre> : <Replay body={snapshot.body} testId="snapshot" />}
           </DialogContent>
         </Dialog>
       )}
@@ -653,7 +654,7 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
               {e.kind === 'manifest.update'
                 ? <ManifestChanges changes={e.context.changes} />
                 : e.context.flags !== undefined && <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>}
-              {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>{e.kind === 'manifest.update' ? 'View this manifest version' : 'View the rendered payload'}</Button>}
+              {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>{e.kind === 'manifest.update' ? 'View this manifest version' : 'What they saw'}</Button>}
             </li>
           ))}
         </ol>

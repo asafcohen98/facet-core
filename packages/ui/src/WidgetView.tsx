@@ -52,9 +52,11 @@ export interface WidgetViewProps {
   readonly onAct: (action: UiAction, input: Record<string, unknown>) => Promise<ActionOutcome>;
   /** Called after an action that changed data, so the host can render again. */
   readonly onChanged?: () => void;
+  /** Show a saved screen as it was: the same rows and buttons, with the buttons inert. */
+  readonly replay?: boolean;
 }
 
-export function WidgetView({ payload, onAct, onChanged }: WidgetViewProps) {
+export function WidgetView({ payload, onAct, onChanged, replay = false }: WidgetViewProps) {
   const [open, setOpen] = useState<{ action: UiAction; row: string } | undefined>();
   if (payload.kind === 'unavailable') {
     return (
@@ -92,7 +94,7 @@ export function WidgetView({ payload, onAct, onChanged }: WidgetViewProps) {
                 {hasActions && (
                   <TableCell className="text-right">
                     {r.actions.map((a) => (
-                      <Button key={a.id} size="sm" variant="outline" onClick={() => setOpen({ action: a, row: String(r.values.number ?? r.id) })}>
+                      <Button key={a.id} size="sm" variant="outline" disabled={replay} title={replay ? 'This button was on their screen' : undefined} onClick={() => setOpen({ action: a, row: String(r.values.number ?? r.id) })}>
                         {a.label}
                       </Button>
                     ))}

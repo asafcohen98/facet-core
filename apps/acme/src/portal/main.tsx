@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 import { createCordonClient } from '@facet/embed';
 import { CordonWidget } from '@facet/embed/react';
-import { Button } from '@facet/ui';
+import { Button, Switch } from '@facet/ui';
 import './app.css';
 
 interface Config { issuer: string; clientId: string; cordonUrl: string; cordonConsoleUrl: string }
@@ -76,12 +76,7 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
           ))}
         </nav>
         <main className="grid content-start gap-6">
-          {c === undefined ? (
-            <section className="grid gap-2 rounded-xl border bg-white p-5">
-              <h1 className="text-xl font-semibold">Acme's own team works in Cordon</h1>
-              <p className="text-muted-foreground text-sm">You are signed in as Acme staff. Customers' billing is for their own people; open the Cordon console to see rules, approvals and the activity log.</p>
-            </section>
-          ) : (<>
+          {c === undefined ? <AcmeSettings token={token} /> : (<>
           <section className="grid gap-1 rounded-xl border bg-white p-5">
             <h1 className="text-2xl font-semibold">{c.name}</h1>
             <p className="text-muted-foreground text-sm">{c.id} · {c.plan}</p>
@@ -94,6 +89,55 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
         </main>
       </div>
     </div>
+  );
+}
+
+interface Settings { customers: { id: string; name: string; flags: Record<string, boolean> }[]; supportRefunds: boolean; told?: boolean }
+const FLAG_LABEL: Record<string, { name: string; what: string }> = {
+  refunds_v2: { name: 'Refunds', what: 'The Refund button on invoices.' },
+  credits_panel: { name: 'Credits panel', what: 'The credits panel and its Issue credit button.' },
+};
+
+/** Acme's own staff: the switches Acme already had (flags per customer, and what support may do). Cordon reads them live. */
+function AcmeSettings({ token }: { token: string }) {
+  const [s, setS] = useState<Settings>();
+  const [note, setNote] = useState<string>();
+  const call = async (path: string, body?: unknown) => {
+    const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    if (!r.ok) { setNote(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'That did not work.'); return; }
+    const next = (await r.json()) as Settings;
+    setS(next);
+    if (next.told !== undefined) setNote(next.told ? 'Saved. Open screens at that customer change now, through Cordon.' : 'Saved. Cordon was not told, so open screens change on their next load.');
+  };
+  useEffect(() => { void call('/acme-admin/settings'); }, [token]);
+  return (
+    <section className="grid gap-4" data-testid="acme-settings">
+      <div className="grid gap-1 rounded-xl border bg-white p-5">
+        <h1 className="text-xl font-semibold">Acme Billing settings for your customers</h1>
+        <p className="text-muted-foreground text-sm">These are Acme's own flags and roles, in Acme's own systems. Cordon reads them on every screen, so a change shows up on screens that are already open, with nothing deployed.</p>
+      </div>
+      {note !== undefined && <p className="text-sm" role="status" data-testid="acme-settings-note">{note}</p>}
+      {s?.customers.map((x) => (
+        <div key={x.id} className="grid gap-3 rounded-xl border bg-white p-5" data-testid={`acme-settings-${x.id}`}>
+          <h2 className="font-medium">{x.name}</h2>
+          {Object.entries(x.flags).map(([k, v]) => (
+            <label key={k} className="flex items-center justify-between gap-4 text-sm">
+              <span><span className="font-medium">{FLAG_LABEL[k]?.name ?? k}</span><span className="text-muted-foreground block text-xs">{FLAG_LABEL[k]?.what ?? ''}</span></span>
+              <Switch checked={v} onCheckedChange={(on) => void call('/acme-admin/flags', { tenant: x.id, flag: k, value: on })} data-testid={`acme-flag-${x.id}-${k}`} />
+            </label>
+          ))}
+        </div>
+      ))}
+      {s !== undefined && (
+        <div className="grid gap-3 rounded-xl border bg-white p-5">
+          <h2 className="font-medium">Roles, for every customer</h2>
+          <label className="flex items-center justify-between gap-4 text-sm">
+            <span><span className="font-medium">Support may refund</span><span className="text-muted-foreground block text-xs">When off, only a finance manager sees the Refund button.</span></span>
+            <Switch checked={s.supportRefunds} onCheckedChange={(on) => void call('/acme-admin/support-refunds', { value: on })} data-testid="acme-support-refunds" />
+          </label>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -14,6 +14,7 @@ import {
 } from '@facet/ui';
 import { adminApi, api, type AdminMe, type Approval, type AuditEntry, type AuditPage, type Governance, type Health, type OpenedSnapshot, type PilotOverview, type PolicyView } from './api';
 import { outcomeLabel, outcomeVariant } from './outcomes';
+import { Replay } from './Replay';
 
 const MANIFEST_LOG = '_cordon';
 const tenantName = (t: string) => (t === MANIFEST_LOG ? 'Rule changes' : t);
@@ -662,10 +663,10 @@ function AuditLog({ tenant, token }: { tenant: string; token: () => Promise<stri
             <DialogDescription>
               {opened?.purged === true
                 ? 'This payload was deleted under the retention policy. The entry and its hash are still in the log.'
-                : 'The exact redacted payload the person was shown. Its hash matches the log entry. This viewing is now in the log.'}
+                : 'The screen exactly as the person saw it, from the payload kept in the log. Its hash matches the entry. This viewing is now in the log.'}
             </DialogDescription>
           </DialogHeader>
-          {opened !== undefined && !opened.purged && <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs" data-testid="admin-snapshot">{JSON.stringify(opened.payload, null, 2)}</pre>}
+          {opened !== undefined && !opened.purged && <Replay body={opened.payload} testId="admin-snapshot" />}
         </DialogContent>
       </Dialog>
     </Card>

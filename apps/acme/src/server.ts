@@ -7,13 +7,14 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import type { JWK, JWTVerifyGetKey } from 'jose';
+import { createLocalJWKSet, jwtVerify, type JWK, type JWTVerifyGetKey } from 'jose';
 import { createCordonAssertionVerifier, createMockBilling } from '@facet/adapters';
 import { buildBillingApi } from '@facet-app/billing-api';
 import { registerIdp, type IdpClient } from './idp';
 
 /** Acme's own grants: which role may do what. Cordon asks; Acme answers. Change a line, the next screen follows. */
-export const ACME_GRANTS: Readonly<Record<string, readonly string[]>> = {
+export type Grants = Readonly<Record<string, readonly string[]>>;
+export const ACME_GRANTS: Grants = {
   viewer: ['invoices:read'],
   support: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
   finance_manager: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue', 'cordon:audit.read'],
@@ -47,6 +48,10 @@ export interface AcmeOptions {
   readonly flagsOff?: readonly string[];
   /** The built portal (dist/). */
   readonly portalDir?: string;
+  /** Cordon's change hook secret: when Acme's staff flip a switch, Acme tells Cordon, and open screens follow. */
+  readonly changesSecret?: string;
+  /** Sends the change notice (tests replace it). */
+  readonly fetch?: typeof fetch;
   readonly logger?: boolean;
 }
 
@@ -54,7 +59,7 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** The answer to Cordon's policy question { subject: { roles }, tenantId, action }. */
-export function decide(body: unknown): { allow: boolean; reason?: string; ruleCode?: string } {
+export function decide(body: unknown, grants: Grants = ACME_GRANTS): { allow: boolean; reason?: string; ruleCode?: string } {
   const b = body as { subject?: { roles?: unknown }; tenantId?: unknown; action?: unknown } | null;
   const roles = Array.isArray(b?.subject?.roles) ? b.subject.roles.filter((r): r is string => typeof r === 'string') : [];
   const action = typeof b?.action === 'string' ? b.action : '';
@@ -62,7 +67,7 @@ export function decide(body: unknown): { allow: boolean; reason?: string; ruleCo
   if (tenant !== ACME_OWN && !Object.hasOwn(ACME_CUSTOMERS, tenant)) return { allow: false, reason: 'Acme answers only for Acme Billing customers.', ruleCode: 'acme.tenant' };
   // Acme's own people run Cordon; they do not work in a customer's billing.
   if (tenant === ACME_OWN && !action.startsWith('cordon:')) return { allow: false, reason: 'Acme staff do not act in a customer\'s billing.', ruleCode: 'acme.staff' };
-  const role = roles.find((r) => ACME_GRANTS[r]?.includes(action) === true);
+  const role = roles.find((r) => grants[r]?.includes(action) === true);
   return role === undefined
     ? { allow: false, reason: `No Acme role you hold grants ${action}.`, ruleCode: 'acme.no-grant' }
     : { allow: true, ruleCode: `acme.grant.${role}` };
@@ -82,7 +87,62 @@ export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
     ...(o.cordonConsoleUrl === undefined ? [] : [{ clientId: 'cordon-console', redirects: [`${o.cordonConsoleUrl.replace(/\/$/, '')}/`] }]),
     { clientId: 'acme-agent', redirects: [], passwordGrant: true },
   ];
-  await registerIdp(app, { issuer: `${publicUrl}/idp`, password: o.password, clients, ...(o.idpPrivateJwk === undefined ? {} : { privateJwk: o.idpPrivateJwk }) });
+  const issuer = `${publicUrl}/idp`;
+  const { jwks } = await registerIdp(app, { issuer, password: o.password, clients, ...(o.idpPrivateJwk === undefined ? {} : { privateJwk: o.idpPrivateJwk }) });
+
+  // What Acme's staff can change while customers' screens are open: each customer's flags, and whether
+  // support may refund. These are Acme's own systems; Cordon only reads them, and hears that they changed.
+  const flagState: Record<string, Record<string, boolean>> = Object.fromEntries(Object.keys(ACME_CUSTOMERS).map((t) => [t, Object.fromEntries(Object.entries(ACME_FLAGS).map(([k, v]) => [k, v && !(o.flagsOff ?? []).includes(k)]))]));
+  const grants: Record<string, string[]> = Object.fromEntries(Object.entries(ACME_GRANTS).map(([r, g]) => [r, [...g]]));
+  const keys = createLocalJWKSet(jwks);
+  const tell = async (reason: 'flags' | 'policy', tenant: string) => {
+    if (o.changesSecret === undefined) return false;
+    try {
+      const r = await (o.fetch ?? fetch)(new URL('/v1/changes', o.cordonUrl), { method: 'POST', headers: { authorization: `Bearer ${o.changesSecret}`, 'content-type': 'application/json' }, body: JSON.stringify({ reason, tenant }), signal: AbortSignal.timeout(5000) });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  };
+  const settings = () => ({
+    customers: Object.entries(ACME_CUSTOMERS).map(([id, name]) => ({ id, name, flags: flagState[id] ?? {} })),
+    supportRefunds: grants.support?.includes('refunds:create') === true,
+  });
+
+  // Acme's staff switch things for their customers. Only Acme's own Cordon admins, with an Acme token.
+  await app.register(async (r) => {
+    r.addHook('onRequest', async (req, reply) => {
+      const h = req.headers.authorization;
+      const token = typeof h === 'string' && h.startsWith('Bearer ') ? h.slice(7) : undefined;
+      try {
+        if (token === undefined) throw new Error('no token');
+        const { payload } = await jwtVerify(token, keys, { issuer, audience: 'cordon' });
+        const roles = Array.isArray(payload.roles) ? payload.roles : [];
+        if (payload.tid !== ACME_OWN || !roles.includes('cordon_admin')) return await reply.code(403).send({ error: 'Only Acme\'s own admins change these settings.' });
+      } catch {
+        return await reply.code(401).send({ error: 'Sign in again.' });
+      }
+    });
+    r.get('/acme-admin/settings', async () => settings());
+    r.post<{ Body: { tenant: string; flag: string; value: boolean } }>('/acme-admin/flags', {
+      schema: { body: { type: 'object', additionalProperties: false, required: ['tenant', 'flag', 'value'], properties: { tenant: { type: 'string', maxLength: 64 }, flag: { type: 'string', maxLength: 64 }, value: { type: 'boolean' } } } },
+    }, async (req, reply) => {
+      const t = flagState[req.body.tenant];
+      if (t === undefined || !Object.hasOwn(t, req.body.flag)) return reply.code(404).send({ error: 'No such customer or flag.' });
+      t[req.body.flag] = req.body.value;
+      return { ...settings(), told: await tell('flags', req.body.tenant) };
+    });
+    r.post<{ Body: { value: boolean } }>('/acme-admin/support-refunds', {
+      schema: { body: { type: 'object', additionalProperties: false, required: ['value'], properties: { value: { type: 'boolean' } } } },
+    }, async (req) => {
+      const s = (grants.support ??= []);
+      const has = s.includes('refunds:create');
+      if (req.body.value && !has) s.push('refunds:create');
+      if (!req.body.value && has) s.splice(s.indexOf('refunds:create'), 1);
+      const told = await Promise.all(Object.keys(ACME_CUSTOMERS).map((t) => tell('policy', t)));
+      return { ...settings(), told: told.every(Boolean) };
+    });
+  });
 
   // Cordon's questions, signed or with a token, read as raw text so the signature covers the exact bytes.
   await app.register(async (r) => {
@@ -98,7 +158,7 @@ export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
       } catch {
         return reply.code(400).send({ error: 'not JSON' });
       }
-      return decide(body);
+      return decide(body, grants);
     });
     r.post('/cordon/flags', async (req, reply) => {
       if (!same(req.headers.authorization ?? '', `Bearer ${o.flagsToken}`)) return reply.code(401).send({ error: 'unauthorized' });
@@ -110,7 +170,7 @@ export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
       }
       const key = typeof body.key === 'string' ? body.key : '';
       const t = typeof body.context?.tenantId === 'string' ? body.context.tenantId : '';
-      const on = Object.hasOwn(ACME_CUSTOMERS, t) && ACME_FLAGS[key] === true && !(o.flagsOff ?? []).includes(key);
+      const on = Object.hasOwn(flagState, t) && flagState[t]?.[key] === true;
       return { value: on };
     });
   });

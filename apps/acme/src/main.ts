@@ -13,6 +13,8 @@
 //   ACME_FLAGS_TOKEN         what Cordon presents when it asks for a flag
 //   ACME_FLAGS_OFF           flags Acme has switched off, comma-separated
 //   ACME_PORTAL_DIR          the built portal (default: dist/ next to this app)
+//   ACME_CORDON_CHANGES_SECRET  Cordon's change hook secret (its FACET_CHANGES_HOOK_SECRET): Acme tells Cordon
+//                            when its staff switch a flag or a grant, and open screens follow
 import { fileURLToPath } from 'node:url';
 import { createRemoteJWKSet, type JWK } from 'jose';
 import { buildAcme } from './server';
@@ -46,6 +48,7 @@ const app = await buildAcme({
   flagsToken: need('ACME_FLAGS_TOKEN'),
   flagsOff: (process.env.ACME_FLAGS_OFF ?? '').split(',').map((f) => f.trim()).filter(Boolean),
   portalDir: process.env.ACME_PORTAL_DIR ?? fileURLToPath(new URL('../dist', import.meta.url)),
+  ...(process.env.ACME_CORDON_CHANGES_SECRET?.trim() ? { changesSecret: process.env.ACME_CORDON_CHANGES_SECRET.trim() } : {}),
   logger: true,
 });
 await app.listen({ host: process.env.ACME_HOST ?? '0.0.0.0', port });

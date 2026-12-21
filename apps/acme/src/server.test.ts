@@ -79,4 +79,29 @@ describe("Acme's answers to Cordon", () => {
     expect((await app.inject({ url: '/invoices', headers: { authorization: 'Bearer nope', 'x-tenant-id': 'northwind' } })).statusCode).toBe(401);
     expect((await app.inject('/acme-config.json')).json()).toEqual({ issuer: `${URL_}/idp`, clientId: 'acme-portal', cordonUrl: 'https://cordon.test', cordonConsoleUrl: 'https://cordon.test' });
   });
+
+  it("lets only Acme's own admins switch a customer's flag or a grant, and tells Cordon", async () => {
+    const sent: { url: string; body: string; auth: string }[] = [];
+    const fake = (async (url: URL | string, init?: RequestInit) => {
+      sent.push({ url: String(url), body: String(init?.body), auth: new Headers(init?.headers).get('authorization') ?? '' });
+      return new Response('{}', { status: 202 });
+    }) as typeof fetch;
+    const app = await buildAcme({ publicUrl: URL_, cordonUrl: 'https://cordon.test', password: 'pw-123', billingKey: 'bk', policySecret: 'ps', flagsToken: 'ft', changesSecret: 'hook-secret', fetch: fake });
+    const tokenOf = async (username: string) => ((await app.inject({ method: 'POST', url: '/idp/token', ...form({ grant_type: 'password', client_id: 'acme-agent', username, password: 'pw-123' }) })).json() as { access_token: string }).access_token;
+    const ada = await tokenOf('ada@acme.example');
+    const sam = await tokenOf('sam@northwind.example');
+    expect((await app.inject({ url: '/acme-admin/settings' })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/acme-admin/settings', headers: { authorization: `Bearer ${sam}` } })).statusCode).toBe(403);
+    const off = await app.inject({ method: 'POST', url: '/acme-admin/flags', headers: { authorization: `Bearer ${ada}` }, payload: { tenant: 'northwind', flag: 'refunds_v2', value: false } });
+    expect(off.json()).toMatchObject({ told: true });
+    expect(sent[0]).toMatchObject({ url: 'https://cordon.test/v1/changes', auth: 'Bearer hook-secret' });
+    expect(JSON.parse(sent[0]?.body ?? '{}')).toEqual({ reason: 'flags', tenant: 'northwind' });
+    const flag = (tenantId: string) => app.inject({ method: 'POST', url: '/cordon/flags', headers: { 'content-type': 'application/json', authorization: 'Bearer ft' }, payload: JSON.stringify({ key: 'refunds_v2', context: { tenantId } }) });
+    expect((await flag('northwind')).json()).toEqual({ value: false });
+    expect((await flag('globex')).json()).toEqual({ value: true });
+    await app.inject({ method: 'POST', url: '/acme-admin/support-refunds', headers: { authorization: `Bearer ${ada}` }, payload: { value: false } });
+    const body = JSON.stringify({ subject: { roles: ['support'] }, tenantId: 'globex', action: 'refunds:create' });
+    const sig = `sha256=${createHmac('sha256', 'ps').update(body).digest('hex')}`;
+    expect((await app.inject({ method: 'POST', url: '/cordon/policy', headers: { 'content-type': 'application/json', 'x-cordon-signature': sig }, payload: body })).json()).toMatchObject({ allow: false });
+  });
 });
