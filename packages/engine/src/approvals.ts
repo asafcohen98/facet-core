@@ -13,6 +13,8 @@ export interface ApprovalRequest {
   readonly action: string;
   readonly label: string;
   readonly recordId: string;
+  /** How people name the record (the first text field models may see, e.g. NW-1001). Display only: not in the hash. */
+  readonly recordName?: string;
   readonly input: Readonly<Record<string, Json>>;
   readonly requestedBy: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
   readonly requestedAt: string;

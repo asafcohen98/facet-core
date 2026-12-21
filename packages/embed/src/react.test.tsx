@@ -4,8 +4,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { UiPayload } from '@facet/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CordonClient } from './client';
-import { CordonWidget } from './react';
+import type { CordonApproval, CordonClient } from './client';
+import { CordonApprovals, CordonWidget } from './react';
 
 afterEach(cleanup);
 
@@ -56,5 +56,43 @@ describe('<CordonWidget>', () => {
     const client: CordonClient = { render: async () => ({ ok: false, status: 401, reason: 'Sign in again.' }), act: vi.fn(), watch: vi.fn(() => () => undefined) };
     render(<CordonWidget client={client} widget="invoices" />);
     expect((await screen.findByRole('alert')).textContent).toBe('Sign in again.');
+  });
+});
+
+describe('<CordonApprovals>', () => {
+  const approval = (o: Partial<CordonApproval>): CordonApproval => ({
+    id: 'a1', label: 'Refund', widget: 'invoices', recordId: 'inv_o_1001', recordName: 'NW-1001', input: { amount: 1240 },
+    requestedBy: { userId: 'sam@northwind.example', agent: 'Claude' }, requestedAt: '2026-12-22T00:00:00Z', expiresAt: '2026-12-23T00:00:00Z',
+    approvers: ['finance_manager'], reason: 'Refunds over $500 need a finance manager.', status: 'pending', canDecide: true, ...o,
+  });
+
+  it('shows what waits for this person, approves it, and lists again on a change', async () => {
+    let list = [approval({})];
+    let fire: ((r: string) => void) | undefined;
+    const client: CordonClient = {
+      render: vi.fn(), act: vi.fn(),
+      watch: vi.fn((fn: (r: string) => void) => { fire = fn; return () => undefined; }),
+      approvals: vi.fn(async () => ({ ok: true as const, approvals: list })),
+      decide: vi.fn(async () => { list = [approval({ status: 'executed' })]; return { outcome: 'executed' as const, reason: 'Done.', rule: 'manifest:invoices.refund#big-refund' }; }),
+    };
+    render(<CordonApprovals client={client} me="fiona@northwind.example" />);
+    expect(await screen.findByText('Refund $1,240.00 on NW-1001')).toBeTruthy();
+    expect(screen.getByText(/Asked by sam@northwind.example through Claude/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(client.decide).toHaveBeenCalledWith('a1', 'approve'));
+    expect(await screen.findByText('Refund $1,240.00 on NW-1001: approved and done.')).toBeTruthy();
+    list = [approval({ id: 'a2', recordName: 'NW-1002', input: { amount: 600 } })];
+    act(() => fire?.('approval'));
+    expect(await screen.findByText('Refund $600.00 on NW-1002')).toBeTruthy();
+  });
+
+  it('shows the person their own request waiting on someone else, and nothing when nothing waits', async () => {
+    const client = (approvals: CordonApproval[]): CordonClient => ({ render: vi.fn(), act: vi.fn(), watch: () => () => undefined, approvals: async () => ({ ok: true, approvals }) });
+    const { container } = render(<CordonApprovals client={client([])} me="sam@northwind.example" />);
+    await waitFor(() => expect(container.innerHTML).toBe(''));
+    cleanup();
+    render(<CordonApprovals client={client([approval({ canDecide: false })])} me="sam@northwind.example" />);
+    expect(await screen.findByText(/Waiting for a finance manager to approve/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 });

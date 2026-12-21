@@ -2,7 +2,8 @@
 // was edited; the bus carries that to the others, so every open screen re-renders, whichever instance
 // it is connected to.
 
-export type ChangeReason = 'flags' | 'policy' | 'manifest';
+/** 'approval': a request was made or decided, so approval lists and the records behind them move. */
+export type ChangeReason = 'flags' | 'policy' | 'manifest' | 'approval';
 
 export interface ChangeEvent {
   readonly reason: ChangeReason;
@@ -19,7 +20,7 @@ export interface ChangeBus {
   subscribe(fn: (e: ChangeEvent) => void): () => void;
 }
 
-const REASONS: readonly string[] = ['flags', 'policy', 'manifest'];
+const REASONS: readonly string[] = ['flags', 'policy', 'manifest', 'approval'];
 const ID = /^[A-Za-z0-9._:@-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
 

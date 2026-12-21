@@ -516,13 +516,15 @@ export function createEngine(d: EngineDeps): Engine {
 
     if (verdict.decision === 'approval') {
       const requestedAt = iso();
+      const recordName = Object.entries(w.fields).filter(([, f]) => f.toModel).map(([k]) => (rec as Record<string, unknown> | null)?.[k]).find((x): x is string => typeof x === 'string' && x.length <= 80);
       const req0 = {
-        tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, input: v.input,
+        tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, ...(recordName === undefined ? {} : { recordName }), input: v.input,
         requestedBy: actor, requestedAt, expiresAt: new Date(now() + manifest.approvals.ttlSeconds * 1000).toISOString(),
         approvers: [...verdict.approvers], rule: verdict.rule, reason: verdict.reason, renderId: cap.renderId,
       };
       const approval: Approval = { ...req0, id: randomUUID(), requestHash: requestHash(req0), status: 'pending' };
       await d.store.createApproval(approval);
+      notifyChange('approval', principal.tenantId);
       await record({ widget: cap.widget, ...bound, outcome: 'pending_approval', rule: verdict.rule, reason: verdict.reason, context: { ...ctxExtra, approvalId: approval.id } });
       return { outcome: 'pending_approval', rule: verdict.rule, reason: verdict.reason, approvalId: approval.id, status: 202, timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
     }
@@ -566,6 +568,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (verdict === 'reject') {
       if (!(await d.store.updateApproval(a.tenantId, a.id, 'pending', { ...a, status: 'rejected', decidedBy: actor, decidedAt: iso() }))) return refuse('approval:not-pending', 'Someone else decided first.', 409);
       await audit({ ...base, outcome: 'rejected', rule: 'approval:rejected', context: contextJson(ctx, { approvalId: a.id }) });
+      notifyChange('approval', a.tenantId);
       return { outcome: 'blocked', rule: 'approval:rejected', reason: 'Rejected.', status: 200 };
     }
 
@@ -594,6 +597,7 @@ export function createEngine(d: EngineDeps): Engine {
 
     const res = await d.backend.execute(spec.execute.op, { id: a.recordId, ...a.input }, backendCtx({ tenantId: a.tenantId, userId: a.requestedBy.userId, ...(a.requestedBy.agent === undefined ? {} : { agent: a.requestedBy.agent }) }, a.id, `cordon-approval-${a.id}`));
     await d.store.updateApproval(a.tenantId, a.id, 'approved', { ...approved, status: res.ok ? 'executed' : 'failed', result: { status: res.status, ok: res.ok } });
+    notifyChange('approval', a.tenantId);
     const outcome = res.ok ? 'executed' : 'failed';
     await audit({
       ...base, actor: a.requestedBy, kind: 'action', outcome, rule: res.ok ? a.rule : 'backend:rejected', ...(res.ok ? {} : { reason: errorText(res.body) }),

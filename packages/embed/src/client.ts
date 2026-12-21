@@ -17,6 +17,29 @@ export type RenderOutcome =
   | { readonly ok: true; readonly payload: UiPayload; readonly timing?: { readonly totalMs: number; readonly backendMs: number } }
   | { readonly ok: false; readonly status: number; readonly reason: string };
 
+/** A request waiting for (or decided by) someone with the right role, as Cordon lists it for this person. */
+export interface CordonApproval {
+  readonly id: string;
+  readonly label: string;
+  readonly widget: string;
+  readonly recordId: string;
+  /** How people name the record, e.g. NW-1001. */
+  readonly recordName?: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly requestedBy: { readonly userId: string; readonly agent?: string };
+  readonly requestedAt: string;
+  readonly expiresAt: string;
+  readonly approvers: readonly string[];
+  readonly reason: string;
+  readonly status: string;
+  readonly decidedBy?: { readonly userId: string };
+  readonly decidedAt?: string;
+  /** Whether this person may approve or reject it now. */
+  readonly canDecide: boolean;
+}
+
+export type ApprovalsOutcome = { readonly ok: true; readonly approvals: readonly CordonApproval[] } | { readonly ok: false; readonly status: number; readonly reason: string };
+
 export interface CordonClient {
   render(widget: string, params?: Record<string, string>): Promise<RenderOutcome>;
   act(capability: string, input: Record<string, unknown>): Promise<ActionOutcome>;
@@ -25,6 +48,10 @@ export interface CordonClient {
    * manifest). Reconnects after a dropped connection. Returns a function that stops watching.
    */
   watch(onChange: (reason: string) => void, opts?: { retryMs?: number }): () => void;
+  /** The tenant's approval requests, each marked with whether this person may decide it. */
+  approvals?(): Promise<ApprovalsOutcome>;
+  /** Approves or rejects a request. Cordon checks the role, and everything else, again first. */
+  decide?(approvalId: string, verdict: 'approve' | 'reject'): Promise<ActionOutcome>;
 }
 
 const SURFACE = /^[a-z][a-z0-9-]{0,19}$/;
@@ -57,6 +84,18 @@ export function createCordonClient(o: CordonClientOptions): CordonClient {
       const body = (await res.json().catch(() => null)) as ActionOutcome | null;
       if (body !== null && typeof body.outcome === 'string') return body;
       return { outcome: 'failed', reason: reasonOf(body, 'Cordon could not complete this action.'), rule: `http:${String(res.status)}` };
+    },
+    async approvals() {
+      const res = await doFetch(new URL('/v1/approvals', o.url), { headers: await headers() });
+      const body = (await res.json().catch(() => null)) as { approvals?: CordonApproval[] } | null;
+      if (!res.ok || !Array.isArray(body?.approvals)) return { ok: false, status: res.status, reason: reasonOf(body, 'Cordon could not list approvals.') };
+      return { ok: true, approvals: body.approvals };
+    },
+    async decide(approvalId, verdict) {
+      const res = await post(`/v1/approvals/${encodeURIComponent(approvalId)}/${verdict}`, {});
+      const body = (await res.json().catch(() => null)) as ActionOutcome | null;
+      if (body !== null && typeof body.outcome === 'string') return body;
+      return { outcome: 'failed', reason: reasonOf(body, 'Cordon could not record the decision.'), rule: `http:${String(res.status)}` };
     },
     watch(onChange, opts = {}) {
       const ctrl = new AbortController();

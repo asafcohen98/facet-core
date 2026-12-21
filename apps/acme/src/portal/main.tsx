@@ -6,7 +6,7 @@ import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 import { createCordonClient } from '@facet/embed';
-import { CordonWidget } from '@facet/embed/react';
+import { CordonApprovals, CordonWidget } from '@facet/embed/react';
 import { Button, Switch } from '@facet/ui';
 import './app.css';
 
@@ -55,7 +55,8 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
   const token = user.access_token;
   const cordon = useMemo(() => createCordonClient({ url: cfg.cordonUrl, getToken: async () => token, surface: 'acme-desk' }), [cfg.cordonUrl, token]);
   const roles = (user.profile.roles as string[] | undefined) ?? [];
-  const isAdmin = roles.includes('cordon_admin') || roles.includes('finance_manager');
+  // Cordon's console is Acme's own tool. Customers' people approve and act here, in Acme Billing.
+  const isAdmin = roles.includes('cordon_admin');
   return (
     <div className="min-h-screen">
       <header className="flex items-center justify-between border-b bg-white px-6 py-3">
@@ -77,6 +78,7 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
         </nav>
         <main className="grid content-start gap-6">
           {c === undefined ? <AcmeSettings token={token} /> : (<>
+          <CordonApprovals client={cordon} me={typeof user.profile.email === 'string' ? user.profile.email : undefined} />
           <section className="grid gap-1 rounded-xl border bg-white p-5">
             <h1 className="text-2xl font-semibold">{c.name}</h1>
             <p className="text-muted-foreground text-sm">{c.id} · {c.plan}</p>

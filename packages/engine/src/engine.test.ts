@@ -98,6 +98,16 @@ describe('Action Gate', () => {
     expect(p.rows.find((x) => x.values.number === 'NW-1001')!.values.refundable).toBe(500);
   });
 
+  it('names the record people know on an approval, and tells open screens when one is made and decided', async () => {
+    const seen: string[] = [];
+    engine.onChange((e) => seen.push(`${e.reason}:${e.tenantId ?? '*'}`));
+    const r = await engine.act({ token: await as('sam@northwind'), capability: refundOf(await invoices('sam@northwind'), 'NW-1001').capability, input: { amount: 740 }, surface: 'test' });
+    const listed = await engine.listApprovals(await as('fiona@northwind'));
+    expect(listed.ok && listed.approvals.find((a) => a.id === r.approvalId)).toMatchObject({ recordName: 'NW-1001', canDecide: true });
+    await engine.decide(await as('fiona@northwind'), r.approvalId!, 'approve', 'test');
+    expect(seen.filter((x) => x === 'approval:northwind')).toHaveLength(2);
+  });
+
   it('blocks a replayed capability', async () => {
     const cap = refundOf(await invoices('sam@northwind'), 'NW-1002').capability;
     await engine.act({ token: await as('sam@northwind'), capability: cap, input: { amount: 10 }, surface: 'test' });
