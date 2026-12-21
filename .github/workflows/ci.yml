@@ -76,7 +76,7 @@ jobs:
         run: |
           docker build --target proxy -t cordon-proxy:ci .
           docker build --target mcp -t cordon-mcp:ci .
-          docker build --target console -t cordon-console:ci --build-arg VITE_FACET_PROXY_URL=https://cordon.example .
+          docker build --target console -t cordon-console:ci --build-arg VITE_FACET_PROXY_URL=https://cordon.example --build-arg VITE_CORDON_OIDC_ISSUER=https://idp.example --build-arg VITE_CORDON_OIDC_CLIENT_ID=cordon-console .
       - name: The proxy image starts as a non-root user and serves its health check and JWKS
         run: |
           docker run -d --name proxy --read-only --tmpfs /tmp --tmpfs /app/.facet:uid=1000,gid=1000 -p 4000:4000 cordon-proxy:ci
