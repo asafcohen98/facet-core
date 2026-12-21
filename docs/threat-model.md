@@ -17,7 +17,7 @@ session, plus anyone who can read or write Cordon's own storage.
 | Agent-side UI tampering | The app has no network and no token; every action is decided server-side. |
 | Policy, flag or identity service down or slow | Every provider has a 150 ms timeout and fails closed; the decision and the reason are logged. The Render Gate may reuse an answer for 15 s; the Action Gate never does. |
 | Stale permission used for an action | The Action Gate always asks the policy and flag providers live (`bypassCache`), so a revocation takes effect on the next click. |
-| Agent floods renders or actions | Per-caller limits (default 600 requests and 60 actions a minute, per instance), 429 with Retry-After. |
+| Agent floods renders or actions | Per-caller limits (default 600 requests and 60 actions a minute, per instance), 429 with Retry-After; budgets per organisation and per person, counted after sign-in so nobody spends another organisation's (`CORDON_TENANT_ACTIONS_PER_MINUTE`, `CORDON_PERSON_ACTIONS_PER_MINUTE`, `CORDON_TENANT_RENDERS_PER_MINUTE`, `CORDON_TENANT_LIMITS`). |
 | Signing key leaked or due for rotation | Keys carry an id; instances accept a list of public keys, so a key is replaced with no downtime (`docs/operations.md`). |
 | Snapshots of what users saw kept too long or read from the database | Payloads sit beside the chain by hash: purge after `CORDON_SNAPSHOT_RETENTION_DAYS` without breaking verification, or encrypt them with `CORDON_SNAPSHOT_KEYS` (AES-256-GCM, bound to the hash). |
 | Tokens or personal data in logs | Log lines carry only the method, route and status; authorization, cookies and signatures are redacted, no query strings, bodies or client addresses. |
@@ -29,6 +29,6 @@ session, plus anyone who can read or write Cordon's own storage.
 | Single use or approvals split across instances | With `FACET_STORE=postgres` (or Redis for capabilities) every instance shares them. In memory, Integrations shows a warning: safe with one instance only. |
 | Forged policy webhook or flag answer | Calls to company services are signed (HMAC `x-cordon-signature`) or carry a bearer token; answers must be 200, JSON and under 64 KB, and redirects are refused. |
 
-Not covered yet: rate limits shared across instances (each instance counts on its own, so the
-effective limit grows with the number of replicas), per-tenant quotas, signing keys held in a KMS or
+Not covered yet: limits shared across instances (each instance counts on its own, so the
+effective limit grows with the number of replicas), signing keys held in a KMS or
 HSM, and an independent security review.

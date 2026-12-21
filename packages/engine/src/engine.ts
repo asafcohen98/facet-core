@@ -11,6 +11,7 @@ import { CapabilityError, issueCapability, verifyCapability } from './capability
 import type { SigningKeys } from './keys';
 import type { Store } from './store';
 import { createLocalChangeBus, type ChangeBus, type ChangeEvent, type ChangeReason } from './changes';
+import { createLimiter, type LimitSettings } from './limits';
 
 export interface EngineDeps {
   readonly manifest: Manifest;
@@ -26,6 +27,8 @@ export interface EngineDeps {
   readonly changes?: ChangeBus;
   /** Called when a change could not be published or applied. */
   readonly onError?: (err: unknown) => void;
+  /** Budgets per organisation and per person. Default: none. */
+  readonly limits?: LimitSettings;
 }
 
 export interface Timing {
@@ -37,7 +40,7 @@ export interface Timing {
 
 export type RenderResult =
   | { readonly ok: true; readonly payload: UiPayload; readonly timing: Timing; readonly auditSeq: number }
-  | { readonly ok: false; readonly status: 401; readonly reason: string };
+  | { readonly ok: false; readonly status: 401 | 429; readonly reason: string; readonly retryAfterSeconds?: number };
 
 export interface ActResult extends ActionOutcome {
   /** HTTP-style status for transports: 200 executed, 202 pending, 403 blocked, 422/502 failed. */
@@ -125,6 +128,7 @@ export interface ManifestUpdate {
 
 export function createEngine(d: EngineDeps): Engine {
   const now = d.clock ?? Date.now;
+  const limiter = d.limits === undefined ? undefined : createLimiter(d.limits, now);
   let manifest = d.manifest;
   let manifestHash: string | undefined = d.manifestText === undefined ? undefined : sha256({ manifest: d.manifestText });
   // Change feed: a global counter plus one per tenant, so a tenant's version moves on its own and on global changes.
@@ -235,6 +239,8 @@ export function createEngine(d: EngineDeps): Engine {
     let backendMs = 0;
     const principal = await principalOf(req.token);
     if (principal === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
+    const budget = limiter?.take('render', principal.tenantId, principal.userId);
+    if (budget !== undefined && !budget.ok) return { ok: false, status: 429, reason: budget.reason, retryAfterSeconds: budget.retryAfterSeconds };
     const ctx = await contextOf(principal, false);
     const renderId = randomUUID();
     const actor = actorOf(principal);
@@ -413,6 +419,8 @@ export function createEngine(d: EngineDeps): Engine {
     };
 
     // A request that names an operation instead of carrying a capability never reaches the backend.
+    const budget = limiter?.take('action', principal.tenantId, principal.userId);
+    if (budget !== undefined && !budget.ok) return deny('-', budget.rule, budget.reason, {}, 429);
     if (req.capability === '') return deny('-', 'capability:missing', 'No capability token: Cordon only runs actions it issued a capability for.');
     let cap;
     try {

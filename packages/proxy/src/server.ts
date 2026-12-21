@@ -108,7 +108,10 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     // The widget name only selects a manifest entry (unknown names render "unavailable"); no template is loaded.
     // nosemgrep: javascript.express.security.audit.res-render-injection.res-render-injection
     const r = await o.engine.render({ token, widget: req.body.widget, params: req.body.params ?? {}, surface: surfaceOf(req) });
-    if (!r.ok) return unauthorized(reply);
+    if (!r.ok) {
+      if (r.status === 429) return reply.code(429).header('retry-after', String(r.retryAfterSeconds ?? 60)).send({ error: 'rate_limited', reason: r.reason });
+      return unauthorized(reply);
+    }
     o.latency?.record(r.timing.totalMs - r.timing.backendMs);
     return { payload: r.payload, timing: r.timing, auditSeq: r.auditSeq };
   });

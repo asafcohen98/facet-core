@@ -1,6 +1,7 @@
 // Production configuration from the environment: connecting Cordon to the company's own IdP.
 import { readFileSync } from 'node:fs';
 import { BILLING_REST_OPS, clientCredentialsAuth, cordonAssertionAuth, type CordonAssertionOptions, createCerbosPolicy, createOpaPolicy, createPermitPolicy, noBackendAuth, opsFromOpenApi, opsFromYaml, serviceKeyAuth, type RestBackendOptions, type RestOp, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
+import type { LimitSettings } from '@facet/engine';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -174,4 +175,36 @@ export function snapshotsFromEnv(env: Env): { retentionDays: number | undefined;
     if (!Number.isInteger(retentionDays) || retentionDays < 1) throw new Error('CORDON_SNAPSHOT_RETENTION_DAYS must be a whole number of days, 1 or more');
   }
   return { retentionDays, keys: list(env.CORDON_SNAPSHOT_KEYS) };
+}
+
+/**
+ * Budgets per organisation and per person, counted after sign-in (see @facet/engine limits):
+ *   CORDON_TENANT_ACTIONS_PER_MINUTE, CORDON_PERSON_ACTIONS_PER_MINUTE, CORDON_TENANT_RENDERS_PER_MINUTE
+ *   CORDON_TENANT_LIMITS  JSON, per organisation: {"acme": {"actionsPerTenant": 120, "rendersPerTenant": 2000}}
+ * Unset: no budget (the per-caller limits above still apply).
+ */
+export function limitsFromEnv(env: Env): LimitSettings | undefined {
+  const num = (k: string): number | undefined => {
+    const v = env[k];
+    if (v === undefined || v.trim() === '') return undefined;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0) throw new Error(`${k} must be a whole number`);
+    return n;
+  };
+  let tenants: LimitSettings['tenants'];
+  if (env.CORDON_TENANT_LIMITS !== undefined && env.CORDON_TENANT_LIMITS.trim() !== '') {
+    const raw = JSON.parse(env.CORDON_TENANT_LIMITS) as unknown;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('CORDON_TENANT_LIMITS must be a JSON object');
+    tenants = Object.fromEntries(Object.entries(raw as Record<string, Record<string, unknown>>).map(([t, v]) => [t, {
+      ...(typeof v.actionsPerTenant === 'number' ? { actionsPerTenant: v.actionsPerTenant } : {}),
+      ...(typeof v.rendersPerTenant === 'number' ? { rendersPerTenant: v.rendersPerTenant } : {}),
+    }]));
+  }
+  const s: LimitSettings = {
+    ...(num('CORDON_TENANT_ACTIONS_PER_MINUTE') === undefined ? {} : { actionsPerTenant: num('CORDON_TENANT_ACTIONS_PER_MINUTE') }),
+    ...(num('CORDON_PERSON_ACTIONS_PER_MINUTE') === undefined ? {} : { actionsPerPerson: num('CORDON_PERSON_ACTIONS_PER_MINUTE') }),
+    ...(num('CORDON_TENANT_RENDERS_PER_MINUTE') === undefined ? {} : { rendersPerTenant: num('CORDON_TENANT_RENDERS_PER_MINUTE') }),
+    ...(tenants === undefined ? {} : { tenants }),
+  };
+  return Object.keys(s).length === 0 ? undefined : s;
 }

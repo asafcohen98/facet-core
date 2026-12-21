@@ -150,3 +150,12 @@ The backend checks it against Cordon's keys at `/.well-known/jwks.json`
 (`createCordonAssertionVerifier` in `@facet/adapters` does this in a few lines). Every write also
 carries `Idempotency-Key: cordon-<capability id>` (or `cordon-approval-<approval id>` for an approved
 request), the same on every retry, so a backend that honours it never runs an action twice.
+
+## Budgets per organisation and per person
+
+Besides the per-caller limits, Cordon can hold each organisation and each person to a budget a minute,
+counted after the token is verified: `CORDON_TENANT_ACTIONS_PER_MINUTE`,
+`CORDON_PERSON_ACTIONS_PER_MINUTE`, `CORDON_TENANT_RENDERS_PER_MINUTE`, and per organisation
+`CORDON_TENANT_LIMITS='{"acme": {"actionsPerTenant": 120}}'`. A spent budget answers 429 with
+Retry-After, and a refused action is in the activity log (`limit:person-actions`,
+`limit:tenant-actions`). Budgets are counted per instance.

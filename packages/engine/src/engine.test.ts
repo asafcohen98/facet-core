@@ -303,3 +303,18 @@ describe('What the backend is told', () => {
     expect(last.context.requestId).toBe(write.ctx.requestId);
   });
 });
+
+describe('Budgets in the engine', () => {
+  it('a looping caller gets 429 after its budget, and the refusal is in the log', async () => {
+    const { privatePem, publicPem } = generatePem();
+    const e = createEngine({ manifest, auth, flags, backend: createMockBilling({ clock: () => clock }), keys: await loadSigningKeys(privatePem, publicPem), store, clock: () => clock, limits: { actionsPerPerson: 1, rendersPerTenant: 2 } });
+    const tok = await as('sam@orbitly');
+    const r1 = await e.render({ token: tok, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    await e.render({ token: tok, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    expect(await e.render({ token: tok, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' })).toMatchObject({ ok: false, status: 429 });
+    if (!r1.ok || r1.payload.kind === 'unavailable') throw new Error('expected a view');
+    expect(await e.act({ token: tok, capability: refundOf(r1.payload, 'ORB-1002').capability, input: { amount: 5 }, surface: 'test' })).toMatchObject({ outcome: 'executed' });
+    expect(await e.act({ token: tok, capability: refundOf(r1.payload, 'ORB-1001').capability, input: { amount: 5 }, surface: 'test' })).toMatchObject({ status: 429, rule: 'limit:person-actions' });
+    expect((await store.listAudit('orbitly')).at(-1)).toMatchObject({ outcome: 'blocked', rule: 'limit:person-actions' });
+  });
+});
