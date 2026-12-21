@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
-import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
+import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, loadSigningKeys, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
@@ -19,6 +19,7 @@ import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
 import { createDemoStack, flagdFileWriter } from './demo';
 import { healthChecks } from './health';
+import { serveConsole } from './console-files';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -84,10 +85,14 @@ async function build() {
       backend,
       // CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
       // accepts during a rotation (see docs/operations.md).
-      keys: await signingKeysFromFile(process.env.CORDON_SIGNING_KEY ?? env('FACET_SIGNING_KEY', join(root, '.facet/signing')), {
-        create: process.env.CORDON_SIGNING_KEY === undefined,
-        alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
-      }),
+      // On a platform with no lasting disk (serverless containers), the pair comes in as PEM text instead:
+      // CORDON_SIGNING_PRIVATE_KEY_PEM and CORDON_SIGNING_PUBLIC_KEY_PEM, so every instance signs alike.
+      keys: process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && process.env.CORDON_SIGNING_PUBLIC_KEY_PEM !== undefined
+        ? await loadSigningKeys(process.env.CORDON_SIGNING_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'), process.env.CORDON_SIGNING_PUBLIC_KEY_PEM.replace(/\\n/g, '\n'))
+        : await signingKeysFromFile(process.env.CORDON_SIGNING_KEY ?? env('FACET_SIGNING_KEY', join(root, '.facet/signing')), {
+          create: process.env.CORDON_SIGNING_KEY === undefined,
+          alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
+        }),
       store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,
@@ -134,4 +139,6 @@ async function build() {
 }
 
 const app = await build();
-await app.listen({ host: env('FACET_HOST', '127.0.0.1'), port: Number(env('FACET_PORT', '4000')) });
+// CORDON_CONSOLE_DIR: serve the built console from the proxy itself, on the same address (one container).
+if (process.env.CORDON_CONSOLE_DIR !== undefined) serveConsole(app, process.env.CORDON_CONSOLE_DIR, process.env);
+await app.listen({ host: env('FACET_HOST', '127.0.0.1'), port: Number(process.env.FACET_PORT ?? process.env.PORT ?? '4000') });

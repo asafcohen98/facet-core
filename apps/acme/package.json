@@ -1,0 +1,36 @@
+{
+  "name": "@facet-app/acme",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Acme Corp (fictional): a company that runs Cordon inside its own billing desk. One server for its sign-in (OIDC), billing API, policy and flag endpoints, and its portal.",
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet-app/billing-api": "workspace:*",
+    "@facet/adapters": "workspace:*",
+    "@facet/embed": "workspace:*",
+    "@facet/ui": "workspace:*",
+    "fastify": "5.12.10",
+    "jose": "6.3.1",
+    "oidc-client-ts": "3.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
+    "vite": "8.4.4"
+  }
+}

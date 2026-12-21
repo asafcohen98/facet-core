@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# The two Vercel projects of the hosted demo, built from this repository as containers (Vercel's Container
+# Runtime). The project's VERCEL_APP variable picks the image:
+#   cordon  the control plane: the proxy, serving the console at the same address
+#   acme    Acme Corp, the fictional customer: its sign-in, billing API, policy and flag endpoints, and portal
+# Vercel sends requests to $PORT (set PORT=8080 on both projects).
+ARG VERCEL_APP=cordon
+
+FROM node:22-bookworm-slim AS base
+ENV CI=1 PNPM_HOME=/pnpm PATH=/pnpm:$PATH
+RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
+WORKDIR /app
+COPY . .
+
+FROM base AS cordon-build
+RUN pnpm install --frozen-lockfile --filter "@facet/proxy..." --filter "@facet-app/console..." \
+  && pnpm --filter @facet-app/console exec vite build
+
+FROM node:22-bookworm-slim AS cordon
+ENV NODE_ENV=production FACET_HOST=0.0.0.0 CORDON_CONSOLE_DIR=/app/apps/console/dist \
+    FACET_MANIFEST=/app/config/manifest.billing.yaml FACET_OPENAPI=/app/apps/billing-api/openapi.yaml CORDON_BACKEND_OPENAPI=/app/apps/billing-api/openapi.yaml
+WORKDIR /app
+COPY --from=cordon-build --chown=root:root /app /app
+USER node
+CMD ["/app/packages/proxy/node_modules/.bin/tsx", "/app/packages/proxy/src/main.ts"]
+
+FROM base AS acme-build
+RUN pnpm install --frozen-lockfile --filter "@facet-app/acme..." && pnpm --filter @facet-app/acme build
+
+FROM node:22-bookworm-slim AS acme
+ENV NODE_ENV=production ACME_HOST=0.0.0.0
+WORKDIR /app
+COPY --from=acme-build --chown=root:root /app /app
+USER node
+CMD ["/app/apps/acme/node_modules/.bin/tsx", "/app/apps/acme/src/main.ts"]
+
+FROM ${VERCEL_APP}

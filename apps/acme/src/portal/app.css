@@ -1,0 +1,9 @@
+@import "@facet/ui/styles.css";
+@source "./";
+@source "../../../../packages/embed/src";
+
+/* Acme's own brand: the embedded Cordon panels pick it up, as they would in any company's app. */
+:root {
+  --primary: #1f3d2b;
+  --primary-foreground: #ffffff;
+}
