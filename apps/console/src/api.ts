@@ -4,6 +4,7 @@ import type { ActionOutcome, UiPayload } from '@facet/contract';
 
 export const PROXY = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
 export const MCP_HOST = import.meta.env.VITE_FACET_MCP_HOST_URL ?? 'http://127.0.0.1:5177';
+export const DESK = import.meta.env.VITE_FACET_DESK_URL ?? 'http://127.0.0.1:5179';
 
 export interface DemoState {
   tenants: { id: string; name: string; flags: Record<string, boolean> }[];

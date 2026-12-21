@@ -4,6 +4,7 @@ const SERVICES = [
   'http://127.0.0.1:4000/healthz', // Cordon proxy
   'http://127.0.0.1:4100/healthz', // MCP Apps adapter
   'http://127.0.0.1:5177/', // reference MCP Apps host
+  'http://127.0.0.1:5179/', // the company's own app, with the embed SDK
   'http://127.0.0.1:5173/', // console
 ];
 

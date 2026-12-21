@@ -10,7 +10,7 @@ import {
   CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView,
 } from '@facet/ui';
 import { ManifestEditor } from './ManifestEditor';
-import { MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
+import { DESK, MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
 const CUSTOMER = 'ACME-114';
 const roleLabel: Record<string, string> = { viewer: 'Viewer', support: 'Support', finance_manager: 'Finance Manager' };
@@ -233,11 +233,13 @@ export function App() {
                 <TabsTrigger value="raw">Raw payload</TabsTrigger>
                 <TabsTrigger value="model">What the model sees</TabsTrigger>
                 <TabsTrigger value="mcp">In an MCP host</TabsTrigger>
+                <TabsTrigger value="desk">In the company's own app</TabsTrigger>
               </TabsList>
               <TabsContent value="ui">{payload !== undefined && <WidgetView payload={payload} onAct={act} onChanged={() => void render()} />}</TabsContent>
               <TabsContent value="raw"><pre className="bg-muted max-h-[480px] overflow-auto rounded-md p-3 text-xs">{JSON.stringify(payload, null, 2)}</pre></TabsContent>
               <TabsContent value="model"><pre className="bg-muted max-h-[480px] overflow-auto rounded-md p-3 text-xs">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</pre></TabsContent>
               <TabsContent value="mcp"><iframe title="Reference MCP Apps host" key={`${userId}-${widget}`} src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}&tool=${widget}`} className="h-[640px] w-full rounded-md border" /></TabsContent>
+              <TabsContent value="desk"><iframe title="The company's own support desk" key={`desk-${userId}`} src={`${DESK}/?as=${encodeURIComponent(userId)}`} className="h-[640px] w-full rounded-md border bg-white" /></TabsContent>
             </Tabs>
 
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

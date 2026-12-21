@@ -179,3 +179,15 @@ test('an open widget inside the MCP host follows a flag flip without a click', a
   await expect(app.getByTestId('live-update')).toBeVisible({ timeout: 30_000 });
   await expect(app.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
+
+test('the same widget embedded in the company\'s own app, through the SDK, follows a role taken away', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('tab', { name: "In the company's own app" }).click();
+  const desk = page.frameLocator('iframe[title="The company\'s own support desk"]');
+  await expect(desk.getByTestId('desk-user')).toContainText('sam@orbitly');
+  await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' }).first()).toBeVisible();
+  // Support has no credits permission: Cordon says so, and the page shows its reason.
+  await expect(desk.getByTestId('desk-credits')).toContainText('Account credits');
+  await page.getByTestId('role-viewer').click();
+  await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' })).toHaveCount(0, { timeout: 15_000 });
+});

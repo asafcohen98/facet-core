@@ -13,6 +13,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P15 Embedded mode: `@facet/embed` (client for render, act and the change feed with reconnect; `<CordonWidget live>`), `apps/support-desk` as a demo company's own app, console tab and e2e | done | the third surface next to the console and MCP |
 | P14 Cerbos adapter: each permission asked of a Cerbos PDP (`kind:action`, tenant as scope, fail closed), `FACET_POLICY=cerbos`, example policies in `config/cerbos/` | done | |
 | P13 Several proxy instances: a change bus in the engine (`ChangeBus`, local by default), Postgres LISTEN/NOTIFY bus in `@facet/store-postgres` (malformed events dropped, a manifest edited elsewhere loaded from its snapshot after a hash check), `POST /v1/changes` hook for IdP and policy events behind a shared secret | done | tested with two engines on one embedded Postgres |
 | P12 Live revocation: a change feed (flags via OpenFeature's configuration-changed event, policy, manifest), `/v1/changes` and `/v1/changes/stream` with the person's token; the MCP widget app watches it and renders again; the console can push changes too (off by default so the stale-button refusal still shows) | done | |
@@ -25,7 +26,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 
 ## Later (not in the POC)
 Permit adapter ·
-Redis for used capabilities at scale · embedded SDK mode ·
+Redis for used capabilities at scale ·
 manifest editor behind real admin auth, with review and rollback · second widget.
 
 ## The three wow moments

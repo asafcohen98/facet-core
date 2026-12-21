@@ -45,6 +45,19 @@ Open screens can follow changes: when a flag, the policy or the manifest changes
 (`/v1/changes`) moves and the widget renders again, so a button that is no longer allowed disappears by
 itself, in the console (the "Push changes to open screens" switch) and in an MCP host.
 
+## Embed it in your own app
+The same widget, with the same gates and audit log, can sit inside the company's own web app.
+`@facet/embed` is a small client for the proxy and a React component:
+
+```tsx
+const cordon = createCordonClient({ url: CORDON_URL, getToken: () => auth.currentToken(), surface: 'support-desk' });
+<CordonWidget client={cordon} widget="invoices" params={{ customer }} live />
+```
+
+`apps/support-desk` is a demo company's own support desk built this way (port 5179), shown in the
+console's "In the company's own app" tab. The page holds no access rules; `live` re-renders it when a
+role, policy or flag changes.
+
 ## Your own stack
 `FACET_AUTH=oidc` connects the proxy to your IdP (Okta, Auth0, Entra ID, Keycloak or any OpenID Connect
 provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come

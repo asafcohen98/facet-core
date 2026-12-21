@@ -1,0 +1,27 @@
+{
+  "name": "@facet-app/support-desk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A demo company's own support desk with a Cordon widget embedded through @facet/embed",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5179 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5179",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/embed": "workspace:*",
+    "@facet/ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.4"
+  }
+}

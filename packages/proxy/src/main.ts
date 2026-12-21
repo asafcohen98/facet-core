@@ -21,7 +21,7 @@ const env = (k: string, d: string) => process.env[k] ?? d;
 const manifestText = readFileSync(env('FACET_MANIFEST', join(root, 'config/manifest.billing.yaml')), 'utf8');
 const billingUrl = env('BILLING_URL', 'http://127.0.0.1:4200');
 const serviceKey = env('BILLING_SERVICE_KEY', 'billing_service_key_local_only');
-const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177').split(',');
+const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177,http://127.0.0.1:5179,http://localhost:5179').split(',');
 const authMode = env('FACET_AUTH', 'demo');
 if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
 

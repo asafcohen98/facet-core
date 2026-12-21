@@ -1,0 +1,3 @@
+@import "@facet/ui/styles.css";
+@source "./";
+@source "../../../packages/embed/src";
