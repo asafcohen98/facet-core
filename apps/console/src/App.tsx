@@ -81,7 +81,9 @@ export function App() {
     const r = await api.render(token, widget, { customer: CUSTOMER });
     setPayload(r.payload);
     setTiming(r.timing);
-  }, [token, widget]);
+    // The render was just logged: show it without waiting for the live feed.
+    refreshAudit();
+  }, [token, widget, refreshAudit]);
   useEffect(() => {
     void render();
   }, [render]);

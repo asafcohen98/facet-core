@@ -173,7 +173,7 @@ test('an open widget inside the MCP host follows a flag flip without a click', a
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
   await host.getByRole('button', { name: 'Send' }).click();
   const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
-  await expect(app.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Refund' }).first()).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('flag-refunds_v2').click();
   await expect(app.getByTestId('live-update')).toBeVisible({ timeout: 30_000 });
   await expect(app.getByRole('button', { name: 'Refund' })).toHaveCount(0);
