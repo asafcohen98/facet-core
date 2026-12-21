@@ -4,7 +4,8 @@
 //   CORDON_CONSOLE_URL       Cordon's console, allowed to sign admins in through Acme
 //   ACME_DEMO_PASSWORD       the password of every demo person
 //   ACME_IDP_PRIVATE_JWK     the sign-in signing key, as a JWK (JSON); without it a key is made at start
-//   ACME_BILLING_KEY         a static key Cordon may present to the billing API (optional)
+//   ACME_BILLING_KEY         a static key Cordon may present to the billing API (optional; ignored once
+//                            ACME_CORDON_ISSUER is set, unless ACME_ALLOW_BILLING_KEY=1)
 //   ACME_CORDON_ISSUER       Cordon's public URL: the billing API then accepts Cordon's short-lived signed
 //                            token per call, checked against <issuer>/.well-known/jwks.json
 //   ACME_BILLING_AUDIENCE    the name those tokens must carry (default acme-billing-api)
@@ -25,13 +26,16 @@ const port = Number(process.env.PORT ?? process.env.ACME_PORT ?? 4600);
 const publicUrl = process.env.ACME_PUBLIC_URL ?? `http://localhost:${String(port)}`;
 const jwk = process.env.ACME_IDP_PRIVATE_JWK;
 const cordonIssuer = process.env.ACME_CORDON_ISSUER?.trim().replace(/\/$/, '') || undefined;
+const keyText = process.env.ACME_BILLING_KEY?.trim();
+const staticKey = keyText === undefined || keyText === '' || (cordonIssuer !== undefined && process.env.ACME_ALLOW_BILLING_KEY !== '1') ? undefined : keyText;
 const app = await buildAcme({
   publicUrl,
   cordonUrl: process.env.CORDON_URL ?? 'http://localhost:4000',
   ...(process.env.CORDON_CONSOLE_URL === undefined ? {} : { cordonConsoleUrl: process.env.CORDON_CONSOLE_URL }),
   password: need('ACME_DEMO_PASSWORD'),
   ...(jwk === undefined || jwk === '' ? {} : { idpPrivateJwk: JSON.parse(jwk) as JWK }),
-  ...(process.env.ACME_BILLING_KEY === undefined || process.env.ACME_BILLING_KEY === '' ? {} : { billingKey: process.env.ACME_BILLING_KEY }),
+  // With Cordon's signed tokens on, the static key is refused unless ACME_ALLOW_BILLING_KEY=1 keeps it for a while.
+  ...(staticKey === undefined ? {} : { billingKey: staticKey }),
   ...(cordonIssuer === undefined ? {} : {
     cordonAssertions: {
       keys: createRemoteJWKSet(new URL(`${cordonIssuer}/.well-known/jwks.json`), { cooldownDuration: 30_000, timeoutDuration: 3000 }),
