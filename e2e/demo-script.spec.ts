@@ -18,6 +18,9 @@ const refund = async (page: Page, invoice: string, amount: string) => {
 
 test.beforeEach(async ({ page, request }) => {
   await request.post('http://127.0.0.1:4000/demo/reset');
+  // The reset rewrites the flag file; wait until flagd has read it, so no test starts on the last one's flags.
+  await expect.poll(async () => JSON.stringify(await (await request.get('http://127.0.0.1:4000/demo/flags/effective?tenant=orbitly')).json()), { timeout: 20_000 })
+    .toBe(JSON.stringify({ credits_panel: true, refunds_v2: true }));
   await page.goto('/');
   await page.getByTestId('tenant-orbitly').click();
 });
