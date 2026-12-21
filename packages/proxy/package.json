@@ -18,6 +18,7 @@
     "@facet/engine": "workspace:*",
     "@facet/manifest": "workspace:*",
     "@facet/store-postgres": "workspace:*",
+    "@facet/store-redis": "workspace:*",
     "@fastify/cors": "11.4.3",
     "@openfeature/flagd-provider": "0.18.0",
     "@openfeature/server-sdk": "1.23.0",

@@ -68,3 +68,5 @@ the audit log, approvals and used capabilities in Postgres: the audit table refu
 and each tenant's chain is extended under a lock, so several proxies can share one database. They also
 share a change bus (LISTEN/NOTIFY), so an open screen follows a role taken away whichever proxy it talks
 to; `FACET_CHANGES_HOOK_SECRET` turns on the hook your IdP calls when roles change.
+`FACET_CAPABILITIES=redis` with `REDIS_URL` checks single-use capabilities in Redis for high click rates;
+if Redis does not answer, the click is refused, never run twice.

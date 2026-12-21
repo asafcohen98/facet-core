@@ -9,7 +9,7 @@ import type { UiView } from '@facet/contract';
 import { createEngine, createMemoryStore, generatePem, loadSigningKeys } from '@facet/engine';
 import { loadManifest } from '@facet/manifest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { oidcOptionsFromEnv, parsePermissions, policyFromEnv, storeKindFromEnv } from './config';
+import { capabilitiesFromEnv, oidcOptionsFromEnv, parsePermissions, policyFromEnv, storeKindFromEnv } from './config';
 import { buildProxy } from './index';
 
 const manifest = loadManifest(readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8'));
@@ -85,5 +85,8 @@ describe('configuration from the environment', () => {
     expect(() => policyFromEnv({ FACET_POLICY: 'cerbos' })).toThrow('FACET_CERBOS_URL is required');
     expect(policyFromEnv({ FACET_POLICY: 'cerbos', FACET_CERBOS_URL: 'http://cerbos:3592', FACET_CERBOS_TENANT_SCOPE: '1' })).toBeDefined();
     expect(() => policyFromEnv({ FACET_POLICY: 'permit' })).toThrow('none, opa or cerbos');
+    expect(capabilitiesFromEnv({})).toBe('store');
+    expect(() => capabilitiesFromEnv({ FACET_CAPABILITIES: 'redis' })).toThrow('REDIS_URL is required');
+    expect(capabilitiesFromEnv({ FACET_CAPABILITIES: 'redis', REDIS_URL: 'redis://redis:6379' })).toEqual({ redisUrl: 'redis://redis:6379' });
   });
 });

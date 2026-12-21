@@ -76,3 +76,13 @@ export function storeKindFromEnv(env: Env): 'memory' | 'postgres' {
   if (kind === 'postgres' && (env.DATABASE_URL ?? '').trim() === '') throw new Error('DATABASE_URL is required when FACET_STORE=postgres');
   return kind;
 }
+
+/** FACET_CAPABILITIES=redis (with REDIS_URL) checks single-use capabilities in Redis instead of the store. */
+export function capabilitiesFromEnv(env: Env): 'store' | { redisUrl: string } {
+  const kind = env.FACET_CAPABILITIES ?? 'store';
+  if (kind === 'store') return 'store';
+  if (kind !== 'redis') throw new Error('FACET_CAPABILITIES must be store or redis');
+  const url = env.REDIS_URL?.trim();
+  if (url === undefined || url === '') throw new Error('REDIS_URL is required when FACET_CAPABILITIES=redis');
+  return { redisUrl: url };
+}

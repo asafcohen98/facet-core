@@ -1,0 +1,21 @@
+{
+  "name": "@facet/store-redis",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Single-use capability checks in Redis, in front of any Store, for many proxy instances at high request rates",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/engine": "workspace:*",
+    "@redis/client": "6.4.0"
+  },
+  "devDependencies": {
+    "@facet/adapters": "workspace:*",
+    "@facet/manifest": "workspace:*"
+  }
+}

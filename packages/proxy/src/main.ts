@@ -13,7 +13,8 @@ import { checkManifest, loadManifest } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
-import { oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
+import { capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
+import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
 import { createDemoStack, flagdFileWriter } from './demo';
 
@@ -40,7 +41,15 @@ async function build() {
     // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY).
     const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined;
     const db = pool === undefined ? undefined : fromPgPool(pool);
-    const store = db === undefined ? createMemoryStore() : await createPostgresStore(db);
+    const base = db === undefined ? createMemoryStore() : await createPostgresStore(db);
+    const caps = capabilitiesFromEnv(process.env);
+    let store = base;
+    if (caps !== 'store') {
+      const redis = createClient({ url: caps.redisUrl });
+      redis.on('error', onError);
+      await redis.connect();
+      store = withRedisCapabilities(base, redis as unknown as RedisCommands);
+    }
     const engine = createEngine({
       manifest: loadManifest(manifestText),
       manifestText,

@@ -398,7 +398,14 @@ export function createEngine(d: EngineDeps): Engine {
     const bound = { action: cap.action, recordId: cap.recordId, renderId: cap.renderId };
     if (cap.tenantId !== principal.tenantId) return deny(cap.widget, 'capability:other-tenant', 'This action was issued to another organisation.', bound);
     if (cap.userId !== principal.userId) return deny(cap.widget, 'capability:other-user', 'This action was issued to someone else.', bound);
-    if (!(await d.store.consumeCapability(cap.jti, cap.expiresAt))) return deny(cap.widget, 'capability:replayed', 'This action was already used; render the widget again.', bound);
+    let firstUse: boolean;
+    try {
+      firstUse = await d.store.consumeCapability(cap.jti, cap.expiresAt);
+    } catch {
+      // Without a sure answer on single use, nothing runs (it could run twice).
+      return deny(cap.widget, 'capability:unverified', 'Cordon could not check this action just now. Try again in a moment.', bound);
+    }
+    if (!firstUse) return deny(cap.widget, 'capability:replayed', 'This action was already used; render the widget again.', bound);
 
     const w = manifest.widgets[cap.widget];
     const a = w?.actions[cap.action];

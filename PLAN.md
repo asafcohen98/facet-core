@@ -13,6 +13,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P17 Single use in Redis: `@facet/store-redis` wraps any Store (`SET NX EXAT` per capability, kept until it expires), `FACET_CAPABILITIES=redis`; Redis down refuses the action (`capability:unverified`) rather than risk a second run; tested on a real Redis (CI service) with 50 concurrent uses | done | |
 | P16 Manifest governance: changes proposed and approved by two people with `cordon:manifest.propose` / `.approve` from the IdP or policy engine (nobody approves their own), stale proposals refused, one-admin rollback to a version that was in force, all in a deployment-wide audit chain that is also where a restarted proxy reads the version in force; `/v1/admin/manifest*` with the admin's own token; console: change requests and versions as two demo operators. The direct `PUT /demo/manifest` is gone | done | |
 | P15 Embedded mode: `@facet/embed` (client for render, act and the change feed with reconnect; `<CordonWidget live>`), `apps/support-desk` as a demo company's own app, console tab and e2e | done | the third surface next to the console and MCP |
 | P14 Cerbos adapter: each permission asked of a Cerbos PDP (`kind:action`, tenant as scope, fail closed), `FACET_POLICY=cerbos`, example policies in `config/cerbos/` | done | |
@@ -27,7 +28,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 
 ## Later (not in the POC)
 Permit adapter ·
-Redis for used capabilities at scale ·
+
 second widget.
 
 ## The three wow moments

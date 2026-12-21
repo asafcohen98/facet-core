@@ -317,6 +317,9 @@ importers:
       '@facet/store-postgres':
         specifier: workspace:*
         version: link:../store-postgres
+      '@facet/store-redis':
+        specifier: workspace:*
+        version: link:../store-redis
       '@fastify/cors':
         specifier: 11.4.3
         version: 11.4.3
@@ -367,6 +370,22 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+
+  packages/store-redis:
+    dependencies:
+      '@facet/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@redis/client':
+        specifier: 6.4.0
+        version: 6.4.0(@opentelemetry/api@1.10.0)
+    devDependencies:
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@facet/manifest':
+        specifier: workspace:*
+        version: link:../manifest
 
   packages/ui:
     dependencies:
@@ -1157,6 +1176,18 @@ packages:
       react:
         optional: true
       react-dom:
+        optional: true
+
+  '@redis/client@6.4.0':
+    resolution: {integrity: sha512-XEFSX0W1BUVFwtWC41vk5P/U5CqvacBWypFbmYHdF1gJeIYWWmEzsM2R5mPb+65SdODFQk7xuuMPFP6s1t9nhw==}
+    engines: {node: '>= 20.0.0'}
+    peerDependencies:
+      '@node-rs/xxhash': ^1.1.0
+      '@opentelemetry/api': '>=1 <2'
+    peerDependenciesMeta:
+      '@node-rs/xxhash':
+        optional: true
+      '@opentelemetry/api':
         optional: true
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
@@ -3268,6 +3299,10 @@ snapshots:
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+
+  '@redis/client@6.4.0(@opentelemetry/api@1.10.0)':
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     optional: true
