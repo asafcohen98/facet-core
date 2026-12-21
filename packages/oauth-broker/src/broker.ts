@@ -91,6 +91,18 @@ export function redirectAllowed(uri: string, hosts: readonly string[]): boolean 
   return hosts.length === 0 || loopback || hosts.some((h) => u.hostname === h || (h.startsWith('.') && u.hostname.endsWith(h)));
 }
 
+/** Cordon's consent screen. Every value is escaped. */
+function consentHtml(clientName: string, returnsTo: string, request: string, csrf: string): string {
+  return [
+    `<h1>Allow <span data-testid="client">${esc(clientName)}</span> to use Cordon as you?</h1>`,
+    '<p>It will see and act on your company\'s data only as your role allows, and every screen it shows you is logged.',
+    ` It returns to <code>${esc(returnsTo)}</code>.</p>`,
+    '<p>Only continue if you started this from that app.</p>',
+    `<form method="post" action="/authorize/consent"><input type="hidden" name="request" value="${esc(request)}"><input type="hidden" name="csrf" value="${esc(csrf)}">`,
+    '<button name="decision" value="allow">Continue with your company account</button> <button class="secondary" name="decision" value="deny">Cancel</button></form>',
+  ].join('\n');
+}
+
 interface UpstreamConfig { authorization_endpoint: string; token_endpoint: string; jwks_uri: string; issuer: string }
 
 export async function buildBroker(o: BrokerOptions): Promise<FastifyInstance> {
@@ -209,15 +221,8 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
       clientId: client.clientId, redirectUri: redirect, codeChallenge: q.code_challenge ?? '', resource, csrf,
       ...(q.state === undefined ? {} : { state: q.state }), expiresAt: now() + 10 * 60_000,
     });
-    const host = new URL(redirect).host;
     reply.header('set-cookie', `cordon_consent=${csrf}; Path=/authorize; HttpOnly; SameSite=Lax; Max-Age=600${issuer.startsWith('https:') ? '; Secure' : ''}`);
-    // Every value placed in this page goes through esc(); the host is the registered redirect URI's.
-    // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
-    return page(reply, 200, 'Allow access to Cordon', `<h1>Allow <span data-testid="client">${esc(client.name)}</span> to use Cordon as you?</h1>
-<p>It will see and act on your company's data only as your role allows, and every screen it shows you is logged. It returns to <code>${esc(host)}</code>.</p>
-<p>Only continue if you started this from that app.</p>
-<form method="post" action="/authorize/consent"><input type="hidden" name="request" value="${esc(id)}"><input type="hidden" name="csrf" value="${esc(csrf)}">
-<button name="decision" value="allow">Continue with your company account</button> <button class="secondary" name="decision" value="deny">Cancel</button></form>`);
+    return page(reply, 200, 'Allow access to Cordon', consentHtml(client.name, new URL(redirect).host, id, csrf));
   });
 
   app.post<{ Body: Record<string, string | undefined> }>('/authorize/consent', async (req, reply) => {
