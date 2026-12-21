@@ -9,3 +9,4 @@ export * from './oidc';
 export * from './opa';
 export * from './cerbos';
 export * from './permit';
+export * from './providers';

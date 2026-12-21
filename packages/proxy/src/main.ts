@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
-import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy } from '@facet/adapters';
+import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
 import { createEngine, createManifestGovernance, createMemoryStore, signingKeysFromFile } from '@facet/engine';
 import { checkManifest, loadManifest } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
@@ -16,6 +16,7 @@ import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListene
 import { capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
+import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
 import { createDemoStack, flagdFileWriter } from './demo';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
@@ -29,14 +30,26 @@ if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must
 
 const backend = createRestBackend({ baseUrl: billingUrl, serviceKey, ops: BILLING_REST_OPS });
 
+// A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
+const companyFlagd = () => {
+  const flagFile = process.env.FACET_FLAGD_FILE ?? process.env.CORDON_FLAGD_FILE;
+  return new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile });
+};
+
 async function build() {
-  if (authMode === 'oidc') {
-    const flagFile = process.env.FACET_FLAGD_FILE;
-    // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
-    const flags = await createOpenFeatureFlags(new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
-    const identity = await createOidcAuth(oidcOptionsFromEnv(process.env));
-    const policy = policyFromEnv(process.env);
-    const auth = policy === undefined ? identity : withPolicy(identity, policy);
+  const kinds = providerKindsFromEnv(process.env);
+  if (!allDemo(kinds) || authMode === 'oidc') {
+    // CORDON_*_PROVIDER picks each seam; the older FACET_AUTH=oidc (with FACET_POLICY) still works.
+    let auth: AuthAdapter;
+    let flags: FlagsAdapter;
+    if (!allDemo(kinds)) {
+      ({ auth, flags } = await providersFromEnv(process.env, { openFeatureProvider: companyFlagd }));
+    } else {
+      flags = await createOpenFeatureFlags(companyFlagd());
+      const identity = await createOidcAuth(oidcOptionsFromEnv(process.env));
+      const policy = policyFromEnv(process.env);
+      auth = policy === undefined ? identity : withPolicy(identity, policy);
+    }
     const onError = (err: unknown) => process.stderr.write(`cordon: ${err instanceof Error ? err.message : String(err)}\n`);
     // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY).
     const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined;

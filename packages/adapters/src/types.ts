@@ -12,17 +12,32 @@ export interface Principal {
 
 export class AuthError extends Error {}
 
+/**
+ * How fresh an answer must be. The Render Gate allows a short cache; the Action Gate always passes
+ * `bypassCache: true`, so a role or flag taken away applies to the very next click.
+ */
+export interface Freshness {
+  readonly bypassCache?: boolean;
+}
+
+/** A decision, with the rule that made it when the policy engine names one. */
+export interface Decision {
+  readonly allow: boolean;
+  readonly reason?: string;
+  readonly ruleCode?: string;
+}
+
 /** The company's IdP and policy engine (Okta / Auth0 + Permit / OPA / Cerbos, or their own). */
 export interface AuthAdapter {
   /** Verifies the end user's token and resolves their current roles and attributes. Throws AuthError. */
   verify(token: string): Promise<Principal>;
   /** RBAC/ABAC decision for one permission, optionally on one resource. */
-  check(principal: Principal, permission: string, resource?: { readonly type: string; readonly id: string }): Promise<{ readonly allow: boolean; readonly reason?: string }>;
+  check(principal: Principal, permission: string, resource?: { readonly type: string; readonly id: string }, opts?: Freshness): Promise<Decision>;
 }
 
 /** The company's feature-flag service (LaunchDarkly, Statsig, Unleash, their own). */
 export interface FlagsAdapter {
-  evaluate(subject: { readonly tenantId: string; readonly userId: string }, keys: readonly string[]): Promise<Readonly<Record<string, boolean>>>;
+  evaluate(subject: { readonly tenantId: string; readonly userId: string; readonly roles?: readonly string[] }, keys: readonly string[], opts?: Freshness): Promise<Readonly<Record<string, boolean>>>;
   /** Called when the flag service's configuration changes (so open screens can be refreshed). Returns an unsubscribe. */
   onChange?(listener: () => void): () => void;
 }

@@ -1,0 +1,67 @@
+// Identity providers: the demo company's mocked IdP, and OIDC / JWT against the company's JWKS.
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { readClaim } from '../oidc';
+import { AuthError, type AuthAdapter } from '../types';
+import type { IdentityProvider, VerifiedIdentity } from './types';
+
+/** The demo: the mocked IdP's tokens, as today. */
+export function createDemoIdentity(auth: Pick<AuthAdapter, 'verify'>): IdentityProvider {
+  return {
+    async verify(token) {
+      const p = await auth.verify(token);
+      return { sub: p.userId, tenantId: p.tenantId, roles: [...p.roles], claims: { ...p.attributes } };
+    },
+  };
+}
+
+export interface OidcIdentityOptions {
+  readonly jwksUrl: string;
+  readonly issuer: string;
+  readonly audience: string | readonly string[];
+  /** Claim with the tenant. Default `tid`. Not needed with fixedTenant. */
+  readonly tenantClaim?: string;
+  /** Claim with the roles or groups (array or space-separated). Default `roles`. */
+  readonly rolesClaim?: string;
+  /** Claim with the email. Default `email`. */
+  readonly emailClaim?: string;
+  /** Claims copied for manifest conditions and policy. */
+  readonly claims?: readonly string[];
+  /** Every user belongs to this tenant (a single-company deployment). */
+  readonly fixedTenant?: string;
+  readonly algorithms?: readonly string[];
+  readonly clockToleranceSeconds?: number;
+}
+
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? v.split(' ').filter(Boolean) : []);
+
+/** OIDC / JWT: the signature against the IdP's JWKS, then issuer, audience and expiry. Anything else is refused. */
+export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
+  const jwks = createRemoteJWKSet(new URL(o.jwksUrl), { cooldownDuration: 30_000, timeoutDuration: 2000 });
+  return {
+    async verify(token) {
+      if (token === '') throw new AuthError('missing token');
+      let payload;
+      try {
+        ({ payload } = await jwtVerify(token, jwks, {
+          issuer: o.issuer,
+          audience: typeof o.audience === 'string' ? o.audience : [...o.audience],
+          algorithms: [...(o.algorithms ?? ['RS256', 'PS256', 'ES256', 'EdDSA'])],
+          clockTolerance: o.clockToleranceSeconds ?? 30,
+          requiredClaims: ['sub', 'exp'],
+        }));
+      } catch {
+        throw new AuthError('the token is missing, expired or not signed by the company IdP');
+      }
+      const tenant = o.fixedTenant ?? readClaim(payload, o.tenantClaim ?? 'tid');
+      if (typeof tenant !== 'string' || tenant === '') throw new AuthError('the token names no tenant');
+      const email = readClaim(payload, o.emailClaim ?? 'email');
+      const claims: Record<string, string> = {};
+      for (const name of o.claims ?? []) {
+        const v = readClaim(payload, name);
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') claims[name] = String(v);
+      }
+      const id: VerifiedIdentity = { sub: String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims, ...(typeof email === 'string' ? { email } : {}) };
+      return id;
+    },
+  };
+}

@@ -1,5 +1,35 @@
 # Connect Cordon to your IdP
 
+## Providers: one setting per seam
+
+Cordon talks to the company's stack through three small provider interfaces (`packages/adapters/src/providers`):
+`IdentityProvider.verify(token)`, `PolicyProvider.authorize(req, { bypassCache })` and
+`FlagProvider.evaluate(key, ctx, { bypassCache })`. Each is chosen by one variable; all default to `demo`, which
+runs the demo exactly as before.
+
+| Variable | Values | Settings |
+|---|---|---|
+| `CORDON_IDENTITY_PROVIDER` | `demo`, `oidc` | `CORDON_OIDC_JWKS_URL`, `CORDON_OIDC_ISSUER`, `CORDON_OIDC_AUDIENCE`, `CORDON_OIDC_TENANT_CLAIM` (default `tid`), `CORDON_OIDC_ROLES_CLAIM` (default `roles`, e.g. `groups`), `CORDON_OIDC_EMAIL_CLAIM`, `CORDON_OIDC_CLAIMS` (comma list), `CORDON_OIDC_FIXED_TENANT` |
+| `CORDON_POLICY_PROVIDER` | `demo`, `webhook`, `opa` | webhook: `CORDON_POLICY_WEBHOOK_URL`, `CORDON_POLICY_WEBHOOK_SECRET` (HMAC); opa: `CORDON_OPA_URL`, `CORDON_OPA_POLICY_PATH` (default `cordon/allow`), `CORDON_OPA_TOKEN` |
+| `CORDON_FLAG_PROVIDER` | `demo`, `openfeature`, `http` | openfeature: flagd via `CORDON_FLAGD_FILE` or `FLAGD_HOST`; http: `CORDON_FLAGS_HTTP_URL`, `CORDON_FLAGS_HTTP_TOKEN` (Bearer) or `CORDON_FLAGS_HTTP_HMAC_SECRET` |
+| | | `CORDON_PROVIDER_TIMEOUT_MS` (default 150), `CORDON_RENDER_CACHE_TTL_MS` (default 15000) |
+
+**Fail closed.** A token that is missing, expired or not signed by the IdP's JWKS is refused. A policy call that
+times out, answers anything but HTTP 200, or has no boolean `allow` denies; a flag call that fails is `false`.
+
+**Cache.** The Render Gate may answer from a cache per (tenant, user, permission or flag) for
+`CORDON_RENDER_CACHE_TTL_MS`. The Action Gate and approvals always pass `bypassCache: true`, so a permission or
+flag taken away blocks the next click even while an open screen still shows the button.
+
+**Webhook contract.** `POST` JSON `{ subject: { id, roles, email?, claims }, tenantId, action, resource, context }`,
+with `X-Cordon-Signature: sha256=<hex HMAC-SHA256 of the exact body>` when a secret is set. Answer
+`{ allow: boolean, reason?: string, ruleCode?: string }`; a `ruleCode` shows in the audit log as `policy:<ruleCode>`.
+OPA gets the same object as `{ input }` at `POST /v1/data/<policy_path>` and answers `result: true` or
+`result: { allow, reason }`. The http flag endpoint gets `{ key, context: { targetingKey, tenantId, roles } }` and
+answers `{ value: boolean }`.
+
+The sections below describe the earlier `FACET_AUTH=oidc` settings, which still work.
+
 Cordon verifies each end user's access token with your IdP's published keys (OpenID Connect discovery
 and JWKS), then reads who they are from claims you name. It stores no users, roles or passwords.
 

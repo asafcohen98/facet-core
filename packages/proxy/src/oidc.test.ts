@@ -92,3 +92,18 @@ describe('configuration from the environment', () => {
     expect(capabilitiesFromEnv({ FACET_CAPABILITIES: 'redis', REDIS_URL: 'redis://redis:6379' })).toEqual({ redisUrl: 'redis://redis:6379' });
   });
 });
+
+describe('provider selection (CORDON_*_PROVIDER)', async () => {
+  const { allDemo, providerKindsFromEnv, providersFromEnv } = await import('./providers');
+  it('defaults every seam to demo, and refuses unknown names and missing settings', async () => {
+    expect(allDemo(providerKindsFromEnv({}))).toBe(true);
+    expect(providerKindsFromEnv({ CORDON_IDENTITY_PROVIDER: 'oidc', CORDON_POLICY_PROVIDER: 'webhook', CORDON_FLAG_PROVIDER: 'http' })).toEqual({ identity: 'oidc', policy: 'webhook', flags: 'http' });
+    expect(() => providerKindsFromEnv({ CORDON_POLICY_PROVIDER: 'casbin' })).toThrow('CORDON_POLICY_PROVIDER must be one of demo, webhook, opa');
+    await expect(providersFromEnv({ CORDON_IDENTITY_PROVIDER: 'oidc' })).rejects.toThrow('CORDON_OIDC_JWKS_URL is required');
+    await expect(providersFromEnv({ CORDON_POLICY_PROVIDER: 'webhook' })).rejects.toThrow('CORDON_POLICY_WEBHOOK_URL is required');
+    await expect(providersFromEnv({ CORDON_FLAG_PROVIDER: 'http' })).rejects.toThrow('CORDON_FLAGS_HTTP_URL is required');
+    await expect(providersFromEnv({ CORDON_FLAG_PROVIDER: 'openfeature' })).rejects.toThrow('needs an OpenFeature provider');
+    const built = await providersFromEnv({ CORDON_POLICY_PROVIDER: 'opa', CORDON_OPA_URL: 'http://opa:8181', CORDON_RENDER_CACHE_TTL_MS: '0' });
+    expect(built.kinds).toEqual({ identity: 'demo', policy: 'opa', flags: 'demo' });
+  });
+});

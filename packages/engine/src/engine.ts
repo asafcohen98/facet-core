@@ -62,7 +62,9 @@ export interface ActRequest {
 interface Ctx {
   readonly principal: Principal;
   readonly flags: Readonly<Record<string, boolean>>;
-  readonly permissions: Map<string, { allow: boolean; reason?: string }>;
+  readonly permissions: Map<string, { allow: boolean; reason?: string; ruleCode?: string }>;
+  /** True on the Action Gate (and approvals): every answer is asked live, never from a cache. */
+  readonly live: boolean;
 }
 
 const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
@@ -163,18 +165,22 @@ export function createEngine(d: EngineDeps): Engine {
     }
   };
 
-  /** Fresh context: roles from the IdP/policy engine, flags from the flag service, permissions on demand. */
-  const contextOf = async (principal: Principal): Promise<Ctx> => ({
+  /**
+   * Context: roles from the IdP/policy engine, flags from the flag service, permissions on demand. The
+   * Render Gate (live false) may be answered from a short cache; the Action Gate (live true) never is.
+   */
+  const contextOf = async (principal: Principal, live: boolean): Promise<Ctx> => ({
     principal,
-    flags: await d.flags.evaluate({ tenantId: principal.tenantId, userId: principal.userId }, manifest.flags),
+    flags: await d.flags.evaluate({ tenantId: principal.tenantId, userId: principal.userId, roles: principal.roles }, manifest.flags, { bypassCache: live }),
     permissions: new Map(),
+    live,
   });
 
   const permission = async (ctx: Ctx, p: string) => {
     const hit = ctx.permissions.get(p);
     if (hit !== undefined) return hit;
-    const r = await d.auth.check(ctx.principal, p);
-    const v = r.reason === undefined ? { allow: r.allow } : { allow: r.allow, reason: r.reason };
+    const r = await d.auth.check(ctx.principal, p, undefined, { bypassCache: ctx.live });
+    const v = { allow: r.allow, ...(r.reason === undefined ? {} : { reason: r.reason }), ...(r.ruleCode === undefined ? {} : { ruleCode: r.ruleCode }) };
     ctx.permissions.set(p, v);
     return v;
   };
@@ -185,7 +191,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (req.roles !== undefined && !req.roles.some((r) => ctx.principal.roles.includes(r))) return { ok: false, rule: 'roles', reason: `Only ${req.roles.join(' or ')} may use this.` };
     if (req.permission !== undefined) {
       const p = await permission(ctx, req.permission);
-      if (!p.allow) return { ok: false, rule: `permission:${req.permission}`, reason: p.reason ?? 'You do not have permission.' };
+      if (!p.allow) return { ok: false, rule: p.ruleCode === undefined ? `permission:${req.permission}` : `policy:${p.ruleCode}`, reason: p.reason ?? 'You do not have permission.' };
     }
     return { ok: true };
   };
@@ -215,7 +221,7 @@ export function createEngine(d: EngineDeps): Engine {
     let backendMs = 0;
     const principal = await principalOf(req.token);
     if (principal === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
-    const ctx = await contextOf(principal);
+    const ctx = await contextOf(principal, false);
     const renderId = randomUUID();
     const actor = { userId: principal.userId, roles: [...principal.roles] };
     const w: WidgetSpec | undefined = Object.hasOwn(manifest.widgets, req.widget) ? manifest.widgets[req.widget] : undefined;
@@ -378,7 +384,7 @@ export function createEngine(d: EngineDeps): Engine {
     const principal = await principalOf(req.token);
     if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
     const actor = { userId: principal.userId, roles: [...principal.roles] };
-    const ctx = await contextOf(principal); // fresh: no cache on the action path
+    const ctx = await contextOf(principal, true); // live: never from a cache on the action path
     const record = async (e: Omit<AuditEvent, 'at' | 'tenantId' | 'actor' | 'kind' | 'surface' | 'context'> & { context?: Record<string, Json> }) =>
       audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: req.surface, ...e, context: contextJson(ctx, e.context ?? {}) });
     const deny = async (widget: string, rule: string, reason: string, extra: Partial<AuditEvent> = {}, status = 403): Promise<ActResult> => {
@@ -467,7 +473,7 @@ export function createEngine(d: EngineDeps): Engine {
     const principal = await principalOf(token);
     if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
     const actor = { userId: principal.userId, roles: [...principal.roles] };
-    const ctx = await contextOf(principal);
+    const ctx = await contextOf(principal, true);
     const a = await d.store.getApproval(principal.tenantId, approvalId);
     const kind = `approval.${verdict}`;
     if (a === undefined) return blocked('approval:not-found', 'No such approval request.', 404);
