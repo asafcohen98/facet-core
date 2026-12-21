@@ -200,10 +200,13 @@ export function limitsFromEnv(env: Env): LimitSettings | undefined {
       ...(typeof v.rendersPerTenant === 'number' ? { rendersPerTenant: v.rendersPerTenant } : {}),
     }]));
   }
+  const tenantActions = num('CORDON_TENANT_ACTIONS_PER_MINUTE');
+  const personActions = num('CORDON_PERSON_ACTIONS_PER_MINUTE');
+  const tenantRenders = num('CORDON_TENANT_RENDERS_PER_MINUTE');
   const s: LimitSettings = {
-    ...(num('CORDON_TENANT_ACTIONS_PER_MINUTE') === undefined ? {} : { actionsPerTenant: num('CORDON_TENANT_ACTIONS_PER_MINUTE') }),
-    ...(num('CORDON_PERSON_ACTIONS_PER_MINUTE') === undefined ? {} : { actionsPerPerson: num('CORDON_PERSON_ACTIONS_PER_MINUTE') }),
-    ...(num('CORDON_TENANT_RENDERS_PER_MINUTE') === undefined ? {} : { rendersPerTenant: num('CORDON_TENANT_RENDERS_PER_MINUTE') }),
+    ...(tenantActions === undefined ? {} : { actionsPerTenant: tenantActions }),
+    ...(personActions === undefined ? {} : { actionsPerPerson: personActions }),
+    ...(tenantRenders === undefined ? {} : { rendersPerTenant: tenantRenders }),
     ...(tenants === undefined ? {} : { tenants }),
   };
   return Object.keys(s).length === 0 ? undefined : s;

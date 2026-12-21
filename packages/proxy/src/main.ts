@@ -46,6 +46,8 @@ const signingKeys = process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && 
     alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
   });
 
+const limits = limitsFromEnv(process.env);
+const tenantRules = tenantRulesFromEnv(process.env);
 const backend = createRestBackend(backendFromEnv(process.env, manifestOps(loadManifest(manifestText)), undefined, signingKeys));
 
 // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
@@ -96,8 +98,8 @@ async function build() {
       flags,
       backend,
       keys: signingKeys,
-      ...(limitsFromEnv(process.env) === undefined ? {} : { limits: limitsFromEnv(process.env) }),
-      ...(tenantRulesFromEnv(process.env) === undefined ? {} : { tenantRules: tenantRulesFromEnv(process.env) }),
+      ...(limits === undefined ? {} : { limits }),
+      ...(tenantRules === undefined ? {} : { tenantRules }),
       store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,
