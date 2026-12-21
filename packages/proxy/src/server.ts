@@ -80,7 +80,7 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
       errorResponseBuilder: (_req, ctx) => ({ statusCode: 429, error: 'rate_limited', reason: `Too many requests. Try again in ${String(Math.ceil(ctx.ttl / 1000))} s.` }),
     });
   }
-  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
+  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'], exposedHeaders: ['content-disposition', 'x-cordon-chain-head', 'x-cordon-chain-count', 'x-cordon-chain-signature'] });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
@@ -242,6 +242,19 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
       if (token === undefined) return unauthorized(reply);
       const r = await admin.audit(token, req.query);
       return r.ok ? r.value : fail(reply, r);
+    });
+    app.get<{ Querystring: { tenant?: string; format?: 'ndjson' | 'csv' } }>('/v1/admin/audit/export', {
+      schema: { querystring: { type: 'object', additionalProperties: false, properties: { tenant: TENANT_Q, format: { type: 'string', enum: ['ndjson', 'csv'] } } } },
+    }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await admin.exportAudit(token, { ...(req.query.tenant === undefined ? {} : { tenant: req.query.tenant }), format: req.query.format ?? 'ndjson' });
+      if (!r.ok) return fail(reply, r);
+      reply.header('content-disposition', `attachment; filename="${r.value.filename}"`);
+      reply.header('x-cordon-chain-head', r.value.head.hash);
+      reply.header('x-cordon-chain-count', String(r.value.head.count));
+      if (r.value.head.signature !== undefined) reply.header('x-cordon-chain-signature', r.value.head.signature);
+      return reply.type(r.value.contentType).send(r.value.body);
     });
     app.get<{ Querystring: { tenant?: string } }>('/v1/admin/overview', {
       schema: { querystring: { type: 'object', additionalProperties: false, properties: { tenant: TENANT_Q } } },

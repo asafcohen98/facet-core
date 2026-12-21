@@ -188,6 +188,24 @@ describe('admin console reads', () => {
     expect((await app.inject({ method: 'GET', url: '/v1/admin/me' })).statusCode).toBe(401);
   });
 
+  it('exports a tenant\'s whole log as NDJSON ending in a signed chain head, or CSV, and logs the export', async () => {
+    const nd = await get('fiona@orbitly', '/v1/admin/audit/export?format=ndjson');
+    expect(nd.statusCode).toBe(200);
+    expect(nd.headers['content-disposition']).toMatch(/attachment; filename="cordon-activity-orbitly-.*\.ndjson"/);
+    const lines = nd.body.trim().split('\n').map((l) => JSON.parse(l) as { type: string; signature?: string; hash?: string; count?: number });
+    const head = lines.at(-1)!;
+    expect(head).toMatchObject({ type: 'chain-head', tenant: 'orbitly', verified: true });
+    expect(head.count).toBe(lines.length - 1);
+    expect(head.signature?.split('.')).toHaveLength(3);
+    expect(nd.headers['x-cordon-chain-head']).toBe(head.hash);
+    const csv = await get('fiona@orbitly', '/v1/admin/audit/export?format=csv');
+    expect(csv.body.split('\r\n')[0]).toBe('seq,at,user,agent,roles,kind,widget,action,recordId,outcome,rule,reason,surface,requestId,prevHash,hash');
+    const log = (await get('fiona@orbitly', '/v1/admin/audit')).json() as { entries: { kind: string }[] };
+    expect(log.entries[0]!.kind).toBe('audit.export');
+    expect((await get('fiona@orbitly', '/v1/admin/audit/export?tenant=kestrel')).statusCode).toBe(403);
+    expect((await get('vera@orbitly', '/v1/admin/audit/export')).statusCode).toBe(403);
+  });
+
   it('reads a tenant\'s own log, newest first and verified, and nobody else\'s', async () => {
     for (let i = 0; i < 3; i += 1) await render('sam@orbitly');
     const page = (await get('fiona@orbitly', '/v1/admin/audit?limit=2')).json() as { tenant: string; entries: { seq: number }[]; total: number; verify: { ok: boolean }; nextBefore?: number };

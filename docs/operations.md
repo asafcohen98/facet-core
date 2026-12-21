@@ -181,3 +181,15 @@ They only ever narrow: hide a field, send an action for approval sooner, keep it
 it off. An entry that would loosen anything is refused when Cordon starts. Decisions name the rule as
 `tenant:<organisation>#<widget>.<action>.<what>` in the activity log. Approvals use the manifest's
 approvers for that action; with none, the action is refused instead.
+
+## Each organisation's activity log, in its own systems
+
+- **Export:** Activity log › Export JSON / Export CSV in the admin console, or
+  `GET /v1/admin/audit/export?tenant=<org>&format=ndjson|csv` with an admin token. The NDJSON file is every
+  entry with its place in the chain, then a `chain-head` line: the count, the head hash, whether the chain
+  verified, and a signature by Cordon's key (a JWT that `/.well-known/jwks.json` verifies). Exporting is
+  itself an entry in that organisation's log.
+- **Webhook:** `CORDON_AUDIT_WEBHOOKS='{"northwind": {"url": "https://siem.northwind.example/cordon", "secret": "<32+ chars>"}}'`.
+  Each new entry is POSTed in order, signed (`x-cordon-signature: sha256=<HMAC of the body>`), with
+  `seq`, `prevHash` and `hash` so the receiver can tell nothing is missing. Delivery is best effort with
+  three retries; an export re-syncs a receiver that missed entries.

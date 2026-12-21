@@ -49,7 +49,8 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
   await o.flags.write(flagState);
   const { privatePem, publicPem } = generatePem();
   const store: MemoryStore = createMemoryStore();
-  const engine = createEngine({ manifest: original, manifestText: o.manifestText, auth, flags: o.flags.adapter, backend: o.backend, keys: await loadSigningKeys(privatePem, publicPem), store });
+  const keys = await loadSigningKeys(privatePem, publicPem);
+  const engine = createEngine({ manifest: original, manifestText: o.manifestText, auth, flags: o.flags.adapter, backend: o.backend, keys, store });
   const tenantIds = DEMO_TENANTS.map((t) => t.id);
   // Manifest changes go through governance: proposed by one operator, approved by another.
   const spec = o.openapiText === undefined ? undefined : (parseYaml(o.openapiText, { maxAliasCount: 0 }) as unknown);
@@ -60,7 +61,7 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
   await governance.init();
   const latency = createLatencyBook();
   const adminReads = createAdminReads({
-    auth, store, tenants: () => tenantIds, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(),
+    auth, store, tenants: () => tenantIds, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(), keys,
     checks: healthChecks({
       identity: { kind: 'Demo sign-in' }, policy: { kind: 'Demo roles' }, flags: { kind: 'OpenFeature (flagd file)' },
       backendUrl: o.backendUrl ?? 'http://127.0.0.1:4200', store: { kind: 'In memory', store }, engine,

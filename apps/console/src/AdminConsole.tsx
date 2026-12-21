@@ -83,7 +83,11 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
       {page === 'approvals' && <ApprovalsPage token={token} />}
       {page === 'activity' && (
         <>
-          <PageHeader title="Activity log" description="Every screen, action, approval and rule change, newest first. Opening what a person saw is recorded in the same log." />
+          <PageHeader
+            title="Activity log"
+            description="Every screen, action, approval and rule change, newest first. Opening what a person saw, and exporting the log, are recorded in the same log."
+            action={<ExportLog tenant={tenant} token={token} />}
+          />
           <AuditLog key={tenant} tenant={tenant} token={token} />
         </>
       )}
@@ -140,6 +144,35 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
         </div>
       </aside>
       <main className="mx-auto w-full max-w-[1200px] px-5 py-6 md:px-8">{body}</main>
+    </div>
+  );
+}
+
+/** Downloads the tenant's whole log for its records or SIEM; the NDJSON file ends with the chain head signed by Cordon. */
+function ExportLog({ tenant, token }: { tenant: string; token: () => Promise<string> }) {
+  const [busy, setBusy] = useState<'ndjson' | 'csv' | undefined>();
+  const [note, setNote] = useState<string | undefined>();
+  const run = async (format: 'ndjson' | 'csv') => {
+    setBusy(format);
+    setNote(undefined);
+    const r = await adminApi.exportAudit(await token(), tenant, format);
+    setBusy(undefined);
+    if (!r.ok) return setNote(r.error);
+    const url = URL.createObjectURL(r.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = r.name;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNote(`Exported ${String(r.count)} entries. Chain head ${r.head.slice(0, 12)}…`);
+  };
+  return (
+    <div className="grid justify-items-end gap-1">
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={busy !== undefined} onClick={() => void run('ndjson')} data-testid="export-ndjson"><Download /> Export JSON</Button>
+        <Button size="sm" variant="outline" disabled={busy !== undefined} onClick={() => void run('csv')} data-testid="export-csv"><Download /> Export CSV</Button>
+      </div>
+      {note !== undefined && <p className="text-muted-foreground text-xs" data-testid="export-note">{note}</p>}
     </div>
   );
 }

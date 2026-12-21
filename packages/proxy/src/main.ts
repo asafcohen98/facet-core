@@ -13,6 +13,7 @@ import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
+import { auditWebhooksFromEnv, startAuditForwarder } from './audit-webhook';
 import { backendFromEnv, capabilitiesFromEnv, limitsFromEnv, tenantRulesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
@@ -116,8 +117,11 @@ async function build() {
     const e = process.env;
     const identityUrl = e.CORDON_OIDC_JWKS_URL ?? e.FACET_OIDC_JWKS_URI;
     const policyUrl = e.CORDON_OPA_URL ?? e.CORDON_POLICY_WEBHOOK_URL ?? e.FACET_OPA_URL;
+    // Each organisation's activity log, sent to its own collector as entries are written.
+    const webhooks = auditWebhooksFromEnv(process.env);
+    if (webhooks !== undefined) startAuditForwarder({ store, targets: webhooks, onError });
     const adminReads = createAdminReads({
-      auth, store, tenants: () => tenants, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(),
+      auth, store, tenants: () => tenants, latency, manifest: () => engine.currentManifest(), manifestHash: () => engine.manifestHash(), keys: signingKeys,
       checks: healthChecks({
         identity: { kind: kinds.identity === 'oidc' || authMode === 'oidc' ? 'OIDC' : 'Demo sign-in', ...(identityUrl === undefined ? {} : { url: identityUrl }) },
         policy: { kind: { demo: 'Roles from the sign-in provider', webhook: 'Policy webhook', opa: 'Open Policy Agent' }[kinds.policy], ...(policyUrl === undefined ? {} : { url: policyUrl }) },

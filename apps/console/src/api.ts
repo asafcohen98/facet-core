@@ -112,6 +112,13 @@ export const adminApi = {
   overview: async (token: string, tenant: string) => got<PilotOverview>(await getAs(`/v1/admin/overview?tenant=${encodeURIComponent(tenant)}`, token)),
   health: async (token: string) => got<Health>(await getAs('/v1/admin/health', token)),
   policy: async (token: string) => got<PolicyView>(await getAs('/v1/admin/policy', token)),
+  /** The tenant's whole log as a file (NDJSON with the signed chain head last, or CSV), and the head it was checked against. */
+  exportAudit: async (token: string, tenant: string, format: 'ndjson' | 'csv') => {
+    const res = await getAs(`/v1/admin/audit/export?tenant=${encodeURIComponent(tenant)}&format=${format}`, token);
+    if (!res.ok) return { ok: false as const, error: `The export failed (${String(res.status)}).` };
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `cordon-activity-${tenant}.${format}`;
+    return { ok: true as const, blob: await res.blob(), name, head: res.headers.get('x-cordon-chain-head') ?? '', count: Number(res.headers.get('x-cordon-chain-count') ?? 0) };
+  },
   manifestText: async (token: string, hash: string) => {
     const res = await getAs(`/v1/admin/manifest/versions/${hash}`, token);
     return res.ok ? res.text() : undefined;

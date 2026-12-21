@@ -8,6 +8,8 @@ import { AuthError } from '@facet/adapters';
 import { verifyChain, type AuditEntry, type ChainVerdict } from './audit';
 import { GOVERNANCE_CHAIN, PERMISSION_APPROVE, PERMISSION_PROPOSE, type GovernanceResult } from './governance';
 import type { Store } from './store';
+import { SignJWT } from 'jose';
+import { SIGNING_ALG, type SigningKeys } from './keys';
 
 export const PERMISSION_AUDIT_READ = 'cordon:audit.read';
 export const PERMISSION_AUDIT_READ_ALL = 'cordon:audit.read.all';
@@ -104,7 +106,28 @@ export interface AdminReads {
   health(token: string): Promise<GovernanceResult<{ readonly components: readonly ComponentHealth[]; readonly checkedAt: string }>>;
   /** The rules in force, by role. */
   policy(token: string): Promise<GovernanceResult<PolicyView>>;
+  /**
+   * A tenant's whole log for its own records or SIEM: every entry, then the chain head signed by Cordon,
+   * so the copy can be checked later against the live chain. Exporting is itself logged.
+   */
+  exportAudit(token: string, q: { readonly tenant?: string; readonly format: 'ndjson' | 'csv' }): Promise<GovernanceResult<AuditExport>>;
 }
+
+export interface AuditExport {
+  readonly filename: string;
+  readonly contentType: string;
+  readonly body: string;
+  /** The chain head at export time, signed by Cordon's key (a JWT the JWKS verifies). */
+  readonly head: { readonly tenant: string; readonly count: number; readonly hash: string; readonly verified: boolean; readonly signature?: string };
+}
+
+const CSV_COLUMNS = ['seq', 'at', 'user', 'agent', 'roles', 'kind', 'widget', 'action', 'recordId', 'outcome', 'rule', 'reason', 'surface', 'requestId', 'prevHash', 'hash'] as const;
+/** One CSV cell: quoted when needed, and never read as a formula by a spreadsheet. */
+const cell = (v: unknown): string => {
+  let s = v === undefined || v === null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 export interface AdminReadsDeps {
   readonly auth: AuthAdapter;
@@ -116,6 +139,8 @@ export interface AdminReadsDeps {
   readonly latency?: LatencyBook;
   readonly manifest?: () => Manifest;
   readonly manifestHash?: () => string | undefined;
+  /** Cordon's key, to sign the chain head of an export. Without it, exports carry no signature. */
+  readonly keys?: SigningKeys;
 }
 
 const TENANT = /^[A-Za-z0-9._:@-]{1,128}$/;
@@ -268,6 +293,35 @@ export function createAdminReads(d: AdminReadsDeps): AdminReads {
       return {
         ok: true,
         value: { tenant: s.value.tenant, entries: page, total: all.length, ...(last !== undefined && last.seq > 1 && older.length > limit ? { nextBefore: last.seq } : {}), verify: verifyChain(all, s.value.tenant) },
+      };
+    },
+
+    async exportAudit(token, q) {
+      const s = await scope(token, q.tenant);
+      if (!s.ok) return s;
+      const { p, tenant } = s.value;
+      const all = await d.store.listAudit(tenant);
+      const v = verifyChain(all, tenant);
+      const exportedAt = new Date(now()).toISOString();
+      const headHash = all.at(-1)?.hash ?? '';
+      const head = { tenant, count: all.length, hash: headHash, verified: v.ok };
+      const signature = d.keys === undefined ? undefined : await new SignJWT({ tenant, count: all.length, head: headHash, verified: v.ok, exportedAt })
+        .setProtectedHeader({ alg: SIGNING_ALG, kid: d.keys.kid, typ: 'cordon-audit-head+jwt' }).setIssuedAt(Math.floor(now() / 1000)).setSubject(tenant).sign(d.keys.privateKey);
+      const stamp = exportedAt.slice(0, 19).replace(/[:T]/g, '-');
+      let body: string;
+      if (q.format === 'csv') {
+        const rows = all.map((e) => [e.seq, e.at, e.actor.userId, e.actor.agent, e.actor.roles.join(' '), e.kind, e.widget, e.action, e.recordId, e.outcome, e.rule, e.reason, e.surface, (e.context as { requestId?: unknown }).requestId, e.prevHash, e.hash].map(cell).join(','));
+        body = [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n';
+      } else {
+        body = [...all.map((e) => JSON.stringify({ type: 'entry', ...e })), JSON.stringify({ type: 'chain-head', ...head, exportedAt, ...(signature === undefined ? {} : { signature }) })].join('\n') + '\n';
+      }
+      await d.store.appendAudit({
+        tenantId: tenant, at: exportedAt, actor: { userId: p.userId, roles: [...p.roles] }, kind: 'audit.export',
+        widget: '*', outcome: 'viewed', rule: 'admin:audit-export', surface: 'admin', context: { format: q.format, count: all.length, head: headHash, viewerTenant: p.tenantId },
+      });
+      return {
+        ok: true,
+        value: { filename: `cordon-activity-${tenant}-${stamp}.${q.format === 'csv' ? 'csv' : 'ndjson'}`, contentType: q.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/x-ndjson; charset=utf-8', body, head: { ...head, ...(signature === undefined ? {} : { signature }) } },
       };
     },
 
