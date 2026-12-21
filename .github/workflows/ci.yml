@@ -18,6 +18,7 @@ env:
   SEMGREP_IMAGE: semgrep/semgrep:1.189.0
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
   OSV_IMAGE: ghcr.io/google/osv-scanner:v2.8.0
+  HELM_IMAGE: alpine/helm:3.16.4
 
 jobs:
   # ---------- build, unit tests, end-to-end ----------
@@ -64,6 +65,31 @@ jobs:
           retention-days: 14
 
   # ---------- SAST ----------
+  # ---------- deployment packaging: images build and start, the Helm chart renders ----------
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the proxy, MCP and console images
+        run: |
+          docker build --target proxy -t cordon-proxy:ci .
+          docker build --target mcp -t cordon-mcp:ci .
+          docker build --target console -t cordon-console:ci --build-arg VITE_FACET_PROXY_URL=https://cordon.example .
+      - name: The proxy image starts as a non-root user and serves its health check and JWKS
+        run: |
+          docker run -d --name proxy --read-only --tmpfs /tmp --tmpfs /app/.facet:uid=1000,gid=1000 -p 4000:4000 cordon-proxy:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4000/healthz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:4000/.well-known/jwks.json | grep -q '"kid"'
+          test "$(docker exec proxy id -u)" = "1000"
+          docker logs proxy | tail -5
+      - name: Helm chart lints and renders
+        run: |
+          docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" lint /charts/cordon
+          docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" template t /charts/cordon --set signingKey.alsoAccept[0]=old.pub.pem > rendered.yaml
+          grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml
+
   semgrep:
     runs-on: ubuntu-latest
     timeout-minutes: 10

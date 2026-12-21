@@ -1,0 +1,53 @@
+{{- if .Values.mcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cordon.name" . }}-mcp
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: {{ .Values.mcp.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: mcp }
+  template:
+    metadata:
+      labels: {{- include "cordon.labels" . | nindent 8 }}
+        app.kubernetes.io/component: mcp
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mcp
+          image: "{{ .Values.image.registry }}/cordon-mcp:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 4100 }]
+          env:
+            - { name: FACET_MANIFEST, value: /config/manifest.yaml }
+            - { name: FACET_PROXY_URL, value: "http://{{ include "cordon.name" . }}-proxy" }
+            {{- range $k, $v := .Values.mcp.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          {{- if .Values.mcp.existingSecret }}
+          envFrom: [{ secretRef: { name: {{ .Values.mcp.existingSecret }} } }]
+          {{- end }}
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
+          resources: {{- toYaml .Values.mcp.resources | nindent 12 }}
+          securityContext: {{- include "cordon.securityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap: { name: {{ include "cordon.name" . }}-config }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cordon.name" . }}-mcp
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: mcp }
+  ports: [{ name: http, port: 80, targetPort: http }]
+{{- end }}

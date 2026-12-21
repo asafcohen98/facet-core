@@ -1,0 +1,48 @@
+# Cordon in the company's own cluster. Secrets never go in this file: put them in a Kubernetes Secret
+# and name it in existingSecret (environment) and signingKey.secretName (the signing key pair).
+
+image:
+  registry: ghcr.io/your-org
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+# The mapping manifest, and optionally the backend's OpenAPI file, mounted at /config.
+manifest: |
+  version: 1
+  widgets: {}
+openapi: ""
+
+proxy:
+  replicas: 2
+  # Plain settings (no secrets). See docs/operations.md for the full list.
+  env:
+    CORDON_IDENTITY_PROVIDER: oidc
+    CORDON_POLICY_PROVIDER: opa
+    CORDON_FLAG_PROVIDER: openfeature
+    CORDON_RENDER_CACHE_TTL_MS: "15000"
+    FACET_STORE: postgres
+    FACET_CAPABILITIES: redis
+    FACET_DEMO: "0"
+  # A Secret with DATABASE_URL, REDIS_URL, CORDON_BACKEND_CLIENT_SECRET, CORDON_POLICY_WEBHOOK_SECRET…
+  existingSecret: cordon-env
+  resources:
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+mcp:
+  enabled: true
+  replicas: 2
+  env: {}
+  existingSecret: ""
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+# A Secret holding signing.pem and signing.pub.pem (pnpm keys:new). During a rotation, list the other
+# public key files to accept in alsoAccept (keys of the same Secret).
+signingKey:
+  secretName: cordon-signing-key
+  alsoAccept: []
+
+service:
+  type: ClusterIP

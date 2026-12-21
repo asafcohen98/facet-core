@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cordon.name" . }}-proxy
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  replicas: {{ .Values.proxy.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: proxy }
+  template:
+    metadata:
+      labels: {{- include "cordon.labels" . | nindent 8 }}
+        app.kubernetes.io/component: proxy
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: proxy
+          image: "{{ .Values.image.registry }}/cordon-proxy:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 4000 }]
+          env:
+            - { name: FACET_MANIFEST, value: /config/manifest.yaml }
+            {{- if .Values.openapi }}
+            - { name: CORDON_BACKEND_OPENAPI, value: /config/openapi.yaml }
+            - { name: FACET_OPENAPI, value: /config/openapi.yaml }
+            {{- end }}
+            - { name: CORDON_SIGNING_KEY, value: /keys/signing }
+            {{- if .Values.signingKey.alsoAccept }}
+            - name: CORDON_SIGNING_ALSO_ACCEPT
+              value: "{{ range $i, $k := .Values.signingKey.alsoAccept }}{{ if $i }},{{ end }}/keys/{{ $k }}{{ end }}"
+            {{- end }}
+            {{- range $k, $v := .Values.proxy.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          {{- if .Values.proxy.existingSecret }}
+          envFrom: [{ secretRef: { name: {{ .Values.proxy.existingSecret }} } }]
+          {{- end }}
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
+          resources: {{- toYaml .Values.proxy.resources | nindent 12 }}
+          securityContext: {{- include "cordon.securityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: keys, mountPath: /keys, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: state, mountPath: /app/.facet }
+      volumes:
+        - name: config
+          configMap: { name: {{ include "cordon.name" . }}-config }
+        - name: keys
+          secret: { secretName: {{ .Values.signingKey.secretName }}, defaultMode: 0400 }
+        - { name: tmp, emptyDir: {} }
+        - { name: state, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cordon.name" . }}-proxy
+  labels: {{- include "cordon.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: proxy }
+  ports: [{ name: http, port: 80, targetPort: http }]
