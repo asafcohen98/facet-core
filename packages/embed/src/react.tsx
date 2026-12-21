@@ -49,7 +49,7 @@ export function CordonWidget({ client, widget, params, live = false, onOutcome, 
 export interface CordonApprovalsProps {
   readonly client: CordonClient;
   /** The signed-in person's user id, to show the requests they made apart from the ones they decide. */
-  readonly me?: string;
+  readonly me?: string | undefined;
   /** Called after each decision, with Cordon's outcome. */
   readonly onOutcome?: (outcome: ActionOutcome) => void;
 }
