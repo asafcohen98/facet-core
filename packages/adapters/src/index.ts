@@ -1,5 +1,6 @@
 export * from './types';
 export * from './rest';
+export * from './backend-config';
 export * from './mock/auth';
 export * from './mock/flags';
 export * from './mock/billing';

@@ -28,6 +28,24 @@ OPA gets the same object as `{ input }` at `POST /v1/data/<policy_path>` and ans
 `result: { allow, reason }`. The http flag endpoint gets `{ key, context: { targetingKey, tenantId, roles } }` and
 answers `{ value: boolean }`.
 
+## Your backend, from configuration
+
+```bash
+CORDON_BACKEND_URL=https://billing.internal
+CORDON_BACKEND_OPENAPI=/config/openapi.yaml    # operations by operationId; or CORDON_BACKEND_OPS=/config/ops.yaml
+CORDON_BACKEND_AUTH=client-credentials         # or service-key (CORDON_BACKEND_SERVICE_KEY), or none
+CORDON_BACKEND_TOKEN_URL=https://idp.example/oauth2/token
+CORDON_BACKEND_CLIENT_ID=cordon
+CORDON_BACKEND_CLIENT_SECRET=…                 # from your secret store
+CORDON_BACKEND_SCOPE=billing.read billing.write
+CORDON_BACKEND_TENANT_HEADER=x-org             # default x-tenant-id; the user goes in CORDON_BACKEND_USER_HEADER
+```
+
+From an OpenAPI file Cordon takes each operation's method and path, its `in: query` parameters and the
+properties of its JSON request body; nothing else is ever sent. A YAML ops file has the same shape:
+`ops: { getTicket: { method: GET, path: /tickets/{id} } }`. If the manifest names an operation that is not
+there, the proxy does not start. Client-credentials tokens are kept until 30 s before they expire.
+
 The sections below describe the earlier `FACET_AUTH=oidc` settings, which still work.
 
 Cordon verifies each end user's access token with your IdP's published keys (OpenID Connect discovery

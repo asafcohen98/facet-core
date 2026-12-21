@@ -107,3 +107,22 @@ describe('provider selection (CORDON_*_PROVIDER)', async () => {
     expect(built.kinds).toEqual({ identity: 'demo', policy: 'opa', flags: 'demo' });
   });
 });
+
+describe('backend from configuration (CORDON_BACKEND_*)', async () => {
+  const { backendFromEnv } = await import('./config');
+  const files: Record<string, string> = {
+    'ops.yaml': 'ops:\n  listInvoices: { method: GET, path: /invoices, query: [customer] }\n',
+    'openapi.yaml': readFileSync(fileURLToPath(new URL('../../../apps/billing-api/openapi.yaml', import.meta.url)), 'utf8'),
+  };
+  const read = (p: string) => files[p] ?? '';
+  it('reads operations from OpenAPI or YAML, and refuses to start when the manifest calls one that is missing', () => {
+    expect(Object.keys(backendFromEnv({ CORDON_BACKEND_OPENAPI: 'openapi.yaml' }, ['listInvoices', 'issueCredit'], read).ops)).toContain('issueCredit');
+    expect(() => backendFromEnv({ CORDON_BACKEND_OPS: 'ops.yaml' }, ['listInvoices', 'createRefund'], read)).toThrow('not configured: createRefund');
+    expect(backendFromEnv({ CORDON_BACKEND_OPS: 'ops.yaml', CORDON_BACKEND_TENANT_HEADER: 'x-org' }, ['listInvoices'], read)).toMatchObject({ tenantHeader: 'x-org' });
+  });
+  it('chooses the backend auth, and needs the client-credentials settings', () => {
+    expect(() => backendFromEnv({ CORDON_BACKEND_AUTH: 'client-credentials' }, [], read)).toThrow('CORDON_BACKEND_TOKEN_URL');
+    expect(() => backendFromEnv({ CORDON_BACKEND_AUTH: 'magic' }, [], read)).toThrow('service-key, client-credentials or none');
+    expect(backendFromEnv({ CORDON_BACKEND_AUTH: 'client-credentials', CORDON_BACKEND_TOKEN_URL: 'https://idp.example/token', CORDON_BACKEND_CLIENT_ID: 'c', CORDON_BACKEND_CLIENT_SECRET: 's' }, [], read).auth).toBeDefined();
+  });
+});

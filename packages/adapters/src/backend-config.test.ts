@@ -1,0 +1,72 @@
+// Backend from configuration: operations read from the billing API's own OpenAPI file match the
+// hand-written map, a YAML ops file is checked, and OAuth client credentials are fetched once and reused.
+import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BILLING_REST_OPS, clientCredentialsAuth, createRestBackend, opsFromOpenApi, opsFromYaml } from './index';
+
+const openapi = readFileSync(fileURLToPath(new URL('../../../apps/billing-api/openapi.yaml', import.meta.url)), 'utf8');
+
+describe('operations from configuration', () => {
+  it('reads every operation from the OpenAPI file, the same as the hand-written map', () => {
+    expect(opsFromOpenApi(openapi)).toEqual(BILLING_REST_OPS);
+  });
+
+  it('reads a YAML ops file and refuses a bad one', () => {
+    expect(opsFromYaml('ops:\n  getTicket: { method: GET, path: "/tickets/{id}" }\n  closeTicket: { method: POST, path: "/tickets/{id}/close", body: [reason] }\n'))
+      .toEqual({ getTicket: { method: 'GET', path: '/tickets/{id}' }, closeTicket: { method: 'POST', path: '/tickets/{id}/close', body: ['reason'] } });
+    expect(() => opsFromYaml('ops:\n  x: { method: TRACE, path: "/a" }\n')).toThrow('backend ops file');
+    expect(() => opsFromYaml('ops:\n  x: { method: GET, path: "https://evil.example/a" }\n')).toThrow('backend ops file');
+    expect(() => opsFromOpenApi('openapi: 3.1.0\n')).toThrow('no paths');
+  });
+});
+
+describe('OAuth client credentials to the backend', () => {
+  let server: Server;
+  let base: string;
+  let tokensIssued = 0;
+  const seen: string[] = [];
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/oauth/token') {
+          const ok = req.headers.authorization === `Basic ${Buffer.from('cordon:sec').toString('base64')}` && new URLSearchParams(body).get('grant_type') === 'client_credentials';
+          if (!ok) { res.statusCode = 401; res.end('{}'); return; }
+          tokensIssued++;
+          res.end(JSON.stringify({ access_token: `t${String(tokensIssued)}`, expires_in: 60 }));
+          return;
+        }
+        seen.push(`${req.headers.authorization ?? ''} ${String(req.headers['x-org'])}`);
+        res.end(JSON.stringify({ id: 'T-1' }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('gets one token, reuses it until it is about to expire, and sends the tenant in the header the backend wants', async () => {
+    let now = 0;
+    const backend = createRestBackend({
+      baseUrl: base, ops: { getTicket: { method: 'GET', path: '/tickets/{id}' } }, tenantHeader: 'x-org',
+      auth: clientCredentialsAuth({ tokenUrl: `${base}/oauth/token`, clientId: 'cordon', clientSecret: 'sec', clock: () => now }),
+    });
+    const ctx = { tenantId: 'orbitly', userId: 'sam' };
+    await Promise.all([backend.read('getTicket', { id: 'T-1' }, ctx), backend.read('getTicket', { id: 'T-1' }, ctx)]);
+    expect(tokensIssued).toBe(1);
+    now = 31_000; // 60 s token, refreshed 30 s early
+    await backend.read('getTicket', { id: 'T-1' }, ctx);
+    expect(tokensIssued).toBe(2);
+    expect(seen).toEqual(['Bearer t1 orbitly', 'Bearer t1 orbitly', 'Bearer t2 orbitly']);
+  });
+
+  it('fails the call, not open, when the token endpoint refuses', async () => {
+    const backend = createRestBackend({ baseUrl: base, ops: { getTicket: { method: 'GET', path: '/tickets/{id}' } }, auth: clientCredentialsAuth({ tokenUrl: `${base}/oauth/token`, clientId: 'cordon', clientSecret: 'wrong' }) });
+    await expect(backend.read('getTicket', { id: 'T-1' }, { tenantId: 'orbitly', userId: 'sam' })).rejects.toThrow('token endpoint answered 401');
+  });
+});

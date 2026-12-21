@@ -7,13 +7,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
-import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
+import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
 import { createEngine, createManifestGovernance, createMemoryStore, signingKeysFromFile } from '@facet/engine';
-import { checkManifest, loadManifest } from '@facet/manifest';
+import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
-import { capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
+import { backendFromEnv, capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
@@ -28,7 +28,7 @@ const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http:
 const authMode = env('FACET_AUTH', 'demo');
 if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
 
-const backend = createRestBackend({ baseUrl: billingUrl, serviceKey, ops: BILLING_REST_OPS });
+const backend = createRestBackend(backendFromEnv(process.env, manifestOps(loadManifest(manifestText))));
 
 // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
 const companyFlagd = () => {

@@ -269,3 +269,17 @@ export function diffManifests(before: Manifest, after: Manifest): ManifestChange
 }
 
 export * from './check';
+
+/** Every backend operation the manifest calls (sources, lookups, actions, delegate rules). */
+export function manifestOps(m: Manifest): string[] {
+  const ops = new Set<string>();
+  for (const w of Object.values(m.widgets)) {
+    ops.add(w.source.op);
+    if (w.lookup !== undefined) ops.add(w.lookup.op);
+    for (const a of Object.values(w.actions)) {
+      ops.add(a.execute.op);
+      for (const r of a.rules) if (isDelegate(r)) ops.add(r.delegate.op);
+    }
+  }
+  return [...ops].sort();
+}
