@@ -47,10 +47,10 @@ describe.skipIf(url === undefined)('Redis single-use capabilities', () => {
     const auth = await createMockAuth({ users: DEMO_USERS, permissions: DEMO_PERMISSIONS });
     const { privatePem, publicPem } = generatePem();
     const engine = createEngine({ manifest, auth, flags: createMockFlags(DEMO_FLAGS), backend: createMockBilling(), keys: await loadSigningKeys(privatePem, publicPem), store: withRedisCapabilities(createMemoryStore(), client as unknown as RedisCommands) });
-    const token = await auth.tokenFor('sam@orbitly');
-    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    const token = await auth.tokenFor('sam@northwind');
+    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
     if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
-    const cap = r.payload.rows.find((x) => x.values.number === 'ORB-1002')!.actions[0]!.capability;
+    const cap = r.payload.rows.find((x) => x.values.number === 'NW-1002')!.actions[0]!.capability;
     const [a, b] = await Promise.all([engine.act({ token, capability: cap, input: { amount: 20 }, surface: 'test' }), engine.act({ token, capability: cap, input: { amount: 20 }, surface: 'test' })]);
     expect([a.outcome, b.outcome].sort()).toEqual(['blocked', 'executed']);
   });
@@ -63,10 +63,10 @@ describe('Redis unavailable', () => {
     const { privatePem, publicPem } = generatePem();
     const down: RedisCommands = { sendCommand: () => Promise.reject(new Error('connection refused')) };
     const engine = createEngine({ manifest, auth, flags: createMockFlags(DEMO_FLAGS), backend: createMockBilling(), keys: await loadSigningKeys(privatePem, publicPem), store: withRedisCapabilities(createMemoryStore(), down) });
-    const token = await auth.tokenFor('sam@orbitly');
-    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    const token = await auth.tokenFor('sam@northwind');
+    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
     if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
-    const cap = r.payload.rows.find((x) => x.values.number === 'ORB-1002')!.actions[0]!.capability;
+    const cap = r.payload.rows.find((x) => x.values.number === 'NW-1002')!.actions[0]!.capability;
     expect(await engine.act({ token, capability: cap, input: { amount: 20 }, surface: 'test' })).toMatchObject({ outcome: 'blocked', rule: 'capability:unverified' });
   });
 });

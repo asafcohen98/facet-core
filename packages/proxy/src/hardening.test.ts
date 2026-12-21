@@ -19,8 +19,8 @@ describe('rate limits', () => {
   it('limits each caller, and actions more tightly than renders, without touching health checks', async () => {
     const app = await buildProxy({ engine, demo, rateLimit: { perMinute: 5, actionsPerMinute: 2 } });
     const tok = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
-    const sam = await tok('sam@orbitly');
-    const vera = await tok('vera@orbitly');
+    const sam = await tok('sam@northwind');
+    const vera = await tok('vera@northwind');
     const act = (t: string) => app.inject({ method: 'POST', url: '/v1/actions', headers: { authorization: `Bearer ${t}` }, payload: { capability: 'not-a-capability' } });
     expect((await act(sam)).statusCode).not.toBe(429);
     expect((await act(sam)).statusCode).not.toBe(429);
@@ -47,15 +47,15 @@ describe('logs', () => {
   it('carry the route and status, never the token, the query string or what was shown', async () => {
     const lines: string[] = [];
     const app = await buildProxy({ engine, demo, logger: { stream: { write: (l: string) => void lines.push(l) } } });
-    const t = ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@orbitly' } })).json() as { token: string }).token;
-    const res = await app.inject({ method: 'POST', url: '/v1/render?customer=ACME-114', headers: { authorization: `Bearer ${t}`, cookie: 'sid=secret-cookie' }, payload: { widget: 'invoices', params: { customer: 'ACME-114' } } });
+    const t = ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@northwind' } })).json() as { token: string }).token;
+    const res = await app.inject({ method: 'POST', url: '/v1/render?customer=LUMEN-114', headers: { authorization: `Bearer ${t}`, cookie: 'sid=secret-cookie' }, payload: { widget: 'invoices', params: { customer: 'LUMEN-114' } } });
     const shown = (res.json() as { payload: UiView }).payload;
     const log = lines.join('');
     expect(log).toContain('"route":"/v1/render"');
     expect(log).toContain('"statusCode":200');
     expect(log).not.toContain(t);
     expect(log).not.toContain('secret-cookie');
-    expect(log).not.toContain('ACME-114');
+    expect(log).not.toContain('LUMEN-114');
     expect(log).not.toContain(String(shown.rows[0]!.values.number));
     expect(log).not.toContain('remoteAddress');
     await app.close();

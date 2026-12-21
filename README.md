@@ -29,7 +29,7 @@ Feature flags are evaluated through OpenFeature with flagd reading `.facet/flags
 writes that file when you flip a flag (flagd picks the change up within a few seconds).
 
 ## The demo
-Tenants Orbitly and Kestrel Labs; roles Viewer, Support, Finance Manager; refunds over $500 need a
+Tenants Northwind and Globex; roles Viewer, Support, Finance Manager; refunds over $500 need a
 finance manager; a third refund for a customer within 24 hours goes to approval by the backend's own
 velocity check. A second widget, Account credits, has its own action from the same manifest: Support can
 issue a credit up to $100 directly, and a larger one waits for a finance manager. See the demo script in

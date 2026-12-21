@@ -47,7 +47,7 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         CORDON_IDENTITY_PROVIDER: 'oidc', CORDON_OIDC_ISSUER: 'http://127.0.0.1:5190', CORDON_OIDC_JWKS_URL: 'http://127.0.0.1:5190/jwks', CORDON_OIDC_AUDIENCE: 'cordon',
-        FACET_PORT: '4300', FACET_TENANTS: 'orbitly,kestrel', FACET_ALLOWED_ORIGINS: 'http://127.0.0.1:5181', FACET_SIGNING_KEY: '.facet/sso-signing',
+        FACET_PORT: '4300', FACET_TENANTS: 'northwind,globex', FACET_ALLOWED_ORIGINS: 'http://127.0.0.1:5181', FACET_SIGNING_KEY: '.facet/sso-signing',
       },
       stdout: 'ignore',
       stderr: 'pipe',

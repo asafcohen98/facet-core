@@ -7,8 +7,8 @@ import { CordonWidget } from '@facet/embed/react';
 import './app.css';
 
 const PROXY = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
-const CUSTOMER = 'ACME-114';
-const COMPANY: Record<string, string> = { orbitly: 'Orbitly', kestrel: 'Kestrel Labs' };
+const CUSTOMER = 'LUMEN-114';
+const COMPANY: Record<string, string> = { northwind: 'Northwind', globex: 'Globex' };
 
 // The company's sign-in. In the demo the proxy's /demo/token stands in for the company's IdP.
 const signIn = async (userId: string): Promise<string> => {
@@ -17,7 +17,7 @@ const signIn = async (userId: string): Promise<string> => {
 };
 
 function Desk() {
-  const person = new URLSearchParams(location.search).get('as') ?? 'sam@orbitly';
+  const person = new URLSearchParams(location.search).get('as') ?? 'sam@northwind';
   const company = COMPANY[person.split('@')[1] ?? ''] ?? 'Your company';
   const cordon = useMemo(() => createCordonClient({ url: PROXY, getToken: () => signIn(person), surface: 'support-desk' }), [person]);
   return (

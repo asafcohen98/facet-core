@@ -47,13 +47,13 @@ Everything on the earlier Later list is done. Next candidate: a permanent demo d
    Verify passes; Tamper edits one entry and Verify shows where the chain breaks.
 
 ## Demo script
-B2B billing and refunds. Tenants **Orbitly** (`refunds_v2` on) and **Kestrel Labs** (off). Roles
-**viewer**, **support**, **finance_manager**. Request: "show invoices for ACME-114 and refund $740".
+B2B billing and refunds. Tenants **Northwind** (`refunds_v2` on) and **Globex** (off). Roles
+**viewer**, **support**, **finance_manager**. Request: "show invoices for LUMEN-114 and refund $740".
 1. Viewer: billing contact masked, card and internal note hidden, no Refund button; forged refund → blocked.
-2. Support in Orbitly: contact clear; refund $120 → executed; $740 → pending approval; a third refund
+2. Support in Northwind: contact clear; refund $120 → executed; $740 → pending approval; a third refund
    for the same customer within 24 h → approval by the backend's velocity check (delegated rule).
-3. Support in Kestrel Labs: no Refund button (flag off); forged call → blocked.
-4. Finance Manager in Orbitly: all visible; approves Support's $740.
+3. Support in Globex: no Refund button (flag off); forged call → blocked.
+4. Finance Manager in Northwind: all visible; approves Support's $740.
 5. Flip `refunds_v2` off mid-session, click the still-rendered button → blocked.
 6. The same widget rendered inside the MCP Apps host; the model sees only `toModel` fields.
 

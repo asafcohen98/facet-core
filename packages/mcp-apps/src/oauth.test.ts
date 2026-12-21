@@ -134,19 +134,19 @@ describe('MCP sign-in per employee', () => {
   });
 
   it('signs a support agent in through the company IdP and renders with their role, logged under their name', async () => {
-    const { client } = await signedInClient('sam@orbitly');
+    const { client } = await signedInClient('sam@northwind');
     const tools = (await client.listTools()).tools.map((t) => t.name);
     expect(tools).toContain('invoices');
-    const r = await client.callTool({ name: 'invoices', arguments: { customer: 'ACME-114' } });
+    const r = await client.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
     expect(r.isError).not.toBe(true);
-    expect(JSON.stringify(r.content)).toContain('ORB-1001');
-    const log = await store.listAudit('orbitly');
-    expect(log.at(-1)).toMatchObject({ kind: 'render', actor: { userId: 'sam@orbitly', roles: ['support'] }, surface: 'mcp' });
+    expect(JSON.stringify(r.content)).toContain('NW-1001');
+    const log = await store.listAudit('northwind');
+    expect(log.at(-1)).toMatchObject({ kind: 'render', actor: { userId: 'sam@northwind', roles: ['support'] }, surface: 'mcp' });
     await client.close();
   });
 
   it('never lets the MCP client\'s token reach the proxy, and the proxy refuses it if sent directly', async () => {
-    const { provider } = await signedInClient('fiona@orbitly');
+    const { provider } = await signedInClient('fiona@northwind');
     const mcpToken = (await provider.tokens())!.access_token;
     const direct = await fetch(`${PROXY}/v1/render`, { method: 'POST', headers: { authorization: `Bearer ${mcpToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ widget: 'invoices', params: {} }) });
     expect(direct.status).toBe(401);
@@ -156,7 +156,7 @@ describe('MCP sign-in per employee', () => {
   });
 
   it('refreshes once per refresh token, and ends the sign-in when one is replayed', async () => {
-    const { provider } = await signedInClient('sam@orbitly');
+    const { provider } = await signedInClient('sam@northwind');
     const first = (await provider.tokens())!;
     const info = (await provider.clientInformation())!;
     const refresh = (rt: string) => fetch(`${BROKER}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: info.client_id }) });
@@ -171,7 +171,7 @@ describe('MCP sign-in per employee', () => {
   it('sends the person back with access_denied when they cancel on Cordon\'s consent screen', async () => {
     const provider = memoryProvider('http://127.0.0.1:65530/callback');
     expect(await auth(provider, { serverUrl: `${MCP}/mcp` })).toBe('REDIRECT');
-    const back = await signInInBrowser(provider.lastAuthorizationUrl!, 'sam@orbitly', 'deny');
+    const back = await signInInBrowser(provider.lastAuthorizationUrl!, 'sam@northwind', 'deny');
     expect(back.searchParams.get('error')).toBe('access_denied');
   });
 

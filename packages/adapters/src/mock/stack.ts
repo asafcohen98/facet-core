@@ -3,19 +3,19 @@
 import type { MockUser } from './auth';
 
 export const DEMO_TENANTS = [
-  { id: 'orbitly', name: 'Orbitly' },
-  { id: 'kestrel', name: 'Kestrel Labs' },
+  { id: 'northwind', name: 'Northwind Traders' },
+  { id: 'globex', name: 'Globex' },
 ] as const;
 
 export const DEMO_ROLES = ['viewer', 'support', 'finance_manager'] as const;
 
 export const DEMO_USERS: readonly MockUser[] = [
-  { id: 'vera@orbitly', name: 'Vera (Viewer)', tenantId: 'orbitly', roles: ['viewer'] },
-  { id: 'sam@orbitly', name: 'Sam (Support)', tenantId: 'orbitly', roles: ['support'] },
-  { id: 'fiona@orbitly', name: 'Fiona (Finance Manager)', tenantId: 'orbitly', roles: ['finance_manager'] },
-  { id: 'kim@kestrel', name: 'Kim (Viewer)', tenantId: 'kestrel', roles: ['viewer'] },
-  { id: 'kai@kestrel', name: 'Kai (Support)', tenantId: 'kestrel', roles: ['support'] },
-  { id: 'kate@kestrel', name: 'Kate (Finance Manager)', tenantId: 'kestrel', roles: ['finance_manager'] },
+  { id: 'vera@northwind', name: 'Vera (Viewer)', tenantId: 'northwind', roles: ['viewer'] },
+  { id: 'sam@northwind', name: 'Sam (Support)', tenantId: 'northwind', roles: ['support'] },
+  { id: 'fiona@northwind', name: 'Fiona (Finance Manager)', tenantId: 'northwind', roles: ['finance_manager'] },
+  { id: 'kim@globex', name: 'Kim (Viewer)', tenantId: 'globex', roles: ['viewer'] },
+  { id: 'kai@globex', name: 'Kai (Support)', tenantId: 'globex', roles: ['support'] },
+  { id: 'kate@globex', name: 'Kate (Finance Manager)', tenantId: 'globex', roles: ['finance_manager'] },
 ];
 
 export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
@@ -30,16 +30,16 @@ export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
  * propose a manifest change and approve someone else's, never their own.
  */
 export const DEMO_OPERATORS: readonly MockUser[] = [
-  { id: 'ada@cordon-ops', name: 'Ada (Platform admin)', tenantId: 'cordon-ops', roles: ['manifest_admin'] },
-  { id: 'lin@cordon-ops', name: 'Lin (Security admin)', tenantId: 'cordon-ops', roles: ['manifest_admin'] },
+  { id: 'ada@acme', name: 'Ada (Platform admin)', tenantId: 'acme', roles: ['manifest_admin'] },
+  { id: 'lin@acme', name: 'Lin (Security admin)', tenantId: 'acme', roles: ['manifest_admin'] },
 ];
 export const DEMO_OPERATOR_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:audit.read.all'],
 };
 
 export const DEMO_FLAGS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {
-  orbitly: { refunds_v2: true, credits_panel: true },
-  kestrel: { refunds_v2: false, credits_panel: false },
+  northwind: { refunds_v2: true, credits_panel: true },
+  globex: { refunds_v2: false, credits_panel: false },
 };
 
 /** How the proxy reaches the billing backend's existing REST endpoints. */

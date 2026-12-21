@@ -161,7 +161,7 @@ FACET_CHANGES_HOOK_SECRET=…     # turns the hook on; without it the route does
 
 curl -X POST https://cordon.internal/v1/changes \
   -H "authorization: Bearer $FACET_CHANGES_HOOK_SECRET" -H 'content-type: application/json' \
-  -d '{"reason":"policy","tenant":"orbitly"}'   # tenant optional: all tenants
+  -d '{"reason":"policy","tenant":"northwind"}'   # tenant optional: all tenants
 ```
 
 With `FACET_STORE=postgres`, every proxy instance on the same database shares the change through

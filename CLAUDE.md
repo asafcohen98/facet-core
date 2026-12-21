@@ -96,5 +96,5 @@ Red before green; one slice at a time.
 
 ## Conventions
 - Small, pure functions in packages; side effects only in apps and servers.
-- Fictional companies only in demo data (Orbitly, Kestrel Labs).
+- Fictional companies only in demo data (Northwind, Globex).
 - After each milestone: update `PLAN.md` status and run `pnpm test`.

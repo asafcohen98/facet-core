@@ -32,7 +32,7 @@ const refund = async (page: Page, invoice: string, amount: string) => {
 test.beforeEach(async ({ page, request }) => {
   await request.post('http://127.0.0.1:4000/demo/reset');
   // The reset rewrites the flag file; wait until flagd has read it, so no test starts on the last one's flags.
-  await expect.poll(async () => JSON.stringify(await (await request.get('http://127.0.0.1:4000/demo/flags/effective?tenant=orbitly')).json()), { timeout: 20_000 })
+  await expect.poll(async () => JSON.stringify(await (await request.get('http://127.0.0.1:4000/demo/flags/effective?tenant=northwind')).json()), { timeout: 20_000 })
     .toBe(JSON.stringify({ credits_panel: true, refunds_v2: true }));
   await page.goto('/');
   await expect(page.getByTestId('nav-overview')).toHaveAttribute('aria-current', 'page');
@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, request }) => {
 
 test('the same request renders differently per role, and the Action Gate re-checks every click', async ({ page }) => {
   // Viewer: contact redacted, card hidden, no Refund.
-  await signIn(page, 'vera@orbitly');
+  await signIn(page, 'vera@northwind');
   await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
@@ -48,25 +48,25 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await expect(page.getByTestId('why')).toContainText('Masked for this role');
 
   // Support: a small refund runs, a big one goes to approval.
-  await signIn(page, 'sam@orbitly');
-  await expect(page.getByText('dana@acme-corp.example').first()).toBeVisible();
-  await refund(page, 'ORB-1002', '20');
+  await signIn(page, 'sam@northwind');
+  await expect(page.getByText('dana@lumen.example').first()).toBeVisible();
+  await refund(page, 'NW-1002', '20');
   await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
   await closeDialog(page);
-  await refund(page, 'ORB-1001', '740');
+  await refund(page, 'NW-1001', '740');
   await expect(page.getByText('Sent for approval')).toBeVisible();
   await closeDialog(page);
 
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
-  await refund(page, 'ORB-1002', '5');
+  await refund(page, 'NW-1002', '5');
   await expect(page.getByRole('dialog').getByText('permission:refunds:create')).toBeVisible();
   await closeDialog(page);
   await page.getByTestId('role-support').click();
 
   // The Finance Manager approves Support's $740.
   await nav(page, 'approvals');
-  await signIn(page, 'fiona@orbitly');
+  await signIn(page, 'fiona@northwind');
   await page.getByTestId('approve').first().click();
   await expect(page.getByTestId('approval-outcome')).toContainText('Approved and executed');
   await expect(page.getByTestId('nav-approvals')).not.toContainText('1');
@@ -74,7 +74,7 @@ test('the same request renders differently per role, and the Action Gate re-chec
 });
 
 test('the audit log verifies, and shows where it breaks after tampering', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await setup(page, async () => page.getByTestId('render').click(), 'activity');
   await page.getByTestId('verify').click();
   await expect(page.getByTestId('chain-status')).toContainText('verified');
@@ -82,15 +82,15 @@ test('the audit log verifies, and shows where it breaks after tampering', async 
   await expect(page.getByTestId('chain-status')).toContainText('tampered');
 });
 
-test('Kestrel Labs has refunds off, so no Refund button', async ({ page }) => {
-  await page.getByTestId('tenant').selectOption('kestrel');
-  await signIn(page, 'kai@kestrel');
+test('Globex has refunds off, so no Refund button', async ({ page }) => {
+  await page.getByTestId('tenant').selectOption('globex');
+  await signIn(page, 'kai@globex');
   await expect(page.getByText(/Refund is not available/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
 test('a manifest change is proposed by one admin, refused to its author, applied on a second admin\'s approval, and can be rolled back', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 
   await nav(page, 'rules');
@@ -130,18 +130,18 @@ test('the manifest editor refuses an invalid manifest before it reaches the prox
 });
 
 test('the MCP host tab renders the widget app inside the console, on the widget being shown', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await page.getByRole('tab', { name: 'In Claude (MCP)' }).click();
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
   await expect(host.getByText(/Connected as Sam/)).toBeVisible();
   await expect(host.locator('#tool')).toHaveValue('invoices');
   await host.getByRole('button', { name: 'Send' }).click();
   const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
-  await expect(app.getByText('ORB-1001')).toBeVisible();
+  await expect(app.getByText('NW-1001')).toBeVisible();
 });
 
 test('a flag change shows progress until the proxy reads it, then the Refund button is gone', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
   await setup(page, async () => {
     await page.getByTestId('flag-refunds_v2').click();
@@ -180,7 +180,7 @@ test('the manifest editor shows the backend contract, and what would fail CI', a
 });
 
 test('with changes pushed, a role taken away removes the Refund button from the open screen by itself', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
   await setup(page, async () => page.getByTestId('live-switch').click());
   await page.getByTestId('role-viewer').click();
@@ -189,7 +189,7 @@ test('with changes pushed, a role taken away removes the Refund button from the 
 });
 
 test('an open widget inside the MCP host follows a flag flip without a click', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await page.getByRole('tab', { name: 'In Claude (MCP)' }).click();
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
   await expect(host.getByText(/Connected as Sam/)).toBeVisible();
@@ -202,19 +202,19 @@ test('an open widget inside the MCP host follows a flag flip without a click', a
 });
 
 test('the same widget embedded in the company\'s own app, through the SDK, follows a role taken away', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await page.getByRole('tab', { name: "In the company's own app" }).click();
   const desk = page.frameLocator('iframe[title="The company\'s own support desk"]');
-  await expect(desk.getByTestId('desk-user')).toContainText('sam@orbitly');
+  await expect(desk.getByTestId('desk-user')).toContainText('sam@northwind');
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' }).first()).toBeVisible();
   // The credits panel, with its own action, comes from the same manifest.
   await expect(desk.getByTestId('desk-credits').getByRole('button', { name: 'Issue credit' })).toBeVisible();
-  await setup(page, async () => page.getByTestId('setup-role-sam@orbitly').selectOption('viewer'));
+  await setup(page, async () => page.getByTestId('setup-role-sam@northwind').selectOption('viewer'));
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' })).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('the credits widget has its own action: Support issues a small credit, a big one waits for the Finance Manager', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await page.getByRole('button', { name: 'Account credits' }).click();
   await expect(page.getByRole('cell', { name: '$300.00' })).toBeVisible();
   const issue = async (amount: string, reason: string) => {
@@ -233,7 +233,7 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await closeDialog(page);
 
   await nav(page, 'approvals');
-  await signIn(page, 'fiona@orbitly');
+  await signIn(page, 'fiona@northwind');
   await page.getByTestId('approve').first().click();
   await expect(page.getByTestId('approval-outcome')).toContainText('Approved and executed');
   await nav(page, 'preview');
@@ -241,14 +241,14 @@ test('the credits widget has its own action: Support issues a small credit, a bi
 });
 
 test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await signIn(page, 'sam@northwind');
   await nav(page, 'admin');
-  await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');
+  await expect(page.getByTestId('admin-who')).toContainText('fiona@northwind');
   await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
-  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).first()).toBeVisible();
-  await page.getByTestId('demo-admin').selectOption('ada@cordon-ops');
+  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@northwind' }).first()).toBeVisible();
+  await page.getByTestId('demo-admin').selectOption('ada@acme');
   await expect(page.getByTestId('admin-tenant')).toBeVisible();
-  await page.getByTestId('demo-admin').selectOption('sam@orbitly');
+  await page.getByTestId('demo-admin').selectOption('sam@northwind');
   await expect(page.getByTestId('admin-error')).toContainText('no Cordon admin permissions');
 });

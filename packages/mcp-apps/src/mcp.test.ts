@@ -23,7 +23,7 @@ const tokenFor = async (userId: string) => ((await proxy.inject({ method: 'POST'
 
 describe('MCP Apps adapter', () => {
   it('offers one app tool per widget to the model, and keeps the payload and action tools app-only', async () => {
-    const client = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const client = await connectTestClient(mcp, await tokenFor('sam@northwind'));
     const tools = (await client.listTools()).tools;
     expect(tools.filter((t) => !isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual(['credits', 'invoices']);
     expect(tools.filter((t) => isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual([ACT_TOOL, PAYLOAD_TOOL, REFRESH_TOOL, VERSION_TOOL].sort());
@@ -31,27 +31,27 @@ describe('MCP Apps adapter', () => {
   });
 
   it('gives the model only toModel fields, the app the full redacted payload, and runs actions through the Action Gate', async () => {
-    const client = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
-    const r = await client.callTool({ name: 'invoices', arguments: { customer: 'ACME-114' } });
+    const client = await connectTestClient(mcp, await tokenFor('sam@northwind'));
+    const r = await client.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
     const modelText = JSON.stringify(r.content);
-    expect(modelText).toContain('ORB-1001');
+    expect(modelText).toContain('NW-1001');
     expect(modelText).not.toContain('dana@');
     expect(modelText).not.toContain('eyJ');
     const renderId = (r.structuredContent as { renderId: string }).renderId;
     const p = await client.callTool({ name: PAYLOAD_TOOL, arguments: { renderId } });
     const payload = (p.structuredContent as { payload: UiView }).payload;
-    expect(payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
-    const cap = payload.rows.find((x) => x.values.number === 'ORB-1001')!.actions[0]!.capability;
+    expect(payload.rows[0]!.values.contact_email).toBe('dana@lumen.example');
+    const cap = payload.rows.find((x) => x.values.number === 'NW-1001')!.actions[0]!.capability;
     const a = await client.callTool({ name: ACT_TOOL, arguments: { capability: cap, input: { amount: 740 } } });
     expect((a.structuredContent as { outcome: ActionOutcome }).outcome).toMatchObject({ outcome: 'pending_approval' });
-    const audit = (await proxy.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { surface: string; kind: string }[] };
+    const audit = (await proxy.inject({ method: 'GET', url: '/demo/audit?tenant=northwind' })).json() as { entries: { surface: string; kind: string }[] };
     expect(audit.entries.filter((e) => e.surface === 'mcp').map((e) => e.kind)).toEqual(['render', 'action']);
   });
 
   it('does not hand one person\'s payload to another', async () => {
-    const sam = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
     const r = await sam.callTool({ name: 'invoices', arguments: {} });
-    const vera = await connectTestClient(mcp, await tokenFor('vera@orbitly'));
+    const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
     const p = await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId: (r.structuredContent as { renderId: string }).renderId } });
     expect(p.isError).toBe(true);
   });
@@ -59,21 +59,21 @@ describe('MCP Apps adapter', () => {
 
 describe('live changes in an open widget', () => {
   it('sees the change counter move when a flag flips, and renders again without the Refund action', async () => {
-    const sam = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
-    const r = await sam.callTool({ name: 'invoices', arguments: { customer: 'ACME-114' } });
+    const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
+    const r = await sam.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
     const renderId = (r.structuredContent as { renderId: string }).renderId;
     const v0 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
 
-    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: false } });
+    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'northwind', flag: 'refunds_v2', value: false } });
     const v1 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
     expect(v1).toBeGreaterThan(v0);
 
     const again = await sam.callTool({ name: REFRESH_TOOL, arguments: { renderId } });
     const payload = (again.structuredContent as { payload: UiView }).payload;
     expect(payload.rows.every((x) => x.actions.length === 0)).toBe(true);
-    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: true } });
+    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'northwind', flag: 'refunds_v2', value: true } });
 
-    const vera = await connectTestClient(mcp, await tokenFor('vera@orbitly'));
+    const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
     expect((await vera.callTool({ name: REFRESH_TOOL, arguments: { renderId } })).isError).toBe(true);
   });
 });

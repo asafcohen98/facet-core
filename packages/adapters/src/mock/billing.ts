@@ -53,14 +53,14 @@ const inv = (id: string, number: string, customer: string, email: string, card: 
 /** Seed data: two fictional SaaS companies, each with its own customers. */
 export function seedBilling(): Record<string, TenantBook> {
   return {
-    orbitly: {
+    northwind: {
       invoices: [
-        inv('inv_o_1001', 'ORB-1001', 'ACME-114', 'dana@acme-corp.example', '4242', 1240, '2026-11-02', 'Annual plan, renegotiated in Q3.'),
-        inv('inv_o_1002', 'ORB-1002', 'ACME-114', 'dana@acme-corp.example', '4242', 120, '2026-12-01', 'Seat top-up.'),
-        inv('inv_o_1003', 'ORB-1003', 'GLOBEX-07', 'li@globex.example', '1881', 860, '2026-12-05', 'Paid late twice.'),
+        inv('inv_o_1001', 'NW-1001', 'LUMEN-114', 'dana@lumen.example', '4242', 1240, '2026-11-02', 'Annual plan, renegotiated in Q3.'),
+        inv('inv_o_1002', 'NW-1002', 'LUMEN-114', 'dana@lumen.example', '4242', 120, '2026-12-01', 'Seat top-up.'),
+        inv('inv_o_1003', 'NW-1003', 'BLUEPINE-07', 'li@bluepine.example', '1881', 860, '2026-12-05', 'Paid late twice.'),
       ],
       refunds: [],
-      credits: { 'ACME-114': 300, 'GLOBEX-07': 0 },
+      credits: { 'LUMEN-114': 300, 'BLUEPINE-07': 0 },
       grants: [],
     },
     // Acme Corp: the reference install (deploy/acme), billing its own customers.
@@ -74,13 +74,13 @@ export function seedBilling(): Record<string, TenantBook> {
       credits: { 'NORTHWIND-12': 120 },
       grants: [],
     },
-    kestrel: {
+    globex: {
       invoices: [
-        inv('inv_k_2001', 'KES-2001', 'ACME-114', 'ops@acme-corp.example', '5100', 740, '2026-11-20', 'Pilot converted to paid.'),
-        inv('inv_k_2002', 'KES-2002', 'INITECH-3', 'peter@initech.example', '3011', 99, '2026-12-03', 'Starter plan.'),
+        inv('inv_k_2001', 'GX-2001', 'LUMEN-114', 'ops@lumen.example', '5100', 740, '2026-11-20', 'Pilot converted to paid.'),
+        inv('inv_k_2002', 'GX-2002', 'QUARRY-3', 'peter@quarry.example', '3011', 99, '2026-12-03', 'Starter plan.'),
       ],
       refunds: [],
-      credits: { 'ACME-114': 50 },
+      credits: { 'LUMEN-114': 50 },
       grants: [],
     },
   };

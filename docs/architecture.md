@@ -114,8 +114,8 @@ Each render and action writes one chained entry: `{ renderId, actor, tenant, wid
 ## 5. Demo scenario manifest (sketch)
 
 Tenants
-- **Orbitly** (flags: `refunds_v2: on`, `credits_panel: on`)
-- **Kestrel Labs** (flags: `refunds_v2: off`, `credits_panel: off`)
+- **Northwind** (flags: `refunds_v2: on`, `credits_panel: on`)
+- **Globex** (flags: `refunds_v2: off`, `credits_panel: off`)
 
 Roles: `viewer`, `support`, `finance_manager`.
 
@@ -140,7 +140,7 @@ widgets:
         execute: { backend: billing, op: createRefund }
         requires:
           permission: refunds:create
-          flag: refunds_v2                            # off in Kestrel Labs: the button never renders
+          flag: refunds_v2                            # off in Globex: the button never renders
         input:
           amount: { type: number, min: 0.01, max: { from: record.amount_paid } }
           reason: { type: string, maxLength: 200 }
@@ -162,11 +162,11 @@ widgets:
 
 Mock RBAC: `viewer` → `invoices:read`; `support` → + `refunds:create`; `finance_manager` → + `credits:read`, approves refunds.
 
-What the harness shows for the same request "show me invoices for ACME-114 and refund $740":
+What the harness shows for the same request "show me invoices for LUMEN-114 and refund $740":
 - Viewer: email masked, no card, no Refund button; a forged refund → blocked (no capability).
-- Support in Orbitly: email clear, card hidden; refund $740 → pending approval; $120 → executed.
-- Support in Kestrel Labs: no Refund button (flag off); forged call → blocked by `requires.flag`.
-- Finance Manager in Orbitly: everything visible; $740 → executed; can approve Support's request, not their own.
+- Support in Northwind: email clear, card hidden; refund $740 → pending approval; $120 → executed.
+- Support in Globex: no Refund button (flag off); forged call → blocked by `requires.flag`.
+- Finance Manager in Northwind: everything visible; $740 → executed; can approve Support's request, not their own.
 - Flip `refunds_v2` off mid-session, then click the still-rendered button → blocked server-side.
 
 Harness layout: left, controls (tenant, role, flags toggles, "attack" buttons from section 3); middle, what the agent sees (rendered widget + raw payload, diffed against an unredacted view for the presenter); right, live audit feed with verify-chain status.

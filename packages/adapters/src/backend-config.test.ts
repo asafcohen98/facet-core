@@ -56,17 +56,17 @@ describe('OAuth client credentials to the backend', () => {
       baseUrl: base, ops: { getTicket: { method: 'GET', path: '/tickets/{id}' } }, tenantHeader: 'x-org',
       auth: clientCredentialsAuth({ tokenUrl: `${base}/oauth/token`, clientId: 'cordon', clientSecret: 'sec', clock: () => now }),
     });
-    const ctx = { tenantId: 'orbitly', userId: 'sam' };
+    const ctx = { tenantId: 'northwind', userId: 'sam' };
     await Promise.all([backend.read('getTicket', { id: 'T-1' }, ctx), backend.read('getTicket', { id: 'T-1' }, ctx)]);
     expect(tokensIssued).toBe(1);
     now = 31_000; // 60 s token, refreshed 30 s early
     await backend.read('getTicket', { id: 'T-1' }, ctx);
     expect(tokensIssued).toBe(2);
-    expect(seen).toEqual(['Bearer t1 orbitly', 'Bearer t1 orbitly', 'Bearer t2 orbitly']);
+    expect(seen).toEqual(['Bearer t1 northwind', 'Bearer t1 northwind', 'Bearer t2 northwind']);
   });
 
   it('fails the call, not open, when the token endpoint refuses', async () => {
     const backend = createRestBackend({ baseUrl: base, ops: { getTicket: { method: 'GET', path: '/tickets/{id}' } }, auth: clientCredentialsAuth({ tokenUrl: `${base}/oauth/token`, clientId: 'cordon', clientSecret: 'wrong' }) });
-    await expect(backend.read('getTicket', { id: 'T-1' }, { tenantId: 'orbitly', userId: 'sam' })).rejects.toThrow('token endpoint answered 401');
+    await expect(backend.read('getTicket', { id: 'T-1' }, { tenantId: 'northwind', userId: 'sam' })).rejects.toThrow('token endpoint answered 401');
   });
 });

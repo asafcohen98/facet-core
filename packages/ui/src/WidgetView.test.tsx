@@ -12,7 +12,7 @@ const payload: UiPayload = {
     { key: 'contact_email', label: 'Billing contact', treatment: 'masked', format: 'text', toModel: false },
     { key: 'amount_paid', label: 'Paid', treatment: 'clear', format: 'currency', toModel: true },
   ],
-  rows: [{ id: 'inv_1', values: { number: 'ORB-1001', contact_email: '••••••', amount_paid: 1240 }, actions: [
+  rows: [{ id: 'inv_1', values: { number: 'NW-1001', contact_email: '••••••', amount_paid: 1240 }, actions: [
     { id: 'refund', label: 'Refund', capability: 'cap', expiresAt: '2026-12-21T09:01:30Z', inputs: [{ name: 'amount', label: 'Amount (USD)', type: 'number', required: true, max: 1240 }], notes: ["Refunds over $500 need a finance manager's approval."] },
   ] }],
   notices: ['Hidden for your role: Card.'],

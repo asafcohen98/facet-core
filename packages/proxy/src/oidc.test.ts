@@ -45,39 +45,39 @@ afterAll(() => new Promise<void>((r) => idp.close(() => r())));
 
 const tokenFor = (sub: string, org: string, groups: string[], iss = issuer) =>
   new SignJWT({ org_id: org, groups }).setProtectedHeader({ alg: 'ES256', kid: 'idp-1' }).setIssuer(iss).setAudience(AUD).setSubject(sub).setIssuedAt().setExpirationTime('5m').sign(key.privateKey);
-const render = (token: string) => app.inject({ method: 'POST', url: '/v1/render', headers: { authorization: `Bearer ${token}` }, payload: { widget: 'invoices', params: { customer: 'ACME-114' } } });
+const render = (token: string) => app.inject({ method: 'POST', url: '/v1/render', headers: { authorization: `Bearer ${token}` }, payload: { widget: 'invoices', params: { customer: 'LUMEN-114' } } });
 
 describe('proxy with the company’s OIDC IdP', () => {
   it('renders per the roles in the IdP token, and runs an action on its capability', async () => {
-    const support = await tokenFor('00u-support', 'orbitly', ['support']);
+    const support = await tokenFor('00u-support', 'northwind', ['support']);
     const view = (await render(support)).json() as { payload: UiView };
-    expect(view.payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
-    const cap = view.payload.rows.find((r) => r.values.number === 'ORB-1002')!.actions[0]!.capability;
+    expect(view.payload.rows[0]!.values.contact_email).toBe('dana@lumen.example');
+    const cap = view.payload.rows.find((r) => r.values.number === 'NW-1002')!.actions[0]!.capability;
     const act = await app.inject({ method: 'POST', url: '/v1/actions', headers: { authorization: `Bearer ${support}` }, payload: { capability: cap, input: { amount: 20 } } });
     expect(act.json()).toMatchObject({ outcome: 'executed' });
 
-    const viewer = (await render(await tokenFor('00u-viewer', 'orbitly', ['viewer']))).json() as { payload: UiView };
+    const viewer = (await render(await tokenFor('00u-viewer', 'northwind', ['viewer']))).json() as { payload: UiView };
     expect(viewer.payload.rows[0]!.values.contact_email).toBe('••••••');
   });
 
   it('refuses a token from another issuer, and has no demo routes', async () => {
-    expect((await render(await tokenFor('00u-x', 'orbitly', ['support'], 'https://evil.example'))).statusCode).toBe(401);
-    expect((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@orbitly' } })).statusCode).toBe(404);
+    expect((await render(await tokenFor('00u-x', 'northwind', ['support'], 'https://evil.example'))).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@northwind' } })).statusCode).toBe(404);
   });
 });
 
 describe('admin console with the company’s IdP', () => {
   it('lets a finance manager read their own tenant’s log with their IdP token, and nothing more', async () => {
-    await render(await tokenFor('00u-support', 'orbitly', ['support']));
-    const fm = await tokenFor('00u-finance', 'orbitly', ['finance_manager']);
+    await render(await tokenFor('00u-support', 'northwind', ['support']));
+    const fm = await tokenFor('00u-finance', 'northwind', ['finance_manager']);
     const get = (t: string, url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${t}` } });
-    expect((await get(fm, '/v1/admin/me')).json()).toMatchObject({ userId: '00u-finance', tenantId: 'orbitly', can: { readAudit: true, readAllTenants: false } });
+    expect((await get(fm, '/v1/admin/me')).json()).toMatchObject({ userId: '00u-finance', tenantId: 'northwind', can: { readAudit: true, readAllTenants: false } });
     const page = (await get(fm, '/v1/admin/audit')).json() as { entries: { actor: { userId: string } }[]; verify: { ok: boolean } };
     expect(page.verify.ok).toBe(true);
     expect(page.entries.some((e) => e.actor.userId === '00u-support')).toBe(true);
-    expect((await get(fm, '/v1/admin/audit?tenant=kestrel')).statusCode).toBe(403);
-    expect((await get(await tokenFor('00u-support', 'orbitly', ['support']), '/v1/admin/audit')).statusCode).toBe(403);
-    expect((await get(await tokenFor('00u-finance', 'orbitly', ['finance_manager'], 'https://evil.example'), '/v1/admin/me')).statusCode).toBe(401);
+    expect((await get(fm, '/v1/admin/audit?tenant=globex')).statusCode).toBe(403);
+    expect((await get(await tokenFor('00u-support', 'northwind', ['support']), '/v1/admin/audit')).statusCode).toBe(403);
+    expect((await get(await tokenFor('00u-finance', 'northwind', ['finance_manager'], 'https://evil.example'), '/v1/admin/me')).statusCode).toBe(401);
   });
 });
 

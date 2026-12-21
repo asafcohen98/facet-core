@@ -34,7 +34,7 @@ if [ -n "${IDP_URL:-}" ] && [ -n "${SSO_PROXY_URL:-}" ] && [ -n "${ADMIN_URL:-}"
   fi
   env TEST_IDP_LISTEN=0.0.0.0 TEST_IDP_ISSUER="$IDP_URL" TEST_IDP_REDIRECTS="$ADMIN_URL/" "${IDP_BROKER[@]}" \
     nohup pnpm --filter @facet-app/test-idp start >"$LOGS/idp.log" 2>&1 &
-  env FACET_HOST=0.0.0.0 FACET_PORT=4300 FACET_ALLOWED_ORIGINS="$ADMIN_URL" FACET_TENANTS=orbitly,kestrel FACET_SIGNING_KEY=.facet/sso-signing \
+  env FACET_HOST=0.0.0.0 FACET_PORT=4300 FACET_ALLOWED_ORIGINS="$ADMIN_URL" FACET_TENANTS=northwind,globex FACET_SIGNING_KEY=.facet/sso-signing \
     CORDON_IDENTITY_PROVIDER=oidc CORDON_OIDC_ISSUER="$IDP_URL" CORDON_OIDC_JWKS_URL=http://127.0.0.1:5190/jwks CORDON_OIDC_AUDIENCE=cordon "${PROXY_BROKER[@]}" \
     nohup pnpm --filter @facet/proxy start >"$LOGS/sso-proxy.log" 2>&1 &
   (cd apps/console && VITE_FACET_PROXY_URL="$SSO_PROXY_URL" VITE_CORDON_OIDC_ISSUER="$IDP_URL" VITE_CORDON_OIDC_CLIENT_ID=cordon-console pnpm exec vite build --outDir dist-sso >"$LOGS/admin-build.log" 2>&1)

@@ -51,15 +51,15 @@ describe('oidc identity (local JWKS)', () => {
   };
 
   it('maps sub, tenant, roles, email and chosen claims from a valid token', async () => {
-    const id = await identity().verify(await sign({ sub: 'sam', org: 'orbitly', groups: ['support'], email: 'sam@orbitly.example', department: 'billing' }));
-    expect(id).toEqual({ sub: 'sam', tenantId: 'orbitly', roles: ['support'], email: 'sam@orbitly.example', claims: { department: 'billing' } });
+    const id = await identity().verify(await sign({ sub: 'sam', org: 'northwind', groups: ['support'], email: 'sam@northwind.example', department: 'billing' }));
+    expect(id).toEqual({ sub: 'sam', tenantId: 'northwind', roles: ['support'], email: 'sam@northwind.example', claims: { department: 'billing' } });
   });
 
   it('refuses missing, expired, wrongly signed and tenant-less tokens', async () => {
     const p = identity();
     await expect(p.verify('')).rejects.toBeInstanceOf(AuthError);
-    await expect(p.verify(await sign({ org: 'orbitly' }, { exp: '-1m' }))).rejects.toBeInstanceOf(AuthError);
-    await expect(p.verify(await sign({ org: 'orbitly' }, { key: otherKey }))).rejects.toBeInstanceOf(AuthError);
+    await expect(p.verify(await sign({ org: 'northwind' }, { exp: '-1m' }))).rejects.toBeInstanceOf(AuthError);
+    await expect(p.verify(await sign({ org: 'northwind' }, { key: otherKey }))).rejects.toBeInstanceOf(AuthError);
     await expect(p.verify(await sign({ groups: ['support'] }))).rejects.toThrow('no tenant');
     await expect(p.verify('not.a.jwt')).rejects.toBeInstanceOf(AuthError);
   });
@@ -68,17 +68,17 @@ describe('oidc identity (local JWKS)', () => {
 describe('openfeature flags (in-memory provider)', () => {
   it('passes targetingKey, tenantId and roles, and is false for an unknown flag', async () => {
     await OpenFeature.setProviderAndWait('providers-test', new InMemoryProvider({
-      refunds_v2: { disabled: false, defaultVariant: 'off', variants: { on: true, off: false }, contextEvaluator: (ctx) => (ctx.tenantId === 'orbitly' && Array.isArray(ctx.roles) && ctx.roles.includes('support') && ctx.targetingKey === 'sam' ? 'on' : 'off') },
+      refunds_v2: { disabled: false, defaultVariant: 'off', variants: { on: true, off: false }, contextEvaluator: (ctx) => (ctx.tenantId === 'northwind' && Array.isArray(ctx.roles) && ctx.roles.includes('support') && ctx.targetingKey === 'sam' ? 'on' : 'off') },
     }));
     const f = createOpenFeatureFlagProvider(OpenFeature.getClient('providers-test'));
-    expect(await f.evaluate('refunds_v2', { sub: 'sam', tenantId: 'orbitly', roles: ['support'] }, { bypassCache: true })).toBe(true);
-    expect(await f.evaluate('refunds_v2', { sub: 'sam', tenantId: 'kestrel', roles: ['support'] }, { bypassCache: true })).toBe(false);
-    expect(await f.evaluate('no_such_flag', { sub: 'sam', tenantId: 'orbitly', roles: [] }, { bypassCache: true })).toBe(false);
+    expect(await f.evaluate('refunds_v2', { sub: 'sam', tenantId: 'northwind', roles: ['support'] }, { bypassCache: true })).toBe(true);
+    expect(await f.evaluate('refunds_v2', { sub: 'sam', tenantId: 'globex', roles: ['support'] }, { bypassCache: true })).toBe(false);
+    expect(await f.evaluate('no_such_flag', { sub: 'sam', tenantId: 'northwind', roles: [] }, { bypassCache: true })).toBe(false);
   });
 });
 
 describe('http flags', () => {
-  const ctx = { sub: 'sam', tenantId: 'orbitly', roles: ['support'] };
+  const ctx = { sub: 'sam', tenantId: 'northwind', roles: ['support'] };
   it('reads { value }, sends the Bearer token, and signs the body when asked', async () => {
     let seen: { auth?: string; sig?: string; body: string } = { body: '' };
     handler = (req, body, res) => {
@@ -87,7 +87,7 @@ describe('http flags', () => {
     };
     expect(await createHttpFlagProvider({ url: `${base}/flags`, bearer: 't0k' }).evaluate('refunds_v2', ctx, { bypassCache: true })).toBe(true);
     expect(seen.auth).toBe('Bearer t0k');
-    expect(JSON.parse(seen.body)).toEqual({ key: 'refunds_v2', context: { targetingKey: 'sam', tenantId: 'orbitly', roles: ['support'] } });
+    expect(JSON.parse(seen.body)).toEqual({ key: 'refunds_v2', context: { targetingKey: 'sam', tenantId: 'northwind', roles: ['support'] } });
     expect(await createHttpFlagProvider({ url: `${base}/flags`, hmacSecret: 's3cret' }).evaluate('credits_panel', ctx, { bypassCache: true })).toBe(false);
     expect(seen.sig).toBe(signBody('s3cret', seen.body));
   });
@@ -105,7 +105,7 @@ describe('http flags', () => {
   });
 });
 
-const req = { subject: { id: 'sam', roles: ['support'], claims: {} }, tenantId: 'orbitly', action: 'refunds:create' } as const;
+const req = { subject: { id: 'sam', roles: ['support'], claims: {} }, tenantId: 'northwind', action: 'refunds:create' } as const;
 
 describe('webhook policy', () => {
   it('posts the request with an HMAC signature, and reads allow, reason and ruleCode', async () => {
@@ -162,13 +162,13 @@ describe('cache: Render Gate may use it, Action Gate never does', () => {
     let flagCalls = 0;
     const policy: PolicyProvider = { authorize: async () => { policyCalls++; return { allow }; } };
     const flags: FlagProvider = { evaluate: async () => { flagCalls++; return allow; } };
-    const identity: IdentityProvider = { verify: async () => ({ sub: 'sam', tenantId: 'orbitly', roles: ['support'], claims: {} }) };
+    const identity: IdentityProvider = { verify: async () => ({ sub: 'sam', tenantId: 'northwind', roles: ['support'], claims: {} }) };
     const { auth, flags: f } = fromProviders({ identity, policy, flags, renderCacheTtlMs: 15_000, clock: () => now });
     const p = await auth.verify('t');
     expect(await auth.check(p, 'refunds:create')).toEqual({ allow: true });
     allow = false; // revoked mid-session
     expect(await auth.check(p, 'refunds:create')).toEqual({ allow: true }); // render: cached
-    expect(await f.evaluate({ tenantId: 'orbitly', userId: 'sam' }, ['refunds_v2'], { bypassCache: true })).toEqual({ refunds_v2: false });
+    expect(await f.evaluate({ tenantId: 'northwind', userId: 'sam' }, ['refunds_v2'], { bypassCache: true })).toEqual({ refunds_v2: false });
     expect(await auth.check(p, 'refunds:create', undefined, { bypassCache: true })).toEqual({ allow: false }); // action: live
     expect(await auth.check(p, 'refunds:create')).toEqual({ allow: false }); // the live answer replaced the cached one
     now = 16_000;

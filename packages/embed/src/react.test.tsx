@@ -12,7 +12,7 @@ afterEach(cleanup);
 const view = (paid: number, withRefund: boolean): UiPayload => ({
   version: 1, renderId: `r${String(paid)}`, widget: 'invoices', kind: 'table', title: 'Invoices',
   fields: [{ key: 'number', label: 'Invoice', treatment: 'clear', format: 'text', toModel: true }, { key: 'amount_paid', label: 'Paid', treatment: 'clear', format: 'currency', toModel: true }],
-  rows: [{ id: 'inv_1', values: { number: 'ORB-1001', amount_paid: paid }, actions: withRefund ? [
+  rows: [{ id: 'inv_1', values: { number: 'NW-1001', amount_paid: paid }, actions: withRefund ? [
     { id: 'refund', label: 'Refund', capability: `cap-${String(paid)}`, expiresAt: '2026-12-21T09:01:30Z', inputs: [{ name: 'amount', label: 'Amount (USD)', type: 'number', required: true, max: paid }], notes: [] },
   ] : [] }],
   notices: [],
@@ -33,9 +33,9 @@ describe('<CordonWidget>', () => {
   it('renders, sends a click to the Action Gate, and renders again after it', async () => {
     const { client } = fakeClient([view(1240, true), view(1000, true)]);
     const onOutcome = vi.fn();
-    render(<CordonWidget client={client} widget="invoices" params={{ customer: 'ACME-114' }} onOutcome={onOutcome} />);
+    render(<CordonWidget client={client} widget="invoices" params={{ customer: 'LUMEN-114' }} onOutcome={onOutcome} />);
     expect(await screen.findByText('$1,240.00')).toBeTruthy();
-    expect(client.render).toHaveBeenCalledWith('invoices', { customer: 'ACME-114' });
+    expect(client.render).toHaveBeenCalledWith('invoices', { customer: 'LUMEN-114' });
     fireEvent.click(screen.getByRole('button', { name: 'Refund' }));
     fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '240' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm refund' }));

@@ -17,7 +17,7 @@ import { outcomeLabel, outcomeVariant } from './outcomes';
 import { ManifestEditor } from './ManifestEditor';
 import { DESK, MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
-const CUSTOMER = 'ACME-114';
+const CUSTOMER = 'LUMEN-114';
 const roleLabel: Record<string, string> = { viewer: 'Viewer', support: 'Support', finance_manager: 'Finance manager' };
 const firstName = (name: string) => name.split(' ')[0] ?? name;
 
@@ -35,7 +35,7 @@ const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?
 /** The guided demo: each step opens a page as one person and says what to notice there. */
 const DEMO: { page: PageId; as?: string; title: string; body: string }[] = [
   { page: 'preview', as: 'vera', title: 'One request, a different screen per person', body: 'Vera is a viewer. Contact details are masked and card data never leaves the server. The panel on the right says why.' },
-  { page: 'preview', as: 'sam', title: 'Every click is checked again', body: 'Sam is in support. Refund $20 on ORB-1002 and it runs. Refund $740 on ORB-1001 and it waits, because refunds over $500 need a finance manager.' },
+  { page: 'preview', as: 'sam', title: 'Every click is checked again', body: 'Sam is in support. Refund $20 on NW-1002 and it runs. Refund $740 on NW-1001 and it waits, because refunds over $500 need a finance manager.' },
   { page: 'approvals', as: 'fiona', title: 'A finance manager approves', body: 'Fiona approves Sam\'s $740. Cordon checks the invoice and the flags again before the refund runs.' },
   { page: 'activity', title: 'Proof of what each person saw', body: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then simulate tampering and verify again.' },
   { page: 'rules', title: 'Admins change the rules together', body: 'Change who sees which field. Nothing changes until a second admin approves it.' },
@@ -43,8 +43,8 @@ const DEMO: { page: PageId; as?: string; title: string; body: string }[] = [
 
 export function App() {
   const [state, setState] = useState<DemoState>();
-  const [tenant, setTenant] = useState('orbitly');
-  const [userId, setUserId] = useState('vera@orbitly');
+  const [tenant, setTenant] = useState('northwind');
+  const [userId, setUserId] = useState('vera@northwind');
   const [token, setToken] = useState<string>();
   const [widget, setWidget] = useState<'invoices' | 'credits'>('invoices');
   const [payload, setPayload] = useState<UiPayload>();
@@ -679,10 +679,10 @@ function ManifestChanges({ changes }: { changes: unknown }) {
  * deployment the same screens sit behind the company's IdP (VITE_CORDON_OIDC_ISSUER).
  */
 const DEMO_ADMINS = [
-  { id: 'fiona@orbitly', label: 'Fiona, finance manager at Orbitly (her tenant only)' },
-  { id: 'ada@cordon-ops', label: 'Ada, platform admin (every tenant, manifest changes)' },
-  { id: 'lin@cordon-ops', label: 'Lin, security admin (every tenant, manifest changes)' },
-  { id: 'sam@orbitly', label: 'Sam, support at Orbitly (no admin access)' },
+  { id: 'fiona@northwind', label: 'Fiona, finance manager at Northwind (her tenant only)' },
+  { id: 'ada@acme', label: 'Ada, platform admin (every tenant, manifest changes)' },
+  { id: 'lin@acme', label: 'Lin, security admin (every tenant, manifest changes)' },
+  { id: 'sam@northwind', label: 'Sam, support at Northwind (no admin access)' },
 ] as const;
 
 function DemoAdmin() {

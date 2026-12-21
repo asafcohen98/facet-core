@@ -1,7 +1,8 @@
-// Acme Corp's side of a Cordon install, as one server: the things a company already has and Cordon
-// connects to. Its billing API (the backend Cordon calls), its sign-in (Cordon trusts its tokens), its
-// policy and flag endpoints (Cordon asks them before every screen and action), and the billing desk its
-// people use, with Cordon's panels embedded. Nothing here holds an access rule for the panels.
+// Acme's side of a Cordon install, as one server. Acme sells Acme Billing to companies such as Northwind
+// Traders and Globex, and runs Cordon between its product and their people and agents. Here: Acme
+// Billing's API (the backend Cordon calls), its sign-in (Cordon trusts its tokens), its policy and flag
+// endpoints (Cordon asks them before every screen and action), and the billing app each customer's people
+// use, with Cordon's panels embedded. Nothing here holds an access rule for the panels.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
@@ -20,6 +21,10 @@ export const ACME_GRANTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export const ACME_FLAGS: Readonly<Record<string, boolean>> = { refunds_v2: true, credits_panel: true };
+
+/** Acme Billing's customers, as Cordon's tenants, and Acme itself (whose people only run Cordon). */
+export const ACME_CUSTOMERS: Readonly<Record<string, string>> = { northwind: 'Northwind Traders', globex: 'Globex' };
+const ACME_OWN = 'acme';
 
 export interface AcmeOptions {
   /** Acme's public address, e.g. https://acme.example.com. */
@@ -53,7 +58,10 @@ export function decide(body: unknown): { allow: boolean; reason?: string; ruleCo
   const b = body as { subject?: { roles?: unknown }; tenantId?: unknown; action?: unknown } | null;
   const roles = Array.isArray(b?.subject?.roles) ? b.subject.roles.filter((r): r is string => typeof r === 'string') : [];
   const action = typeof b?.action === 'string' ? b.action : '';
-  if (b?.tenantId !== 'acme') return { allow: false, reason: 'Acme answers only for Acme.', ruleCode: 'acme.tenant' };
+  const tenant = typeof b?.tenantId === 'string' ? b.tenantId : '';
+  if (tenant !== ACME_OWN && !Object.hasOwn(ACME_CUSTOMERS, tenant)) return { allow: false, reason: 'Acme answers only for Acme Billing customers.', ruleCode: 'acme.tenant' };
+  // Acme's own people run Cordon; they do not work in a customer's billing.
+  if (tenant === ACME_OWN && !action.startsWith('cordon:')) return { allow: false, reason: 'Acme staff do not act in a customer\'s billing.', ruleCode: 'acme.staff' };
   const role = roles.find((r) => ACME_GRANTS[r]?.includes(action) === true);
   return role === undefined
     ? { allow: false, reason: `No Acme role you hold grants ${action}.`, ruleCode: 'acme.no-grant' }
@@ -101,7 +109,8 @@ export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
         return reply.code(400).send({ error: 'not JSON' });
       }
       const key = typeof body.key === 'string' ? body.key : '';
-      const on = body.context?.tenantId === 'acme' && ACME_FLAGS[key] === true && !(o.flagsOff ?? []).includes(key);
+      const t = typeof body.context?.tenantId === 'string' ? body.context.tenantId : '';
+      const on = Object.hasOwn(ACME_CUSTOMERS, t) && ACME_FLAGS[key] === true && !(o.flagsOff ?? []).includes(key);
       return { value: on };
     });
   });

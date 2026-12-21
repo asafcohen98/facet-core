@@ -39,7 +39,7 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((r) => pdp.close(() => r())));
 
-const sam: Principal = { tenantId: 'orbitly', userId: 'sam@orbitly', roles: ['support'], attributes: { region: 'eu' } };
+const sam: Principal = { tenantId: 'northwind', userId: 'sam@northwind', roles: ['support'], attributes: { region: 'eu' } };
 
 describe('Cerbos policy', () => {
   it('maps a permission to kind and action, and refuses names Cerbos would not accept', () => {
@@ -55,12 +55,12 @@ describe('Cerbos policy', () => {
     expect(await cerbos.roles(sam)).toBeUndefined();
     expect(await cerbos.check(sam, 'refunds:create')).toEqual({ allow: true });
     const sent = bodies.at(-1)!;
-    expect(sent.principal).toMatchObject({ id: 'sam@orbitly', roles: ['support'], scope: 'orbitly', attr: { region: 'eu', tenant: 'orbitly' } });
-    expect(sent.resources[0]).toMatchObject({ actions: ['create'], resource: { kind: 'refunds', id: '_', scope: 'orbitly' } });
+    expect(sent.principal).toMatchObject({ id: 'sam@northwind', roles: ['support'], scope: 'northwind', attr: { region: 'eu', tenant: 'northwind' } });
+    expect(sent.resources[0]).toMatchObject({ actions: ['create'], resource: { kind: 'refunds', id: '_', scope: 'northwind' } });
     policy = { ...policy, refunds: { create: ['finance_manager'] } };
     expect(await cerbos.check(sam, 'refunds:create')).toEqual({ allow: false, reason: "Your organisation's policy does not grant refunds:create." });
-    expect(await cerbos.check(sam, 'invoices:read', { type: 'invoice', id: 'ORB-1001' })).toMatchObject({ allow: false });
-    expect(bodies.at(-1)!.resources[0]!.resource).toMatchObject({ kind: 'invoice', id: 'ORB-1001' });
+    expect(await cerbos.check(sam, 'invoices:read', { type: 'invoice', id: 'NW-1001' })).toMatchObject({ allow: false });
+    expect(bodies.at(-1)!.resources[0]!.resource).toMatchObject({ kind: 'invoice', id: 'NW-1001' });
   });
 
   it('denies when the PDP is down or answers anything but EFFECT_ALLOW', async () => {

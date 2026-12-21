@@ -19,10 +19,10 @@ export interface TestIdpOptions {
 }
 
 const PEOPLE = [
-  { sub: 'fiona@orbitly', name: 'Fiona Park', email: 'fiona@orbitly.example', tid: 'orbitly', roles: ['finance_manager'], title: 'Finance manager, Orbitly' },
-  { sub: 'ada@cordon-ops', name: 'Ada Brooks', email: 'ada@cordon-ops.example', tid: 'cordon-ops', roles: ['manifest_admin'], title: 'Platform admin' },
-  { sub: 'lin@cordon-ops', name: 'Lin Ortega', email: 'lin@cordon-ops.example', tid: 'cordon-ops', roles: ['manifest_admin'], title: 'Security admin' },
-  { sub: 'sam@orbitly', name: 'Sam Reyes', email: 'sam@orbitly.example', tid: 'orbitly', roles: ['support'], title: 'Support, Orbitly' },
+  { sub: 'fiona@northwind', name: 'Fiona Park', email: 'fiona@northwind.example', tid: 'northwind', roles: ['finance_manager'], title: 'Finance manager, Northwind' },
+  { sub: 'ada@acme', name: 'Ada Brooks', email: 'ada@acme.example', tid: 'acme', roles: ['manifest_admin'], title: 'Platform admin' },
+  { sub: 'lin@acme', name: 'Lin Ortega', email: 'lin@acme.example', tid: 'acme', roles: ['manifest_admin'], title: 'Security admin' },
+  { sub: 'sam@northwind', name: 'Sam Reyes', email: 'sam@northwind.example', tid: 'northwind', roles: ['support'], title: 'Support, Northwind' },
 ] as const;
 
 export const TEST_IDP_PEOPLE = PEOPLE;

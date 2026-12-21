@@ -5,7 +5,7 @@ import { parseSnapshotKey, retiredSnapshots, withEncryptedSnapshots } from './re
 import { createMemoryStore } from './store';
 
 const event = (at: string, kind: string, snapshot?: string): AuditEvent => ({
-  tenantId: 'orbitly', at, actor: { userId: 'sam@orbitly', roles: ['support'] }, kind, widget: 'invoices', outcome: kind === 'render' ? 'rendered' : 'updated', rule: 'test', context: {}, surface: 'http',
+  tenantId: 'northwind', at, actor: { userId: 'sam@northwind', roles: ['support'] }, kind, widget: 'invoices', outcome: kind === 'render' ? 'rendered' : 'updated', rule: 'test', context: {}, surface: 'http',
   ...(snapshot === undefined ? {} : { snapshot }),
 });
 
@@ -26,7 +26,7 @@ describe('snapshot retention', () => {
     expect(await store.getSnapshot(sha256(shownAgain))).toEqual(shownAgain);
     expect(await store.getSnapshot(sha256(manifest))).toEqual(manifest);
     const { verifyChain } = await import('./audit');
-    expect(verifyChain(await store.listAudit('orbitly'), 'orbitly')).toMatchObject({ ok: true, count: 4 });
+    expect(verifyChain(await store.listAudit('northwind'), 'northwind')).toMatchObject({ ok: true, count: 4 });
   });
 
   it('decides from the entries alone', () => {

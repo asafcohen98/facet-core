@@ -48,16 +48,16 @@ const auth = (extra: Partial<Parameters<typeof createOidcAuth>[0]> = {}): Promis
 describe('OIDC AuthAdapter', () => {
   it('verifies a token through discovery and JWKS, and reads tenant, roles and attributes from namespaced claims', async () => {
     const a = await auth();
-    const p = await a.verify(await sign(published[0]!, { 'https://acme.example/org': 'orbitly', 'https://acme.example/roles': ['support'], department: 'billing' }));
-    expect(p).toEqual({ tenantId: 'orbitly', userId: 'user-42', roles: ['support'], attributes: { department: 'billing' } });
+    const p = await a.verify(await sign(published[0]!, { 'https://acme.example/org': 'northwind', 'https://acme.example/roles': ['support'], department: 'billing' }));
+    expect(p).toEqual({ tenantId: 'northwind', userId: 'user-42', roles: ['support'], attributes: { department: 'billing' } });
     expect(await a.check(p, 'refunds:create')).toEqual({ allow: true });
     expect((await a.check(p, 'credits:read')).allow).toBe(false);
   });
 
   it('follows a dotted path for nested claims (Keycloak realm_access.roles)', async () => {
     const a = await auth({ claims: { tenant: 'org', roles: 'realm_access.roles' } });
-    const p = await a.verify(await sign(published[0]!, { org: 'kestrel', realm_access: { roles: ['viewer'] } }));
-    expect(p).toMatchObject({ tenantId: 'kestrel', roles: ['viewer'] });
+    const p = await a.verify(await sign(published[0]!, { org: 'globex', realm_access: { roles: ['viewer'] } }));
+    expect(p).toMatchObject({ tenantId: 'globex', roles: ['viewer'] });
   });
 
   it('puts everyone in one organisation for an internal deployment', async () => {
@@ -67,13 +67,13 @@ describe('OIDC AuthAdapter', () => {
 
   it('can grant permissions from OAuth scopes', async () => {
     const a = await auth({ scopesArePermissions: true });
-    const p = await a.verify(await sign(published[0]!, { 'https://acme.example/org': 'orbitly', scope: 'openid credits:read' }));
+    const p = await a.verify(await sign(published[0]!, { 'https://acme.example/org': 'northwind', scope: 'openid credits:read' }));
     expect(await a.check(p, 'credits:read')).toEqual({ allow: true });
   });
 
   it('refuses the tokens an attacker would try', async () => {
     const a = await auth();
-    const claims = { 'https://acme.example/org': 'orbitly', 'https://acme.example/roles': ['support'] };
+    const claims = { 'https://acme.example/org': 'northwind', 'https://acme.example/roles': ['support'] };
     const bad = [
       await sign(published[0]!, claims, { iss: 'https://evil.example' }),
       await sign(published[0]!, claims, { aud: 'https://another-api.example' }),
@@ -89,11 +89,11 @@ describe('OIDC AuthAdapter', () => {
 
   it('picks up a rotated key without a restart', async () => {
     const a = await auth();
-    const claims = { 'https://acme.example/org': 'orbitly' };
+    const claims = { 'https://acme.example/org': 'northwind' };
     await a.verify(await sign(published[0]!, claims));
     const k2 = await newKey('k2');
     published = [...published, k2];
-    expect((await a.verify(await sign(k2, claims))).tenantId).toBe('orbitly');
+    expect((await a.verify(await sign(k2, claims))).tenantId).toBe('northwind');
   });
 
   it('checks the discovery document is the issuer’s own, and wants https', async () => {

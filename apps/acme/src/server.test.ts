@@ -16,9 +16,9 @@ describe("Acme's sign-in", () => {
     const page = await app.inject({ url: `/idp/authorize?${new URLSearchParams(q).toString()}` });
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain('Sign in');
-    const wrong = await app.inject({ method: 'POST', url: '/idp/authorize', ...form({ ...q, email: 'sam@acme.example', password: 'nope' }) });
+    const wrong = await app.inject({ method: 'POST', url: '/idp/authorize', ...form({ ...q, email: 'sam@northwind.example', password: 'nope' }) });
     expect(wrong.statusCode).toBe(401);
-    const ok = await app.inject({ method: 'POST', url: '/idp/authorize', ...form({ ...q, email: 'SAM@acme.example', password: 'pw-123' }) });
+    const ok = await app.inject({ method: 'POST', url: '/idp/authorize', ...form({ ...q, email: 'SAM@northwind.example', password: 'pw-123' }) });
     expect(ok.statusCode).toBe(302);
     const back = new URL(String(ok.headers.location));
     expect(back.origin + back.pathname).toBe(`${URL_}/`);
@@ -32,7 +32,7 @@ describe("Acme's sign-in", () => {
     const jwks = (await app.inject('/idp/jwks')).json() as { keys: object[] };
     const key = await importJWK(jwks.keys[0] as never, 'RS256');
     const { payload } = await jwtVerify((t.json() as { access_token: string }).access_token, key, { issuer: `${URL_}/idp`, audience: 'cordon' });
-    expect(payload).toMatchObject({ sub: 'u-sam', email: 'sam@acme.example', roles: ['support'], tid: 'acme' });
+    expect(payload).toMatchObject({ sub: 'u-sam', email: 'sam@northwind.example', roles: ['support'], tid: 'northwind' });
     const id = await jwtVerify((t.json() as { id_token: string }).id_token, key, { audience: 'acme-portal' });
     expect(id.payload.nonce).toBe('n1');
   });
@@ -50,20 +50,22 @@ describe("Acme's sign-in", () => {
 });
 
 describe("Acme's answers to Cordon", () => {
-  it('grants by role, for Acme only', () => {
-    expect(decide({ subject: { roles: ['support'] }, tenantId: 'acme', action: 'refunds:create' }).allow).toBe(true);
-    expect(decide({ subject: { roles: ['viewer'] }, tenantId: 'acme', action: 'refunds:create' })).toMatchObject({ allow: false, ruleCode: 'acme.no-grant' });
+  it('grants by role, only for Acme Billing customers and Acme\'s own Cordon admins', () => {
+    expect(decide({ subject: { roles: ['support'] }, tenantId: 'northwind', action: 'refunds:create' }).allow).toBe(true);
+    expect(decide({ subject: { roles: ['viewer'] }, tenantId: 'globex', action: 'refunds:create' })).toMatchObject({ allow: false, ruleCode: 'acme.no-grant' });
+    expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'acme', action: 'cordon:audit.read.all' }).allow).toBe(true);
+    expect(decide({ subject: { roles: ['support'] }, tenantId: 'acme', action: 'refunds:create' })).toMatchObject({ allow: false, ruleCode: 'acme.staff' });
     expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'other', action: 'cordon:audit.read' }).allow).toBe(false);
     expect(decide(null).allow).toBe(false);
   });
 
   it('answers a signed policy question, refuses an unsigned one, and serves flags to the token holder', async () => {
     const app = await acme();
-    const body = JSON.stringify({ subject: { id: 'u-fiona', roles: ['finance_manager'] }, tenantId: 'acme', action: 'cordon:audit.read', resource: {}, context: {} });
+    const body = JSON.stringify({ subject: { id: 'u-fiona', roles: ['finance_manager'] }, tenantId: 'northwind', action: 'cordon:audit.read', resource: {}, context: {} });
     const sig = `sha256=${createHmac('sha256', 'ps').update(body).digest('hex')}`;
     expect((await app.inject({ method: 'POST', url: '/cordon/policy', headers: { 'content-type': 'application/json', 'x-cordon-signature': sig }, payload: body })).json()).toMatchObject({ allow: true });
     expect((await app.inject({ method: 'POST', url: '/cordon/policy', headers: { 'content-type': 'application/json', 'x-cordon-signature': 'sha256=00' }, payload: body })).statusCode).toBe(401);
-    const flag = (key: string, token = 'ft') => app.inject({ method: 'POST', url: '/cordon/flags', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, payload: JSON.stringify({ key, context: { tenantId: 'acme', targetingKey: 'u-sam', roles: [] } }) });
+    const flag = (key: string, token = 'ft') => app.inject({ method: 'POST', url: '/cordon/flags', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, payload: JSON.stringify({ key, context: { tenantId: 'northwind', targetingKey: 'u-sam', roles: [] } }) });
     expect((await flag('refunds_v2')).json()).toEqual({ value: true });
     expect((await flag('credits_panel')).json()).toEqual({ value: false });
     expect((await flag('refunds_v2', 'wrong')).statusCode).toBe(401);
@@ -71,10 +73,10 @@ describe("Acme's answers to Cordon", () => {
 
   it('serves its billing API to Cordon with the service key, and its portal settings', async () => {
     const app = await acme();
-    const inv = await app.inject({ url: '/invoices?customer=NORTHWIND-12', headers: { authorization: 'Bearer bk', 'x-tenant-id': 'acme' } });
+    const inv = await app.inject({ url: '/invoices?customer=LUMEN-114', headers: { authorization: 'Bearer bk', 'x-tenant-id': 'northwind' } });
     expect(inv.statusCode).toBe(200);
-    expect(JSON.stringify(inv.json())).toContain('ACM-3001');
-    expect((await app.inject({ url: '/invoices', headers: { authorization: 'Bearer nope', 'x-tenant-id': 'acme' } })).statusCode).toBe(401);
+    expect(JSON.stringify(inv.json())).toContain('NW-1001');
+    expect((await app.inject({ url: '/invoices', headers: { authorization: 'Bearer nope', 'x-tenant-id': 'northwind' } })).statusCode).toBe(401);
     expect((await app.inject('/acme-config.json')).json()).toEqual({ issuer: `${URL_}/idp`, clientId: 'acme-portal', cordonUrl: 'https://cordon.test', cordonConsoleUrl: 'https://cordon.test' });
   });
 });

@@ -29,7 +29,7 @@ let keys: Awaited<ReturnType<typeof loadSigningKeys>>;
 
 const build = async (bootText: string) => {
   engine = createEngine({ manifest: loadManifest(bootText), manifestText: bootText, auth, flags: createMockFlags(DEMO_FLAGS), backend: createMockBilling(), keys, store });
-  gov = createManifestGovernance({ engine, auth, store, initialText: bootText, tenants: () => ['orbitly', 'kestrel'] });
+  gov = createManifestGovernance({ engine, auth, store, initialText: bootText, tenants: () => ['northwind', 'globex'] });
   await gov.init();
 };
 
@@ -43,7 +43,7 @@ beforeEach(async () => {
 
 const as = (u: string) => auth.tokenFor(u);
 const samSeesCard = async () => {
-  const r = await engine.render({ token: await as('sam@orbitly'), widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+  const r = await engine.render({ token: await as('sam@northwind'), widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
   if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
   return r.payload.rows[0]!.values.card_last4 !== undefined;
 };
@@ -55,7 +55,7 @@ describe('Manifest governance', () => {
     expect(p.value.changes.map((c) => c.path)).toEqual(['widgets.invoices.fields.card_last4.show.roles']);
     expect(await samSeesCard()).toBe(false);
 
-    expect(await gov.decide(await as('sam@orbitly'), p.value.id, 'approve')).toMatchObject({ ok: false, status: 403 });
+    expect(await gov.decide(await as('sam@northwind'), p.value.id, 'approve')).toMatchObject({ ok: false, status: 403 });
     expect(await gov.decide(await as('ada@ops'), p.value.id, 'approve')).toMatchObject({ ok: false, status: 403 });
     expect(await gov.decide(await as('lin@ops'), p.value.id, 'approve')).toMatchObject({ ok: false, status: 403, reason: 'Someone else has to approve a change you proposed.' });
     expect(await gov.decide(await as('max@ops'), p.value.id, 'approve')).toMatchObject({ ok: true, value: { status: 'applied', decidedBy: 'max@ops' } });
@@ -66,7 +66,7 @@ describe('Manifest governance', () => {
     expect(chain.map((e) => `${e.kind}:${e.outcome}`)).toEqual(['manifest.proposal:pending_approval', 'manifest.decision:refused', 'manifest.decision:approved']);
     expect(verifyChain(chain, GOVERNANCE_CHAIN)).toMatchObject({ ok: true });
     // Each tenant's own chain records the change too.
-    expect((await store.listAudit('orbitly')).some((e) => e.kind === 'manifest.update' && e.actor.userId === 'max@ops')).toBe(true);
+    expect((await store.listAudit('northwind')).some((e) => e.kind === 'manifest.update' && e.actor.userId === 'max@ops')).toBe(true);
   });
 
   it('refuses a proposal made against an older version, a viewer, an invalid manifest and a no-op', async () => {
@@ -77,10 +77,10 @@ describe('Manifest governance', () => {
     expect(await gov.decide(await as('lin@ops'), b.value.id, 'approve')).toMatchObject({ ok: false, status: 409, reason: expect.stringContaining('changed since') });
     expect(await gov.decide(await as('lin@ops'), b.value.id, 'reject', 'Stale')).toMatchObject({ ok: true, value: { status: 'rejected', reason: 'Stale' } });
 
-    expect(await gov.propose(await as('vera@orbitly'), lowerThreshold, '')).toMatchObject({ ok: false, status: 403 });
+    expect(await gov.propose(await as('vera@northwind'), lowerThreshold, '')).toMatchObject({ ok: false, status: 403 });
     expect(await gov.propose(await as('ada@ops'), 'widgets: nope', '')).toMatchObject({ ok: false, status: 422 });
     expect(await gov.propose(await as('ada@ops'), cardForSupport, '')).toMatchObject({ ok: false, status: 422, reason: 'This is the version already in force.' });
-    expect(await gov.list(await as('sam@orbitly'))).toMatchObject({ ok: false, status: 403 });
+    expect(await gov.list(await as('sam@northwind'))).toMatchObject({ ok: false, status: 403 });
   });
 
   it('lets one approver go back to a version that was in force, and nothing else', async () => {

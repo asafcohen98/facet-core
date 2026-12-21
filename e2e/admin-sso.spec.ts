@@ -30,27 +30,27 @@ const signInAs = async (page: Page, name: string) => {
 };
 
 test('a finance manager signs in with the company IdP, reads her tenant\'s log and opens what a person saw', async ({ page }) => {
-  // Sam (support) uses an agent at Orbitly: one render through the proxy.
-  const sam = await tokenFor('sam@orbitly');
+  // Sam (support) uses an agent at Northwind: one render through the proxy.
+  const sam = await tokenFor('sam@northwind');
   // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
-  const render = await fetch(`${PROXY}/v1/render`, { method: 'POST', headers: { authorization: `Bearer ${sam}`, 'content-type': 'application/json' }, body: JSON.stringify({ widget: 'invoices', params: { customer: 'ACME-114' } }) });
+  const render = await fetch(`${PROXY}/v1/render`, { method: 'POST', headers: { authorization: `Bearer ${sam}`, 'content-type': 'application/json' }, body: JSON.stringify({ widget: 'invoices', params: { customer: 'LUMEN-114' } }) });
   expect(render.status).toBe(200);
 
   await signInAs(page, 'Fiona Park');
   await expect(page.getByTestId('admin-who')).toContainText('Fiona Park');
   // The pilot overview opens first, with its success criteria checked against the log.
-  await expect(page.getByTestId('pov-overview')).toContainText('Pilot at orbitly');
+  await expect(page.getByTestId('pov-overview')).toContainText('Pilot at northwind');
   await expect(page.getByTestId('pov-criteria')).toContainText('Every screen and action is in a log that verifies');
   await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   await expect(page.getByTestId('admin-tenant')).toHaveCount(0);
-  const row = page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).filter({ hasText: 'render' }).first();
+  const row = page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@northwind' }).filter({ hasText: 'render' }).first();
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: 'What they saw' }).click();
   await expect(page.getByTestId('admin-snapshot')).toContainText('"widget": "invoices"');
   await page.keyboard.press('Escape');
   // Opening it was written to the same log, under her name.
-  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'viewed by admin' }).first()).toContainText('fiona@orbitly');
+  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'viewed by admin' }).first()).toContainText('fiona@northwind');
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   // No rights to change the rules, but she can read who sees what, check the integrations and get the report.
   await expect(page.getByTestId('pov-nav-rules')).toHaveCount(0);
@@ -72,7 +72,7 @@ test('a support agent has no admin access, and a platform admin sees every tenan
 
   await signInAs(page, 'Ada Brooks');
   await expect(page.getByTestId('admin-who')).toContainText('Ada Brooks');
-  await page.getByTestId('admin-tenant').selectOption('kestrel');
+  await page.getByTestId('admin-tenant').selectOption('globex');
   await page.getByTestId('pov-nav-activity').click();
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   await page.getByTestId('pov-nav-rules').click();

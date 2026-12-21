@@ -28,17 +28,17 @@ const tokenFor = async (userId: string) => ((await app.inject({ method: 'POST', 
 
 describe('embed client', () => {
   it('renders per role, acts through the Action Gate, and logs the surface', async () => {
-    const sam = createCordonClient({ url, getToken: () => tokenFor('sam@orbitly'), surface: 'support-desk' });
-    const r = await sam.render('invoices', { customer: 'ACME-114' });
+    const sam = createCordonClient({ url, getToken: () => tokenFor('sam@northwind'), surface: 'support-desk' });
+    const r = await sam.render('invoices', { customer: 'LUMEN-114' });
     if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
-    const row = r.payload.rows.find((x) => x.values.number === 'ORB-1002')!;
+    const row = r.payload.rows.find((x) => x.values.number === 'NW-1002')!;
     expect(await sam.act(row.actions[0]!.capability, { amount: 20 })).toMatchObject({ outcome: 'executed' });
     expect(await sam.act(row.actions[0]!.capability, { amount: 20 })).toMatchObject({ outcome: 'blocked', rule: 'capability:replayed' });
-    const log = await engine.audit('orbitly');
+    const log = await engine.audit('northwind');
     expect(log.slice(-3).map((e) => e.surface)).toEqual(['support-desk', 'support-desk', 'support-desk']);
 
-    const vera = createCordonClient({ url, getToken: () => tokenFor('vera@orbitly') });
-    const v = await vera.render('invoices', { customer: 'ACME-114' });
+    const vera = createCordonClient({ url, getToken: () => tokenFor('vera@northwind') });
+    const v = await vera.render('invoices', { customer: 'LUMEN-114' });
     if (!v.ok || v.payload.kind === 'unavailable') throw new Error('expected a view');
     expect(v.payload.rows.every((x) => x.actions.length === 0)).toBe(true);
   });
@@ -51,12 +51,12 @@ describe('embed client', () => {
   });
 
   it('watch() follows a role change, and treats a reconnect as a change', async () => {
-    const sam = createCordonClient({ url, getToken: () => tokenFor('sam@orbitly') });
+    const sam = createCordonClient({ url, getToken: () => tokenFor('sam@northwind') });
     const seen: string[] = [];
     const stop = sam.watch((r) => seen.push(r), { retryMs: 50 });
     // Let the stream open before changing anything.
     await vi.waitFor(async () => {
-      await app.inject({ method: 'POST', url: '/demo/roles', payload: { userId: 'vera@orbitly', roles: ['viewer'] } });
+      await app.inject({ method: 'POST', url: '/demo/roles', payload: { userId: 'vera@northwind', roles: ['viewer'] } });
       expect(seen).toContain('policy');
     }, { timeout: 5000, interval: 200 });
     stop();

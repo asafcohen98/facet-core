@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createOpaPolicy, withPolicy, type AuthAdapter, type Principal } from './index';
 
 const grants: Record<string, string[]> = { viewer: ['invoices:read'], support: ['invoices:read', 'refunds:create'] };
-let assignments: Record<string, string[]> = { 'sam@orbitly': ['support'] };
+let assignments: Record<string, string[]> = { 'sam@northwind': ['support'] };
 let up = true;
 let opa: Server;
 let url: string;
@@ -37,19 +37,19 @@ afterAll(() => new Promise<void>((r) => opa.close(() => r())));
 
 /** An IdP that says who the user is and puts a stale role in the token. */
 const idp: AuthAdapter = {
-  verify: async (token) => ({ tenantId: 'orbitly', userId: token, roles: ['support'], attributes: {} }) satisfies Principal,
+  verify: async (token) => ({ tenantId: 'northwind', userId: token, roles: ['support'], attributes: {} }) satisfies Principal,
   check: async () => ({ allow: true }),
 };
 
 describe('OPA policy engine', () => {
   it('takes roles and decisions from OPA on every call, so a role change applies to the next one', async () => {
     const auth = withPolicy(idp, createOpaPolicy({ url, token: 'opa-token' }));
-    const p = await auth.verify('sam@orbitly');
+    const p = await auth.verify('sam@northwind');
     expect(p.roles).toEqual(['support']);
     expect(await auth.check(p, 'refunds:create')).toEqual({ allow: true });
 
-    assignments = { 'sam@orbitly': ['viewer'] };
-    const later = await auth.verify('sam@orbitly');
+    assignments = { 'sam@northwind': ['viewer'] };
+    const later = await auth.verify('sam@northwind');
     expect(later.roles).toEqual(['viewer']);
     expect((await auth.check(later, 'refunds:create')).allow).toBe(false);
     expect(seen.at(-1)).toEqual({ path: '/v1/data/cordon/allow', auth: 'Bearer opa-token' });
@@ -57,14 +57,14 @@ describe('OPA policy engine', () => {
 
   it('keeps the token roles when the policy has no opinion on them', async () => {
     const auth = withPolicy(idp, createOpaPolicy({ url }));
-    expect((await auth.verify('new@orbitly')).roles).toEqual(['support']);
+    expect((await auth.verify('new@northwind')).roles).toEqual(['support']);
   });
 
   it('fails closed when OPA is down', async () => {
     up = false;
     try {
       const auth = withPolicy(idp, createOpaPolicy({ url }));
-      const p = await auth.verify('sam@orbitly');
+      const p = await auth.verify('sam@northwind');
       expect(p.roles).toEqual([]);
       expect(await auth.check(p, 'invoices:read')).toEqual({ allow: false, reason: 'The policy engine is not answering, so this is denied.' });
     } finally {

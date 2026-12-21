@@ -13,14 +13,19 @@ export interface AcmePerson {
   readonly name: string;
   readonly title: string;
   readonly roles: readonly string[];
+  /** The company the person works for: Acme itself, or one of Acme Billing's customers. */
+  readonly tenant: string;
 }
 
+/** Acme runs Acme Billing and Cordon; Northwind Traders and Globex are two of its customers, each with its own people. */
 export const ACME_PEOPLE: readonly AcmePerson[] = [
-  { id: 'u-ada', email: 'ada@acme.example', name: 'Ada Brooks', title: 'Platform admin', roles: ['cordon_admin'] },
-  { id: 'u-lin', email: 'lin@acme.example', name: 'Lin Ortega', title: 'Security admin', roles: ['cordon_admin'] },
-  { id: 'u-fiona', email: 'fiona@acme.example', name: 'Fiona Park', title: 'Finance manager', roles: ['finance_manager'] },
-  { id: 'u-sam', email: 'sam@acme.example', name: 'Sam Reyes', title: 'Support', roles: ['support'] },
-  { id: 'u-vera', email: 'vera@acme.example', name: 'Vera Diaz', title: 'Sales, read only', roles: ['viewer'] },
+  { id: 'u-ada', email: 'ada@acme.example', name: 'Ada Brooks', title: 'Acme, platform admin', roles: ['cordon_admin'], tenant: 'acme' },
+  { id: 'u-lin', email: 'lin@acme.example', name: 'Lin Ortega', title: 'Acme, security admin', roles: ['cordon_admin'], tenant: 'acme' },
+  { id: 'u-fiona', email: 'fiona@northwind.example', name: 'Fiona Park', title: 'Northwind Traders, finance manager', roles: ['finance_manager'], tenant: 'northwind' },
+  { id: 'u-sam', email: 'sam@northwind.example', name: 'Sam Reyes', title: 'Northwind Traders, support', roles: ['support'], tenant: 'northwind' },
+  { id: 'u-vera', email: 'vera@northwind.example', name: 'Vera Diaz', title: 'Northwind Traders, sales (read only)', roles: ['viewer'], tenant: 'northwind' },
+  { id: 'u-kate', email: 'kate@globex.example', name: 'Kate Moreno', title: 'Globex, finance manager', roles: ['finance_manager'], tenant: 'globex' },
+  { id: 'u-kai', email: 'kai@globex.example', name: 'Kai Tanaka', title: 'Globex, support', roles: ['support'], tenant: 'globex' },
 ];
 
 export interface IdpClient {
@@ -76,7 +81,7 @@ export async function registerIdp(app: FastifyInstance, o: IdpOptions): Promise<
     new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid, typ: 'JWT' }).setIssuer(issuer).setSubject(sub).setAudience(aud).setIssuedAt(iat()).setExpirationTime(iat() + ttl).sign(privateKey);
 
   async function tokensFor(p: AcmePerson, clientId: string, nonce: string | undefined) {
-    const claims = { email: p.email, name: p.name, roles: [...p.roles], tid: 'acme' };
+    const claims = { email: p.email, name: p.name, roles: [...p.roles], tid: p.tenant };
     return {
       access_token: await sign(claims, p.id, audience, 900),
       id_token: await sign({ ...claims, ...(nonce === undefined ? {} : { nonce }) }, p.id, clientId, 900),

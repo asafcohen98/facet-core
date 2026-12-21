@@ -1,5 +1,5 @@
 // Puts a few days' worth of ordinary use into a pilot preview, so its console has something to show:
-// people at Orbitly open the invoices screen from Claude and from the company's own app, run refunds,
+// people at Northwind open the invoices screen from Claude and from the company's own app, run refunds,
 // send one for approval, and an agent tries two things the rules refuse. Everything goes through the
 // proxy with real tokens from the test IdP (code flow with PKCE), exactly as a company's apps would.
 //   IDP=http://127.0.0.1:5190 PROXY=http://127.0.0.1:4300 REDIRECT=https://<admin console>/ node scripts/pilot-seed.mjs
@@ -14,7 +14,7 @@ const REDIRECT = process.env.REDIRECT ?? 'http://127.0.0.1:5181/';
 
 const PROFILE = process.env.SEED_PROFILE === 'acme'
   ? { sam: 'sam@acme.example', fiona: 'fiona@acme.example', customer: 'NORTHWIND-12', small: 'ACM-3002', big: 'ACM-3001', direct: 'inv_a_3001' }
-  : { sam: 'sam@orbitly', fiona: 'fiona@orbitly', customer: 'ACME-114', small: 'ORB-1002', big: 'ORB-1001', direct: 'inv_o_1001' };
+  : { sam: 'sam@northwind', fiona: 'fiona@northwind', customer: 'LUMEN-114', small: 'NW-1002', big: 'NW-1001', direct: 'inv_o_1001' };
 
 /** Acme: Keycloak's password grant for the acme-agent client (a test client; people use the console's code flow). */
 async function keycloakToken(username) {

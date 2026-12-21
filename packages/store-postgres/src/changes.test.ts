@@ -36,25 +36,25 @@ async function twoInstances() {
 describe('Change bus on Postgres', () => {
   it('a role taken away on one instance moves the change version on the other', async () => {
     const { a, b, auth } = await twoInstances();
-    const token = await auth.tokenFor('sam@orbitly');
+    const token = await auth.tokenFor('sam@northwind');
     const before = await b.changeVersion(token);
     const seen: ChangeEvent[] = [];
     b.onChange((e) => seen.push(e));
-    a.notifyChange('policy', 'orbitly');
-    await vi.waitFor(() => expect(seen).toEqual([{ reason: 'policy', tenantId: 'orbitly' }]));
+    a.notifyChange('policy', 'northwind');
+    await vi.waitFor(() => expect(seen).toEqual([{ reason: 'policy', tenantId: 'northwind' }]));
     const after = await b.changeVersion(token);
     expect(after.ok && before.ok && after.version - before.version).toBe(1);
-    // Another tenant's change does not move Orbitly's version.
-    a.notifyChange('policy', 'kestrel');
+    // Another tenant's change does not move Northwind's version.
+    a.notifyChange('policy', 'globex');
     await vi.waitFor(() => expect(seen).toHaveLength(2));
     expect(await b.changeVersion(token)).toEqual(after);
   });
 
   it('a manifest edited on one instance is enforced by the other, from the stored snapshot', async () => {
     const { a, b, auth, errors } = await twoInstances();
-    const token = await auth.tokenFor('sam@orbitly');
+    const token = await auth.tokenFor('sam@northwind');
     const cardOf = async (e: Engine) => {
-      const r = await e.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+      const r = await e.render({ token, widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
       if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
       return r.payload.rows[0]!.values.card_last4;
     };
@@ -62,7 +62,7 @@ describe('Change bus on Postgres', () => {
     const next = text.replace('card_last4:    { label: Card, show: { roles: [finance_manager] }', 'card_last4:    { label: Card, show: { roles: [support, finance_manager] }');
     const seen: ChangeEvent[] = [];
     b.onChange((e) => seen.push(e));
-    await a.updateManifest(loadManifest(next), { text: next, actor: { userId: 'admin@console', roles: ['manifest_admin'] }, surface: 'test', tenants: ['orbitly'] });
+    await a.updateManifest(loadManifest(next), { text: next, actor: { userId: 'admin@console', roles: ['manifest_admin'] }, surface: 'test', tenants: ['northwind'] });
     await vi.waitFor(() => expect(seen.map((e) => e.reason)).toEqual(['manifest']));
     expect(await cardOf(b)).toBe('4242');
     expect(errors).toEqual([]);

@@ -30,7 +30,7 @@ beforeAll(async () => {
         res.end(JSON.stringify(revokedPermission && b.action === 'refunds:create' ? { allow: false, reason: 'Refunds were paused by Finance.', ruleCode: 'refunds-paused' } : { allow: granted }));
       } else {
         const b = JSON.parse(body) as { key: string; context: { tenantId: string } };
-        res.end(JSON.stringify({ value: b.context.tenantId === 'orbitly' && !(revokedFlag && b.key === 'refunds_v2') }));
+        res.end(JSON.stringify({ value: b.context.tenantId === 'northwind' && !(revokedFlag && b.key === 'refunds_v2') }));
       }
     });
   });
@@ -49,11 +49,11 @@ const setup = async () => {
   });
   const { privatePem, publicPem } = generatePem();
   const engine = createEngine({ manifest, auth, flags, backend: createMockBilling(), keys: await loadSigningKeys(privatePem, publicPem), store: createMemoryStore() });
-  const token = await mock.tokenFor('sam@orbitly');
+  const token = await mock.tokenFor('sam@northwind');
   const refundCap = async () => {
-    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    const r = await engine.render({ token, widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
     if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
-    const a = r.payload.rows.find((x) => x.values.number === 'ORB-1002')!.actions.find((x) => x.id === 'refund');
+    const a = r.payload.rows.find((x) => x.values.number === 'NW-1002')!.actions.find((x) => x.id === 'refund');
     return a?.capability;
   };
   return { engine, token, refundCap };

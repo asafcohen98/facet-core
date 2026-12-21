@@ -140,7 +140,7 @@ async function build() {
   await write(DEMO_FLAGS);
   const flags = await createOpenFeatureFlags(new FlagdProvider({ resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
   const demoBackend = Object.assign(backend, {
-    reset: async () => void (await fetch(new URL('/demo/reset', billingUrl), { method: 'POST', headers: { authorization: `Bearer ${serviceKey}`, 'x-tenant-id': 'orbitly' } })),
+    reset: async () => void (await fetch(new URL('/demo/reset', billingUrl), { method: 'POST', headers: { authorization: `Bearer ${serviceKey}`, 'x-tenant-id': 'northwind' } })),
   });
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;

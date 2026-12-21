@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPermitPolicy, type Principal } from './index';
 
-let grants: Record<string, string[]> = { 'sam@orbitly': ['invoices:read', 'refunds:create'] };
+let grants: Record<string, string[]> = { 'sam@northwind': ['invoices:read', 'refunds:create'] };
 let mode: 'ok' | 'down' = 'ok';
 let pdp: Server;
 let url: string;
@@ -32,7 +32,7 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((r) => pdp.close(() => r())));
 
-const sam: Principal = { tenantId: 'orbitly', userId: 'sam@orbitly', roles: ['support'], attributes: {} };
+const sam: Principal = { tenantId: 'northwind', userId: 'sam@northwind', roles: ['support'], attributes: {} };
 
 describe('Permit policy', () => {
   it('asks the PDP per permission in the user\'s tenant, and follows a change on the next call', async () => {
@@ -40,11 +40,11 @@ describe('Permit policy', () => {
     const permit = createPermitPolicy({ url, apiKey: 'permit_key_test' });
     expect(await permit.roles(sam)).toBeUndefined();
     expect(await permit.check(sam, 'refunds:create')).toEqual({ allow: true });
-    expect(seen.at(-1)!.body).toMatchObject({ user: { key: 'sam@orbitly' }, action: 'create', resource: { type: 'refunds', tenant: 'orbitly' } });
-    grants = { 'sam@orbitly': ['invoices:read'] };
+    expect(seen.at(-1)!.body).toMatchObject({ user: { key: 'sam@northwind' }, action: 'create', resource: { type: 'refunds', tenant: 'northwind' } });
+    grants = { 'sam@northwind': ['invoices:read'] };
     expect(await permit.check(sam, 'refunds:create')).toMatchObject({ allow: false });
-    expect(await permit.check(sam, 'invoices:read', { type: 'invoices', id: 'ORB-1001' })).toEqual({ allow: true });
-    expect(seen.at(-1)!.body.resource).toMatchObject({ key: 'ORB-1001' });
+    expect(await permit.check(sam, 'invoices:read', { type: 'invoices', id: 'NW-1001' })).toEqual({ allow: true });
+    expect(seen.at(-1)!.body.resource).toMatchObject({ key: 'NW-1001' });
   });
 
   it('denies with a wrong key, when the PDP is down, and refuses to start without a key', async () => {
