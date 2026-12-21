@@ -61,8 +61,9 @@ export async function createPostgresStore(db: Db, opts: { clock?: () => number; 
       const entry = await db.transaction(async (tx) => {
         // One writer per tenant chain at a time, across every proxy sharing this database.
         await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`cordon.audit:${event.tenantId}`]);
-        const head = (await tx.query<{ seq: string; hash: string }>('SELECT seq::text, hash FROM cordon.audit WHERE tenant_id = $1 ORDER BY seq DESC LIMIT 1', [event.tenantId])).rows[0];
-        const next = chainNext(head === undefined ? undefined : { seq: Number(head.seq), hash: head.hash }, event);
+        // Sort on the bigint column: an output column named seq (seq::text) would sort "9" after "10".
+        const head = (await tx.query<{ head_seq: string; hash: string }>('SELECT a.seq::text AS head_seq, a.hash FROM cordon.audit a WHERE a.tenant_id = $1 ORDER BY a.seq DESC LIMIT 1', [event.tenantId])).rows[0];
+        const next = chainNext(head === undefined ? undefined : { seq: Number(head.head_seq), hash: head.hash }, event);
         await tx.query('INSERT INTO cordon.audit (tenant_id, seq, hash, entry) VALUES ($1, $2, $3, $4)', [next.tenantId, next.seq, next.hash, JSON.stringify(next)]);
         return next;
       });

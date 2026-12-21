@@ -51,7 +51,7 @@ Everything defaults to the self-contained demo. A company sets these:
 
 | Area | Variables |
 |---|---|
-| Identity | `CORDON_IDENTITY_PROVIDER=oidc`, `CORDON_OIDC_JWKS_URL`, `CORDON_OIDC_ISSUER`, `CORDON_OIDC_AUDIENCE`, `CORDON_OIDC_TENANT_CLAIM`, `CORDON_OIDC_ROLES_CLAIM`, `CORDON_OIDC_FIXED_TENANT` |
+| Identity | `CORDON_IDENTITY_PROVIDER=oidc`, `CORDON_OIDC_JWKS_URL`, `CORDON_OIDC_ISSUER`, `CORDON_OIDC_AUDIENCE`, `CORDON_OIDC_TENANT_CLAIM`, `CORDON_OIDC_ROLES_CLAIM`, `CORDON_OIDC_FIXED_TENANT`, `CORDON_OIDC_USER_CLAIM` (the claim that names a person in the log, such as `email`; default `sub`) |
 | Policy | `CORDON_POLICY_PROVIDER=opa` (`CORDON_OPA_URL`, `CORDON_OPA_POLICY_PATH`) or `webhook` (`CORDON_POLICY_WEBHOOK_URL`, `CORDON_POLICY_WEBHOOK_SECRET`) |
 | Flags | `CORDON_FLAG_PROVIDER=openfeature` (flagd: `FLAGD_HOST`, `FLAGD_PORT`, or `CORDON_FLAGD_FILE`) or `http` (`CORDON_FLAGS_HTTP_URL`, `CORDON_FLAGS_HTTP_TOKEN` or `CORDON_FLAGS_HTTP_HMAC_SECRET`) |
 | Timing | `CORDON_PROVIDER_TIMEOUT_MS` (default 150), `CORDON_RENDER_CACHE_TTL_MS` (default 15000; the Action Gate never uses the cache) |
@@ -99,7 +99,13 @@ own CI before a manifest change ships.
 
 ## Admin console and sign-in
 
-Build the console image with your IdP and it becomes the admin console only (no demo harness):
+One console image serves any company: it reads its settings when the container starts, from
+`CORDON_PROXY_URL`, `CORDON_OIDC_ISSUER`, `CORDON_OIDC_CLIENT_ID` and, if needed, `CORDON_OIDC_SCOPE` and
+`CORDON_OIDC_TOKEN`. They are written to `/cordon-config.json`, which holds addresses and the public client
+id only. With an issuer set, the console is the admin console (no demo harness). The pilot kit in
+[pilot-install.md](pilot-install.md) sets them for you.
+
+You can also bake them into the image at build time:
 
 ```bash
 docker build --target console -t ghcr.io/your-org/cordon-console:0.1.0 \

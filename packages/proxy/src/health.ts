@@ -45,7 +45,10 @@ export function healthChecks(o: HealthChecksOptions): HealthCheck[] {
       async check() {
         const all = await o.store.store.listAudit('_cordon');
         const v = verifyChain(all, '_cordon');
-        return v.ok ? { status: 'ok', detail: `Readable; the rules history (${String(v.count)} entries) verifies.` } : { status: 'down', detail: `The rules history no longer verifies at entry ${String(v.brokenAt)}.` };
+        if (!v.ok) return { status: 'down', detail: `The rules history no longer verifies at entry ${String(v.brokenAt)}.` };
+        return o.store.kind === 'In memory'
+          ? { status: 'warn', detail: 'Kept in memory, so the log is lost when Cordon restarts. Set FACET_STORE=postgres for a pilot.' }
+          : { status: 'ok', detail: `Readable; the rules history (${String(v.count)} entries) verifies.` };
       },
     },
     {

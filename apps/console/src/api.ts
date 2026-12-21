@@ -2,7 +2,11 @@
 // local-only /demo/* routes that stand in for the company's IdP, policy engine and flag service.
 import type { ActionOutcome, UiPayload } from '@facet/contract';
 
-export const PROXY = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
+/** The proxy's address: from the runtime config the console image serves (cordon-config.json), else the build. */
+export let PROXY: string = import.meta.env.VITE_FACET_PROXY_URL ?? 'http://127.0.0.1:4000';
+export function setProxyUrl(url: string): void {
+  PROXY = url;
+}
 export const MCP_HOST = import.meta.env.VITE_FACET_MCP_HOST_URL ?? 'http://127.0.0.1:5177';
 export const DESK = import.meta.env.VITE_FACET_DESK_URL ?? 'http://127.0.0.1:5179';
 
@@ -78,7 +82,7 @@ export interface PilotOverview {
   latency?: { count: number; p50: number; p95: number };
   verify: Verify;
 }
-export interface Health { components: { id: string; name: string; kind: string; status: 'ok' | 'down'; detail: string }[]; checkedAt: string }
+export interface Health { components: { id: string; name: string; kind: string; status: 'ok' | 'warn' | 'down'; detail: string }[]; checkedAt: string }
 export interface PolicyView {
   manifestHash?: string;
   roles: string[];

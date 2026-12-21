@@ -1,0 +1,53 @@
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "credits_panel": {
+      "state": "ENABLED",
+      "variants": {
+        "on": true,
+        "off": false
+      },
+      "defaultVariant": "off",
+      "targeting": {
+        "if": [
+          {
+            "in": [
+              {
+                "var": "tenantId"
+              },
+              [
+                "acme"
+              ]
+            ]
+          },
+          "on",
+          "off"
+        ]
+      }
+    },
+    "refunds_v2": {
+      "state": "ENABLED",
+      "variants": {
+        "on": true,
+        "off": false
+      },
+      "defaultVariant": "off",
+      "targeting": {
+        "if": [
+          {
+            "in": [
+              {
+                "var": "tenantId"
+              },
+              [
+                "acme"
+              ]
+            ]
+          },
+          "on",
+          "off"
+        ]
+      }
+    }
+  }
+}

@@ -63,6 +63,17 @@ export function seedBilling(): Record<string, TenantBook> {
       credits: { 'ACME-114': 300, 'GLOBEX-07': 0 },
       grants: [],
     },
+    // Acme Corp: the reference install (deploy/acme), billing its own customers.
+    acme: {
+      invoices: [
+        inv('inv_a_3001', 'ACM-3001', 'NORTHWIND-12', 'ap@northwind.example', '6011', 2400, '2026-11-15', 'Enterprise renewal, three-year term.'),
+        inv('inv_a_3002', 'ACM-3002', 'NORTHWIND-12', 'ap@northwind.example', '6011', 180, '2026-12-02', 'Extra seats for the support team.'),
+        inv('inv_a_3003', 'ACM-3003', 'NORTHWIND-12', 'ap@northwind.example', '6011', 640, '2026-12-09', 'Onboarding package; disputed once.'),
+      ],
+      refunds: [],
+      credits: { 'NORTHWIND-12': 120 },
+      grants: [],
+    },
     kestrel: {
       invoices: [
         inv('inv_k_2001', 'KES-2001', 'ACME-114', 'ops@acme-corp.example', '5100', 740, '2026-11-20', 'Pilot converted to paid.'),

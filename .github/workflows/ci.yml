@@ -91,6 +91,48 @@ jobs:
           docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" template t /charts/cordon --set signingKey.alsoAccept[0]=old.pub.pem --set broker.enabled=true > rendered.yaml
           grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml && grep -q 'fsGroup: 1000' rendered.yaml && grep -q 'cordon-broker:' rendered.yaml
 
+  # ---------- the Acme reference install: real Keycloak, OPA, flagd file, Postgres and Acme's billing API ----------
+  acme-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { working-directory: deploy/acme } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Settings for this run (throwaway values)
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=ci-$(openssl rand -hex 8)"
+            echo "KEYCLOAK_ADMIN_PASSWORD=ci-$(openssl rand -hex 8)"
+            echo "ACME_DEMO_PASSWORD=ci-$(openssl rand -hex 8)"
+            echo "ACME_BILLING_KEY=ci-$(openssl rand -hex 16)"
+          } > .env
+      - name: Compose files are valid (the pilot kit and Acme)
+        run: |
+          docker compose config -q
+          cp ../pilot/.env.example ../pilot/.env && POSTGRES_PASSWORD=ci docker compose -f ../pilot/compose.yaml config -q && rm ../pilot/.env
+      - name: Acme comes up
+        run: docker compose up -d --build --wait --wait-timeout 600
+      - name: Pre-flight check passes against Acme's real systems
+        run: docker compose run --rm check
+      - name: Acme's people and agents use it, through Keycloak tokens
+        run: |
+          out="$(docker compose run --rm traffic)"; echo "$out"
+          echo "$out" | grep -q 'refund \$20: executed'
+          echo "$out" | grep -q 'refund \$740: pending_approval'
+          echo "$out" | grep -q 'agent raises an amount: blocked'
+      - name: An Acme admin signed in through Keycloak sees it in the pilot overview
+        run: |
+          set -a; . ./.env; set +a
+          token="$(curl -fsS http://localhost:8180/realms/acme/protocol/openid-connect/token -d grant_type=password -d client_id=acme-agent -d username=ada@acme.example --data-urlencode "password=$ACME_DEMO_PASSWORD" -d scope=openid | jq -r .access_token)"
+          curl -fsS -H "authorization: Bearer $token" http://localhost:4000/v1/admin/overview | tee overview.json
+          jq -e '.totals.screens >= 6 and .totals.actionsRun >= 1 and .totals.blocked >= 1' overview.json
+          curl -fsS -H "authorization: Bearer $token" http://localhost:4000/v1/admin/health | jq -e '[.components[] | select(.status == "down")] | length == 0'
+          curl -fsS http://localhost:8080/cordon-config.json | jq -e '.oidcIssuer == "http://localhost:8180/realms/acme"'
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 80
+
   semgrep:
     runs-on: ubuntu-latest
     timeout-minutes: 10

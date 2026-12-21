@@ -1,0 +1,93 @@
+# Cordon for a pilot, on one machine: Postgres, the proxy and the console. Your IdP, policy engine, flag
+# service and backend stay where they are; .env says where to find them.
+#
+#   cp .env.example .env            # fill it in (docs/pilot-install.md walks through each line)
+#   cp your-manifest.yaml config/manifest.yaml
+#   docker compose run --rm check   # tests every setting and connection before anything starts
+#   docker compose up -d            # console on :8080, proxy on :4000
+#
+# Add the MCP server (Claude, Copilot) with: docker compose --profile mcp up -d
+name: cordon
+
+x-image: &image
+  context: ../..
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cordon
+      POSTGRES_USER: cordon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [cordon-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cordon -d cordon"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  proxy:
+    image: ${CORDON_REGISTRY:-cordon}/cordon-proxy:${CORDON_VERSION:-local}
+    build: { <<: *image, target: proxy }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FACET_STORE: postgres
+      DATABASE_URL: postgres://cordon:${POSTGRES_PASSWORD}@postgres:5432/cordon
+      FACET_MANIFEST: /config/manifest.yaml
+      FACET_DEMO: "0"
+    volumes:
+      - ./config:/config:ro
+      # The signing key is created here on first start; keep the volume so restarts keep the same key.
+      - cordon-keys:/app/.facet
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["${CORDON_PROXY_PORT:-4000}:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  console:
+    image: ${CORDON_REGISTRY:-cordon}/cordon-console:${CORDON_VERSION:-local}
+    build: { <<: *image, target: console }
+    restart: unless-stopped
+    environment:
+      CORDON_PROXY_URL: ${CORDON_PUBLIC_PROXY_URL:?set CORDON_PUBLIC_PROXY_URL in .env}
+      CORDON_OIDC_ISSUER: ${CORDON_OIDC_ISSUER:?set CORDON_OIDC_ISSUER in .env}
+      CORDON_OIDC_CLIENT_ID: ${CORDON_CONSOLE_CLIENT_ID:?set CORDON_CONSOLE_CLIENT_ID in .env}
+      CORDON_OIDC_SCOPE: ${CORDON_CONSOLE_SCOPE:-}
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx]
+    ports: ["${CORDON_CONSOLE_PORT:-8080}:8080"]
+
+  mcp:
+    profiles: [mcp]
+    image: ${CORDON_REGISTRY:-cordon}/cordon-mcp:${CORDON_VERSION:-local}
+    build: { <<: *image, target: mcp }
+    restart: unless-stopped
+    environment:
+      FACET_PROXY_URL: http://proxy:4000
+      FACET_MCP_ALLOWED_ORIGINS: ${CORDON_MCP_ALLOWED_ORIGINS:-}
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["${CORDON_MCP_PORT:-4100}:4100"]
+    depends_on: [proxy]
+
+  # The pre-flight check: `docker compose run --rm check`. Same image and settings as the proxy.
+  check:
+    profiles: [check]
+    image: ${CORDON_REGISTRY:-cordon}/cordon-proxy:${CORDON_VERSION:-local}
+    build: { <<: *image, target: proxy }
+    env_file: .env
+    environment:
+      FACET_STORE: postgres
+      DATABASE_URL: postgres://cordon:${POSTGRES_PASSWORD}@postgres:5432/cordon
+      FACET_MANIFEST: /config/manifest.yaml
+    volumes: [./config:/config:ro]
+    command: ["/app/packages/proxy/node_modules/.bin/tsx", "/app/packages/proxy/src/preflight-main.ts"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  cordon-db:
+  cordon-keys:

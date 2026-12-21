@@ -5,7 +5,7 @@
 // through the proxy's /v1/admin routes with the admin's own token; nothing here is demo-only.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, CircleDashed, Download, FileCog, FileText, GitPullRequestArrow, History, Inbox, LayoutDashboard, LogOut, Plug, Printer,
+  CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, Inbox, LayoutDashboard, LogOut, Plug, Printer,
   RefreshCw, ScrollText, ShieldAlert, ShieldCheck, Users, XCircle,
 } from 'lucide-react';
 import {
@@ -22,9 +22,10 @@ const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso)
 /** The p95 Cordon may add to a screen for the pilot to pass. */
 const LATENCY_TARGET_MS = 50;
 
-type PageId = 'overview' | 'approvals' | 'activity' | 'access' | 'rules' | 'integrations' | 'report';
+type PageId = 'setup' | 'overview' | 'approvals' | 'activity' | 'access' | 'rules' | 'integrations' | 'report';
 const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readAudit },
+  { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readAudit },
   { id: 'approvals', label: 'Approvals', icon: Inbox, allowed: () => true },
   { id: 'activity', label: 'Activity log', icon: ScrollText, allowed: (me) => me.can.readAudit },
   { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
@@ -77,7 +78,8 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
   );
   const body = (
     <div className="grid min-w-0 content-start gap-5" data-testid="admin-console">
-      {page === 'overview' && <OverviewPage tenant={tenant} token={token} onGo={setPage} />}
+      {page === 'overview' && <OverviewPage me={me} tenant={tenant} token={token} onGo={setPage} />}
+      {page === 'setup' && <SetupPage me={me} tenant={tenant} token={token} onGo={setPage} />}
       {page === 'approvals' && <ApprovalsPage token={token} />}
       {page === 'activity' && (
         <>
@@ -192,11 +194,13 @@ function Criterion({ met }: { met: boolean | undefined }) {
   return met ? <CheckCircle2 className="text-allow size-4 shrink-0" aria-label="met" /> : <XCircle className="text-approval size-4 shrink-0" aria-label="not met yet" />;
 }
 
-function OverviewPage({ tenant, token, onGo }: { tenant: string; token: () => Promise<string>; onGo: (p: PageId) => void }) {
+function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; token: () => Promise<string>; onGo: (p: PageId) => void }) {
   const o = useRead(token, `overview:${tenant}`, (t) => adminApi.overview(t, tenant));
   const h = useRead(token, 'health', (t) => adminApi.health(t));
   const p = useRead(token, 'policy', (t) => adminApi.policy(t));
   const v = o.value;
+  const steps = setupSteps(me, h.value, v);
+  const left = steps.filter((s) => s.state !== 'done').length;
   const list = criteria(v, h.value, p.value);
   const tiles = [
     { label: 'Screens served', value: v?.totals.screens },
@@ -212,6 +216,15 @@ function OverviewPage({ tenant, token, onGo }: { tenant: string; token: () => Pr
         action={<Button variant="outline" size="sm" onClick={() => { void o.load(); void h.load(); }}><RefreshCw /> Refresh</Button>}
       />
       {o.error !== undefined && <p className="text-deny text-sm">{o.error}</p>}
+      {h.value !== undefined && v !== undefined && left > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4" data-testid="pov-setup-banner">
+          <div className="grid gap-1">
+            <div className="font-medium">Setup: {steps.length - left} of {steps.length} steps done</div>
+            <div className="text-muted-foreground text-sm">Next: {steps.find((s) => s.state !== 'done')?.label}.</div>
+          </div>
+          <Button size="sm" onClick={() => onGo('setup')}>Finish setup</Button>
+        </div>
+      )}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-lg border p-4">
@@ -267,6 +280,79 @@ function OverviewPage({ tenant, token, onGo }: { tenant: string; token: () => Pr
         </div>
       </div>
     </div>
+  );
+}
+
+interface SetupStep { id: string; label: string; state: 'done' | 'attention' | 'todo'; detail: string; fix?: string }
+
+/** Where a pilot install stands: sign-in, admin roles, each integration, then real use. */
+function setupSteps(me: AdminMe, h: Health | undefined, o: PilotOverview | undefined): SetupStep[] {
+  const fixes: Record<string, string> = {
+    identity: 'Set CORDON_OIDC_ISSUER, CORDON_OIDC_JWKS_URL and CORDON_OIDC_AUDIENCE from your IdP.',
+    policy: 'Set CORDON_POLICY_PROVIDER=opa (CORDON_OPA_URL) or webhook (CORDON_POLICY_WEBHOOK_URL).',
+    flags: 'Set CORDON_FLAG_PROVIDER and its address (CORDON_FLAGS_HTTP_URL, or a flagd file or service).',
+    backend: 'Set CORDON_BACKEND_URL and CORDON_BACKEND_OPENAPI so Cordon can reach your API.',
+    audit: 'Set FACET_STORE=postgres and DATABASE_URL, so the log survives a restart.',
+    keys: 'Mount a signing key pair and set CORDON_SIGNING_KEY, or keep /app/.facet on a volume.',
+  };
+  const admins = me.can.propose || me.can.approve;
+  const steps: SetupStep[] = [
+    { id: 'signin', label: 'Admins sign in with the company account', state: 'done', detail: `You are signed in with your company account.` },
+    { id: 'roles', label: 'Admin rights come from your roles', state: admins ? 'done' : 'attention',
+      detail: admins ? 'Your roles let you change the rules.' : 'Your roles let you read the log, but nobody you can see may change the rules yet.',
+      fix: 'Give one admin cordon:manifest.propose and another cordon:manifest.approve in your policy engine or IdP role map.' },
+    ...(h?.components ?? []).map((c): SetupStep => ({
+      id: c.id, label: `${c.name} connected`, state: c.status === 'ok' ? 'done' : c.status === 'warn' ? 'attention' : 'todo', detail: `${c.kind}. ${c.detail}`,
+      ...(fixes[c.id] === undefined ? {} : { fix: fixes[c.id] }),
+    })),
+    { id: 'first-screen', label: 'An employee opens a screen through Cordon', state: (o?.totals.screens ?? 0) > 0 ? 'done' : 'todo',
+      detail: (o?.totals.screens ?? 0) > 0 ? `${String(o?.totals.screens ?? 0)} screens served so far.` : 'Nothing served yet.',
+      fix: 'Add Cordon\'s MCP address as a connector in Claude, or embed a screen in your app with the SDK (docs/pilot-install.md).' },
+    { id: 'first-action', label: 'An action goes through the Action Gate', state: (o?.totals.actionsRun ?? 0) + (o?.totals.blocked ?? 0) > 0 ? 'done' : 'todo',
+      detail: (o?.totals.actionsRun ?? 0) + (o?.totals.blocked ?? 0) > 0 ? `${String(o?.totals.actionsRun ?? 0)} run, ${String(o?.totals.blocked ?? 0)} stopped.` : 'No action yet.',
+      fix: 'Have an employee use an action on a screen, such as a refund.' },
+  ];
+  return steps;
+}
+
+function SetupPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; token: () => Promise<string>; onGo: (p: PageId) => void }) {
+  const o = useRead(token, `overview:${tenant}`, (t) => adminApi.overview(t, tenant));
+  const h = useRead(token, 'health', (t) => adminApi.health(t));
+  const steps = setupSteps(me, h.value, o.value);
+  const done = steps.filter((s) => s.state === 'done').length;
+  return (
+    <>
+      <PageHeader
+        title="Setup"
+        description="Where this install stands. Each step is checked against the running system; fix the ones that are open, then check again."
+        action={<Button variant="outline" size="sm" onClick={() => { void h.load(); void o.load(); }} data-testid="pov-setup-refresh"><RefreshCw /> Check again</Button>}
+      />
+      <div className="grid gap-2" data-testid="pov-setup">
+        <div className="text-sm"><span className="font-medium" data-testid="pov-setup-progress">{done} of {steps.length} steps done</span></div>
+        <div className="bg-muted h-1.5 overflow-hidden rounded-full" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
+          <div className="bg-allow h-full" style={{ width: `${String(Math.round((done / Math.max(1, steps.length)) * 100))}%` }} />
+        </div>
+      </div>
+      <ol className="grid gap-3">
+        {steps.map((s, i) => (
+          <li key={s.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3 rounded-lg border p-4" data-testid={`pov-step-${s.id}`}>
+            <span className={cn('flex size-7 items-center justify-center rounded-full border text-xs tabular-nums', s.state === 'done' && 'border-allow text-allow', s.state === 'attention' && 'border-approval text-approval')}>
+              {s.state === 'done' ? <CheckCircle2 className="size-4" aria-label="done" /> : i + 1}
+            </span>
+            <div className="grid gap-1 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{s.label}</span>
+                {s.state === 'attention' && <Badge variant="approval">needs attention</Badge>}
+                {s.state === 'todo' && <Badge variant="mono">to do</Badge>}
+              </div>
+              <div className="text-muted-foreground">{s.detail}</div>
+              {s.state !== 'done' && s.fix !== undefined && <div><span className="font-medium">How: </span>{s.fix}</div>}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="text-muted-foreground text-sm">Before starting Cordon, the same checks run from the command line: <code>docker compose run --rm check</code>. <Button variant="link" className="h-auto p-0" onClick={() => onGo('integrations')}>See each integration</Button></p>
+    </>
   );
 }
 
@@ -397,7 +483,7 @@ function IntegrationsPage({ token }: { token: () => Promise<string> }) {
           <Card key={c.id} data-testid={`pov-health-${c.id}`}>
             <CardHeader className="flex flex-row items-start justify-between gap-3">
               <div className="grid gap-1"><CardTitle>{c.name}</CardTitle><CardDescription>{c.kind}</CardDescription></div>
-              <Badge variant={c.status === 'ok' ? 'allow' : 'deny'}>{c.status === 'ok' ? 'answering' : 'not answering'}</Badge>
+              <Badge variant={c.status === 'ok' ? 'allow' : c.status === 'warn' ? 'approval' : 'deny'}>{c.status === 'ok' ? 'answering' : c.status === 'warn' ? 'needs attention' : 'not answering'}</Badge>
             </CardHeader>
             <CardContent className="text-muted-foreground text-sm">{c.detail}</CardContent>
           </Card>
@@ -458,7 +544,7 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
         {h.value !== undefined && (
           <section className="grid gap-2">
             <h3 className="font-medium">Connected to</h3>
-            <ul className="grid gap-1 text-sm">{h.value.components.map((c) => <li key={c.id}>{c.name}: {c.kind} <span className="text-muted-foreground">({c.status === 'ok' ? 'answering' : 'not answering'})</span></li>)}</ul>
+            <ul className="grid gap-1 text-sm">{h.value.components.map((c) => <li key={c.id}>{c.name}: {c.kind} <span className="text-muted-foreground">({c.status === 'down' ? 'not answering' : 'answering'})</span></li>)}</ul>
           </section>
         )}
         {v !== undefined && (

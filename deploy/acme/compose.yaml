@@ -1,0 +1,136 @@
+# Acme Corp, a fictional company, running Cordon the way a pilot customer would: a real IdP (Keycloak),
+# a real policy engine (Open Policy Agent), OpenFeature flags (flagd file), Postgres for the activity log,
+# and Acme's own billing API. Nothing here is a Cordon mock: the proxy runs in company mode.
+#
+#   cd deploy/acme && cp .env.example .env
+#   docker compose up -d --build                # Keycloak on :8180, console on :8080, proxy on :4000
+#   docker compose run --rm check               # the same pre-flight check a customer runs
+#   docker compose run --rm traffic             # a few days of ordinary use by Acme's people and agents
+#
+# Then open http://localhost:8080 and sign in as fiona@acme.example (finance manager) or ada@acme.example
+# (Cordon admin), with the password in .env.
+name: cordon-acme
+
+x-build: &build
+  context: ../..
+
+x-proxy-env: &proxy-env
+  FACET_DEMO: "0"
+  FACET_STORE: postgres
+  DATABASE_URL: postgres://cordon:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/cordon
+  FACET_MANIFEST: /config/manifest.yaml
+  FACET_OPENAPI: /config/openapi.yaml
+  CORDON_BACKEND_OPENAPI: /config/openapi.yaml
+  FACET_TENANTS: acme
+  FACET_ALLOWED_ORIGINS: ${ACME_CONSOLE_URL:-http://localhost:8080}
+  # Sign-in: Acme's Keycloak. Tokens name the issuer by its public address; Cordon reads keys inside the network.
+  CORDON_IDENTITY_PROVIDER: oidc
+  CORDON_OIDC_ISSUER: ${ACME_KEYCLOAK_URL:-http://localhost:8180}/realms/acme
+  CORDON_OIDC_JWKS_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/certs
+  CORDON_OIDC_AUDIENCE: cordon
+  CORDON_OIDC_FIXED_TENANT: acme
+  CORDON_OIDC_USER_CLAIM: email
+  # Policy: Acme's OPA.
+  CORDON_POLICY_PROVIDER: opa
+  CORDON_OPA_URL: http://opa:8181
+  # Flags: OpenFeature, from Acme's flagd file.
+  CORDON_FLAG_PROVIDER: openfeature
+  CORDON_FLAGD_FILE: /config/flags.json
+  # Backend: Acme's billing API.
+  CORDON_BACKEND_URL: http://billing:4200
+  CORDON_BACKEND_AUTH: service-key
+  CORDON_BACKEND_SERVICE_KEY: ${ACME_BILLING_KEY:?set it in .env}
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment: { POSTGRES_DB: cordon, POSTGRES_USER: cordon, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set it in .env}" }
+    volumes: [acme-db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U cordon -d cordon"], interval: 5s, timeout: 3s, retries: 20 }
+
+  keycloak:
+    image: keycloak/keycloak:26.0.7
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set it in .env}
+      KC_HOSTNAME: ${ACME_KEYCLOAK_URL:-http://localhost:8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      ACME_DEMO_PASSWORD: ${ACME_DEMO_PASSWORD:?set it in .env}
+      ACME_CONSOLE_URL: ${ACME_CONSOLE_URL:-http://localhost:8080}
+    volumes: [./keycloak/acme-realm.json:/opt/keycloak/data/import/acme-realm.json:ro]
+    ports: ["8180:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  opa:
+    image: openpolicyagent/opa:1.0.0
+    command: ["run", "--server", "--addr", ":8181", "/policy"]
+    volumes: [./opa:/policy:ro]
+
+  billing:
+    build: { <<: *build, target: billing }
+    environment: { BILLING_SERVICE_KEY: "${ACME_BILLING_KEY:?set it in .env}" }
+
+  proxy:
+    build: { <<: *build, target: proxy }
+    environment: *proxy-env
+    volumes:
+      - ../../config/manifest.billing.yaml:/config/manifest.yaml:ro
+      - ../../apps/billing-api/openapi.yaml:/config/openapi.yaml:ro
+      - ./config/flags.json:/config/flags.json:ro
+      - acme-keys:/app/.facet
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+      opa: { condition: service_started }
+      billing: { condition: service_started }
+
+  console:
+    build: { <<: *build, target: console }
+    environment:
+      CORDON_PROXY_URL: ${ACME_PROXY_URL:-http://localhost:4000}
+      CORDON_OIDC_ISSUER: ${ACME_KEYCLOAK_URL:-http://localhost:8180}/realms/acme
+      CORDON_OIDC_CLIENT_ID: cordon-console
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx]
+    ports: ["8080:8080"]
+
+  check:
+    profiles: [tools]
+    build: { <<: *build, target: proxy }
+    environment: *proxy-env
+    volumes:
+      - ../../config/manifest.billing.yaml:/config/manifest.yaml:ro
+      - ../../apps/billing-api/openapi.yaml:/config/openapi.yaml:ro
+      - ./config/flags.json:/config/flags.json:ro
+    command: ["/app/packages/proxy/node_modules/.bin/tsx", "/app/packages/proxy/src/preflight-main.ts"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+
+  # Ordinary use by Acme's people and their agents, through the proxy with real Keycloak tokens.
+  traffic:
+    profiles: [tools]
+    image: node:22-alpine
+    working_dir: /scripts
+    volumes: [../../scripts:/scripts:ro]
+    environment:
+      SEED_PROFILE: acme
+      TOKEN_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/token
+      TOKEN_CLIENT_ID: acme-agent
+      TOKEN_PASSWORD: ${ACME_DEMO_PASSWORD:?set it in .env}
+      PROXY: http://proxy:4000
+    command: ["node", "pilot-seed.mjs"]
+    depends_on: [proxy]
+
+volumes:
+  acme-db:
+  acme-keys:

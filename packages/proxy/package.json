@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "check": "tsx src/preflight-main.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

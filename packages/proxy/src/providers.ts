@@ -78,6 +78,7 @@ export async function providersFromEnv(env: Env, deps: ProviderDeps = {}): Promi
       ...optional(env, 'CORDON_OIDC_TENANT_CLAIM', 'tenantClaim'),
       ...optional(env, 'CORDON_OIDC_ROLES_CLAIM', 'rolesClaim'),
       ...optional(env, 'CORDON_OIDC_EMAIL_CLAIM', 'emailClaim'),
+      ...optional(env, 'CORDON_OIDC_USER_CLAIM', 'userClaim'),
       ...optional(env, 'CORDON_OIDC_FIXED_TENANT', 'fixedTenant'),
       claims: (opt(env, 'CORDON_OIDC_CLAIMS') ?? '').split(',').map((c) => c.trim()).filter(Boolean),
     });

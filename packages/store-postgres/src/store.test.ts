@@ -36,6 +36,13 @@ describe('Postgres store', () => {
     expect(verifyChain(await store.listAudit('kestrel'), 'kestrel')).toMatchObject({ ok: true, count: 10 });
   });
 
+  it('keeps counting past the tenth entry (the head is found by number, not as text)', async () => {
+    for (let i = 0; i < 25; i++) await store.appendAudit(event('orbitly', i));
+    const log = await store.listAudit('orbitly');
+    expect(log.map((e) => e.seq)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
+    expect(verifyChain(log, 'orbitly')).toMatchObject({ ok: true, count: 25 });
+  });
+
   it('refuses to update or delete an audit row, and a row edited behind its back no longer verifies', async () => {
     for (let i = 0; i < 3; i++) await store.appendAudit(event('orbitly', i));
     await expect(pg.query(`UPDATE cordon.audit SET entry = jsonb_set(entry, '{outcome}', '"blocked"') WHERE seq = 2`)).rejects.toThrow(/append-only/);

@@ -24,6 +24,8 @@ export interface OidcIdentityOptions {
   readonly rolesClaim?: string;
   /** Claim with the email. Default `email`. */
   readonly emailClaim?: string;
+  /** Claim that names the person in the log and in approvals. Default `sub` (some IdPs make it a UUID; `email` or `preferred_username` reads better). */
+  readonly userClaim?: string;
   /** Claims copied for manifest conditions and policy. */
   readonly claims?: readonly string[];
   /** Every user belongs to this tenant (a single-company deployment). */
@@ -60,7 +62,8 @@ export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
         const v = readClaim(payload, name);
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') claims[name] = String(v);
       }
-      const id: VerifiedIdentity = { sub: String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims, ...(typeof email === 'string' ? { email } : {}) };
+      const named = o.userClaim === undefined ? undefined : readClaim(payload, o.userClaim);
+      const id: VerifiedIdentity = { sub: typeof named === 'string' && named !== '' ? named : String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims, ...(typeof email === 'string' ? { email } : {}) };
       return id;
     },
   };

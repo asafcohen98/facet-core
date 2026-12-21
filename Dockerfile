@@ -53,6 +53,19 @@ EXPOSE 4400
 HEALTHCHECK --interval=15s --timeout=3s CMD node -e "fetch('http://127.0.0.1:4400/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["/app/packages/oauth-broker/node_modules/.bin/tsx", "/app/packages/oauth-broker/src/main.ts"]
 
+# ---------- a stand-in company backend (the reference installs' billing API) ----------
+FROM base AS billing-build
+RUN pnpm install --frozen-lockfile --filter "@facet-app/billing-api..."
+
+FROM node:22-bookworm-slim AS billing
+ENV NODE_ENV=production BILLING_HOST=0.0.0.0 BILLING_PORT=4200
+WORKDIR /app
+COPY --from=billing-build --chown=root:root /app /app
+USER node
+EXPOSE 4200
+HEALTHCHECK --interval=15s --timeout=3s CMD node -e "fetch('http://127.0.0.1:4200/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["/app/apps/billing-api/node_modules/.bin/tsx", "/app/apps/billing-api/src/main.ts"]
+
 # ---------- the console (static files) ----------
 FROM base AS console-build
 ARG VITE_FACET_PROXY_URL
@@ -69,4 +82,8 @@ RUN pnpm install --frozen-lockfile --filter "@facet-app/console..." && pnpm --fi
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS console
 COPY --from=console-build /app/apps/console/dist /usr/share/nginx/html
+# Settings at start-up from the environment (CORDON_PROXY_URL, CORDON_OIDC_*), so one image serves any company.
+COPY deploy/console/default.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=755 deploy/console/40-cordon-config.sh /docker-entrypoint.d/40-cordon-config.sh
 EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1

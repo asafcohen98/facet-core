@@ -1,0 +1,190 @@
+// The pre-flight check a company runs before starting Cordon (and again whenever something changes):
+// it reads the same settings the proxy reads, says what is missing in words, and tests each connection.
+//   docker compose run --rm check     (or: pnpm --filter @facet/proxy check)
+// It never prints a secret, a token or a response body.
+import { existsSync, readFileSync } from 'node:fs';
+import { checkManifest, loadManifest, manifestOps, type Manifest } from '@facet/manifest';
+import { signingKeysFromFile } from '@facet/engine';
+import { parse as parseYaml } from 'yaml';
+import { backendFromEnv, storeKindFromEnv } from './config';
+import { probe } from './health';
+import { allDemo, providerKindsFromEnv } from './providers';
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+export interface PreflightResult {
+  readonly id: string;
+  readonly name: string;
+  readonly status: 'ok' | 'warn' | 'fail';
+  readonly detail: string;
+  /** What to change, when the status is not ok. */
+  readonly fix?: string;
+}
+
+export interface PreflightDeps {
+  readonly fetchImpl?: typeof fetch;
+  readonly readFile?: (path: string) => string;
+  readonly exists?: (path: string) => boolean;
+  /** Runs `SELECT 1` against DATABASE_URL. */
+  readonly pingDatabase?: (url: string) => Promise<void>;
+}
+
+const set = (env: Env, k: string) => (env[k] ?? '').trim() !== '';
+const missing = (env: Env, keys: readonly string[]) => keys.filter((k) => !set(env, k));
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
+
+export async function preflight(env: Env, deps: PreflightDeps = {}): Promise<PreflightResult[]> {
+  const readFile = deps.readFile ?? ((p: string) => readFileSync(p, 'utf8'));
+  const exists = deps.exists ?? existsSync;
+  const out: PreflightResult[] = [];
+  const add = (r: PreflightResult) => out.push(r);
+
+  // ---------- mode ----------
+  let kinds: ReturnType<typeof providerKindsFromEnv> | undefined;
+  try {
+    kinds = providerKindsFromEnv(env);
+    if (allDemo(kinds) && env.FACET_AUTH !== 'oidc') {
+      add({ id: 'mode', name: 'Company mode', status: 'fail', detail: 'Cordon would start as the self-contained demo, with made-up people and flags.', fix: 'Set CORDON_IDENTITY_PROVIDER=oidc, and CORDON_POLICY_PROVIDER and CORDON_FLAG_PROVIDER to your own services.' });
+    } else {
+      add({ id: 'mode', name: 'Company mode', status: 'ok', detail: `Sign-in ${kinds.identity}, policy ${kinds.policy}, flags ${kinds.flags}.` });
+    }
+  } catch (e) {
+    add({ id: 'mode', name: 'Company mode', status: 'fail', detail: message(e), fix: 'Use one of the values the message lists.' });
+  }
+
+  // ---------- manifest ----------
+  const manifestPath = env.FACET_MANIFEST ?? '';
+  let manifest: Manifest | undefined;
+  if (manifestPath === '') {
+    add({ id: 'manifest', name: 'Rules (manifest)', status: 'fail', detail: 'No manifest file is set.', fix: 'Set FACET_MANIFEST to your manifest file. config/manifest.billing.yaml shows the format.' });
+  } else {
+    try {
+      manifest = loadManifest(readFile(manifestPath));
+      const actions = Object.values(manifest.widgets).reduce((n, w) => n + Object.keys(w.actions).length, 0);
+      add({ id: 'manifest', name: 'Rules (manifest)', status: 'ok', detail: `${String(Object.keys(manifest.widgets).length)} screens and ${String(actions)} actions.` });
+    } catch (e) {
+      add({ id: 'manifest', name: 'Rules (manifest)', status: 'fail', detail: message(e), fix: `Fix ${manifestPath}; the message names the field.` });
+    }
+  }
+
+  // ---------- sign-in ----------
+  if (kinds?.identity === 'oidc') {
+    const need = missing(env, ['CORDON_OIDC_ISSUER', 'CORDON_OIDC_JWKS_URL', 'CORDON_OIDC_AUDIENCE']);
+    if (need.length > 0) add({ id: 'identity', name: 'Sign-in provider', status: 'fail', detail: `Missing ${need.join(', ')}.`, fix: 'Copy them from your IdP: its issuer URL, its JWKS URL and the audience it puts in tokens for Cordon.' });
+    else add(await jwks(env.CORDON_OIDC_JWKS_URL ?? '', deps.fetchImpl));
+    if (!set(env, 'CORDON_OIDC_FIXED_TENANT') && !set(env, 'CORDON_OIDC_TENANT_CLAIM')) {
+      add({ id: 'tenant', name: 'Company in the token', status: 'warn', detail: 'Cordon reads the company from the token\'s tid claim.', fix: 'For one company, set CORDON_OIDC_FIXED_TENANT; otherwise set CORDON_OIDC_TENANT_CLAIM to the claim that names it.' });
+    }
+  }
+
+  // ---------- policy ----------
+  if (kinds?.policy === 'opa' || kinds?.policy === 'webhook') {
+    const key = kinds.policy === 'opa' ? 'CORDON_OPA_URL' : 'CORDON_POLICY_WEBHOOK_URL';
+    if (!set(env, key)) add({ id: 'policy', name: 'Policy engine', status: 'fail', detail: `Missing ${key}.`, fix: `Set ${key} to the address Cordon can reach.` });
+    else {
+      const url = kinds.policy === 'opa' ? new URL('/health', env[key]).href : env[key] ?? '';
+      const r = await probe(url, deps.fetchImpl);
+      add({ id: 'policy', name: 'Policy engine', status: r.status === 'ok' ? 'ok' : 'fail', detail: r.detail, ...(r.status === 'ok' ? {} : { fix: `Check that ${key} is right and reachable from Cordon.` }) });
+    }
+  } else if (kinds !== undefined) {
+    add({ id: 'policy', name: 'Policy engine', status: 'warn', detail: 'Permissions come from the roles in the token, mapped inside Cordon.', fix: 'To keep permissions in your own policy engine, set CORDON_POLICY_PROVIDER=opa or webhook.' });
+  }
+
+  // ---------- flags ----------
+  if (kinds?.flags === 'http') {
+    if (!set(env, 'CORDON_FLAGS_HTTP_URL')) add({ id: 'flags', name: 'Feature flags', status: 'fail', detail: 'Missing CORDON_FLAGS_HTTP_URL.', fix: 'Set it to your flag service.' });
+    else {
+      const r = await probe(env.CORDON_FLAGS_HTTP_URL ?? '', deps.fetchImpl);
+      add({ id: 'flags', name: 'Feature flags', status: r.status === 'ok' ? 'ok' : 'fail', detail: r.detail });
+    }
+  } else if (kinds?.flags === 'openfeature') {
+    const file = env.CORDON_FLAGD_FILE ?? env.FACET_FLAGD_FILE;
+    if (file !== undefined && file !== '') {
+      add(exists(file) ? { id: 'flags', name: 'Feature flags', status: 'ok', detail: `flagd file ${file}.` } : { id: 'flags', name: 'Feature flags', status: 'fail', detail: `The flag file ${file} does not exist.`, fix: 'Mount your flagd file there, or set FLAGD_HOST and FLAGD_PORT for a flagd service.' });
+    } else if (set(env, 'FLAGD_HOST')) {
+      add({ id: 'flags', name: 'Feature flags', status: 'ok', detail: `flagd at ${env.FLAGD_HOST ?? ''}:${env.FLAGD_PORT ?? '8015'}.` });
+    } else {
+      add({ id: 'flags', name: 'Feature flags', status: 'fail', detail: 'No flag source is set.', fix: 'Set CORDON_FLAGD_FILE, or FLAGD_HOST and FLAGD_PORT.' });
+    }
+  }
+
+  // ---------- backend ----------
+  if (manifest !== undefined) {
+    try {
+      const b = backendFromEnv(env, manifestOps(manifest), readFile);
+      const r = await probe(b.baseUrl, deps.fetchImpl);
+      add({ id: 'backend', name: 'Company backend', status: r.status === 'ok' ? 'ok' : 'fail', detail: `${String(Object.keys(b.ops).length)} operations mapped. ${r.detail}`, ...(r.status === 'ok' ? {} : { fix: 'Check CORDON_BACKEND_URL and that Cordon can reach it.' }) });
+    } catch (e) {
+      add({ id: 'backend', name: 'Company backend', status: 'fail', detail: message(e), fix: 'Set CORDON_BACKEND_URL and CORDON_BACKEND_OPENAPI (or CORDON_BACKEND_OPS) so every operation the manifest calls is mapped.' });
+    }
+    const spec = env.FACET_OPENAPI ?? env.CORDON_BACKEND_OPENAPI;
+    if (spec !== undefined && spec !== '') {
+      try {
+        const errors = checkManifest(manifest, parseYaml(readFile(spec), { maxAliasCount: 0 }) as unknown).filter((f) => f.level === 'error');
+        add(errors.length === 0
+          ? { id: 'contract', name: 'Rules match the backend', status: 'ok', detail: 'Every field and operation the manifest uses is in the OpenAPI file.' }
+          : { id: 'contract', name: 'Rules match the backend', status: 'fail', detail: errors.slice(0, 3).map((f) => `${f.path}: ${f.message}`).join(' · '), fix: 'Map or withhold each field the message names, in the manifest.' });
+      } catch (e) {
+        add({ id: 'contract', name: 'Rules match the backend', status: 'fail', detail: message(e) });
+      }
+    }
+  }
+
+  // ---------- storage ----------
+  if (storeKindFromEnv(env) === 'postgres') {
+    if (!set(env, 'DATABASE_URL')) add({ id: 'store', name: 'Activity log store', status: 'fail', detail: 'Missing DATABASE_URL.', fix: 'Set DATABASE_URL to your Postgres.' });
+    else if (deps.pingDatabase !== undefined) {
+      try {
+        await deps.pingDatabase(env.DATABASE_URL ?? '');
+        add({ id: 'store', name: 'Activity log store', status: 'ok', detail: 'Postgres answers.' });
+      } catch (e) {
+        add({ id: 'store', name: 'Activity log store', status: 'fail', detail: `Postgres did not answer: ${message(e)}`, fix: 'Check DATABASE_URL and that the database is up.' });
+      }
+    }
+  } else {
+    add({ id: 'store', name: 'Activity log store', status: 'warn', detail: 'Kept in memory: the log is lost when Cordon restarts.', fix: 'Set FACET_STORE=postgres and DATABASE_URL.' });
+  }
+
+  // ---------- signing key ----------
+  if (set(env, 'CORDON_SIGNING_KEY')) {
+    try {
+      await signingKeysFromFile(env.CORDON_SIGNING_KEY ?? '', { create: false });
+      add({ id: 'keys', name: 'Signing key', status: 'ok', detail: 'The key pair loads.' });
+    } catch (e) {
+      add({ id: 'keys', name: 'Signing key', status: 'fail', detail: message(e), fix: 'Mount signing.pem and signing.pub.pem where CORDON_SIGNING_KEY points (see docs/operations.md).' });
+    }
+  } else {
+    add({ id: 'keys', name: 'Signing key', status: 'warn', detail: 'Cordon creates a key on first start.', fix: 'Keep /app/.facet on a volume, or set CORDON_SIGNING_KEY to your own key pair, so restarts keep the same key.' });
+  }
+
+  // ---------- console ----------
+  if (!set(env, 'FACET_ALLOWED_ORIGINS')) {
+    add({ id: 'origins', name: 'Console address', status: 'warn', detail: 'Only local addresses may call the proxy from a browser.', fix: 'Set FACET_ALLOWED_ORIGINS to the console\'s address, e.g. https://cordon.example.com.' });
+  } else {
+    add({ id: 'origins', name: 'Console address', status: 'ok', detail: `Browsers may call from ${env.FACET_ALLOWED_ORIGINS ?? ''}.` });
+  }
+  return out;
+}
+
+async function jwks(url: string, fetchImpl: typeof fetch = fetch): Promise<PreflightResult> {
+  try {
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(2500) });
+    const body = (await res.json().catch(() => undefined)) as { keys?: unknown } | undefined;
+    const n = Array.isArray(body?.keys) ? body.keys.length : 0;
+    return n > 0
+      ? { id: 'identity', name: 'Sign-in provider', status: 'ok', detail: `Its signing keys load (${String(n)}).` }
+      : { id: 'identity', name: 'Sign-in provider', status: 'fail', detail: `${new URL(url).host} answered without signing keys.`, fix: 'CORDON_OIDC_JWKS_URL should be the IdP\'s jwks_uri.' };
+  } catch {
+    return { id: 'identity', name: 'Sign-in provider', status: 'fail', detail: 'The JWKS URL did not answer.', fix: 'Check CORDON_OIDC_JWKS_URL and that Cordon can reach the IdP.' };
+  }
+}
+
+/** One line per check, for a terminal. */
+export function formatPreflight(results: readonly PreflightResult[]): string {
+  const mark = { ok: 'ok  ', warn: 'warn', fail: 'FAIL' } as const;
+  const lines = results.map((r) => `${mark[r.status]}  ${r.name}: ${r.detail}${r.fix === undefined || r.status === 'ok' ? '' : `\n        → ${r.fix}`}`);
+  const fails = results.filter((r) => r.status === 'fail').length;
+  const warns = results.filter((r) => r.status === 'warn').length;
+  lines.push('', fails === 0 ? `Ready to start${warns === 0 ? '.' : `, with ${String(warns)} warning${warns === 1 ? '' : 's'}.`}` : `${String(fails)} problem${fails === 1 ? '' : 's'} to fix before Cordon can start.`);
+  return lines.join('\n');
+}

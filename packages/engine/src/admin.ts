@@ -37,9 +37,9 @@ export interface HealthCheck {
   readonly name: string;
   /** What is configured, in a few words ("OIDC", "Postgres"). */
   readonly kind: string;
-  check(): Promise<{ readonly status: 'ok' | 'down'; readonly detail: string }>;
+  check(): Promise<{ readonly status: 'ok' | 'warn' | 'down'; readonly detail: string }>;
 }
-export interface ComponentHealth { readonly id: string; readonly name: string; readonly kind: string; readonly status: 'ok' | 'down'; readonly detail: string }
+export interface ComponentHealth { readonly id: string; readonly name: string; readonly kind: string; readonly status: 'ok' | 'warn' | 'down'; readonly detail: string }
 
 /** Cordon's own time per request (total minus backend), for the last requests this instance served. */
 export interface LatencyBook {
