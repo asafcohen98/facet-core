@@ -13,7 +13,7 @@ import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
-import { backendFromEnv, capabilitiesFromEnv, limitsFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
+import { backendFromEnv, capabilitiesFromEnv, limitsFromEnv, tenantRulesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
@@ -96,6 +96,7 @@ async function build() {
       backend,
       keys: signingKeys,
       ...(limitsFromEnv(process.env) === undefined ? {} : { limits: limitsFromEnv(process.env) }),
+      ...(tenantRulesFromEnv(process.env) === undefined ? {} : { tenantRules: tenantRulesFromEnv(process.env) }),
       store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,

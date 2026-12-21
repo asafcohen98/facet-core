@@ -1,7 +1,7 @@
 // Production configuration from the environment: connecting Cordon to the company's own IdP.
 import { readFileSync } from 'node:fs';
 import { BILLING_REST_OPS, clientCredentialsAuth, cordonAssertionAuth, type CordonAssertionOptions, createCerbosPolicy, createOpaPolicy, createPermitPolicy, noBackendAuth, opsFromOpenApi, opsFromYaml, serviceKeyAuth, type RestBackendOptions, type RestOp, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
-import type { LimitSettings } from '@facet/engine';
+import { tenantRulesFromJson, type LimitSettings, type TenantRulesSource } from '@facet/engine';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -207,4 +207,14 @@ export function limitsFromEnv(env: Env): LimitSettings | undefined {
     ...(tenants === undefined ? {} : { tenants }),
   };
   return Object.keys(s).length === 0 ? undefined : s;
+}
+
+/**
+ * Rules each customer organisation adds; they can only narrow the manifest (see @facet/engine
+ * tenant-rules): CORDON_TENANT_RULES (JSON) or CORDON_TENANT_RULES_FILE (a JSON file), e.g.
+ *   {"northwind": {"hide": ["invoices.card_last4"], "actions": {"invoices.refund": {"approvalAbove": {"input": "amount", "above": 250}, "agents": "never"}}}}
+ */
+export function tenantRulesFromEnv(env: Env, readFile: (path: string) => string = (p) => readFileSync(p, 'utf8')): TenantRulesSource | undefined {
+  const text = env.CORDON_TENANT_RULES?.trim() || (env.CORDON_TENANT_RULES_FILE === undefined ? undefined : readFile(env.CORDON_TENANT_RULES_FILE));
+  return text === undefined || text === '' ? undefined : tenantRulesFromJson(text);
 }

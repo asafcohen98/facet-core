@@ -12,6 +12,7 @@ import type { SigningKeys } from './keys';
 import type { Store } from './store';
 import { createLocalChangeBus, type ChangeBus, type ChangeEvent, type ChangeReason } from './changes';
 import { createLimiter, type LimitSettings } from './limits';
+import { stricterAgents, type TenantActionRules, type TenantRules, type TenantRulesSource } from './tenant-rules';
 
 export interface EngineDeps {
   readonly manifest: Manifest;
@@ -29,6 +30,8 @@ export interface EngineDeps {
   readonly onError?: (err: unknown) => void;
   /** Budgets per organisation and per person. Default: none. */
   readonly limits?: LimitSettings;
+  /** Rules each customer organisation adds; they can only narrow the manifest. Default: none. */
+  readonly tenantRules?: TenantRulesSource;
 }
 
 export interface Timing {
@@ -80,6 +83,7 @@ const backendCtx = (p: Pick<Principal, 'tenantId' | 'userId' | 'agent'>, request
   ...(p.agent === undefined ? {} : { agent: p.agent }),
   ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
 });
+const tenantRef = (tenantId: string, widget: string, action: string, what: string) => `tenant:${tenantId}#${widget}.${action}.${what}`;
 const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
 
 const isValue = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);
@@ -242,6 +246,7 @@ export function createEngine(d: EngineDeps): Engine {
     const budget = limiter?.take('render', principal.tenantId, principal.userId);
     if (budget !== undefined && !budget.ok) return { ok: false, status: 429, reason: budget.reason, retryAfterSeconds: budget.retryAfterSeconds };
     const ctx = await contextOf(principal, false);
+    const tr: TenantRules | undefined = await d.tenantRules?.get(principal.tenantId);
     const renderId = randomUUID();
     const actor = actorOf(principal);
     const w: WidgetSpec | undefined = Object.hasOwn(manifest.widgets, req.widget) ? manifest.widgets[req.widget] : undefined;
@@ -279,6 +284,8 @@ export function createEngine(d: EngineDeps): Engine {
     const treatments: Record<string, 'clear' | 'masked' | 'hidden'> = {};
     for (const [k, f] of Object.entries(w.fields)) {
       treatments[k] = f.show === undefined || f.show.roles.some((r) => principal.roles.includes(r)) ? 'clear' : f.otherwise === 'mask' ? 'masked' : 'hidden';
+      // The organisation may hide more, never show more.
+      if (tr?.hide.includes(`${req.widget}.${k}`) === true) treatments[k] = 'hidden';
     }
     const fields: UiField[] = Object.entries(w.fields).filter(([k]) => treatments[k] !== 'hidden').map(([k, f]) => ({
       key: k, label: f.label, treatment: treatments[k] === 'masked' ? 'masked' : 'clear', format: f.format, toModel: f.toModel,
@@ -289,6 +296,11 @@ export function createEngine(d: EngineDeps): Engine {
     const notices: string[] = [];
     const usable: [string, ActionSpec][] = [];
     for (const [aid, a] of Object.entries(w.actions)) {
+      if (tr?.actions[`${req.widget}.${aid}`]?.off === true) {
+        offered[aid] = { offered: false, rule: tenantRef(principal.tenantId, req.widget, aid, 'off') };
+        notices.push(`${a.label} is turned off for your organisation.`);
+        continue;
+      }
       const g = await meets(a.requires, ctx);
       if (g.ok) usable.push([aid, a]);
       else {
@@ -312,7 +324,8 @@ export function createEngine(d: EngineDeps): Engine {
       }
       const actions: UiAction[] = [];
       for (const [aid, a] of usable) {
-        if (principal.agent !== undefined && a.agents === 'never') {
+        const own: TenantActionRules | undefined = tr?.actions[`${req.widget}.${aid}`];
+        if (principal.agent !== undefined && stricterAgents(a.agents, own?.agents) === 'never') {
           offered[aid] = { offered: false, rule: ruleRef(req.widget, aid, 'agents') };
           continue;
         }
@@ -322,6 +335,7 @@ export function createEngine(d: EngineDeps): Engine {
         const notes = a.rules
           .filter((r): r is Extract<Rule, { when: unknown }> => !isDelegate(r) && r.decision === 'approval' && allHold(r.when.filter((c) => !usesInput(c)), scope))
           .map((r) => r.reason);
+        if (own?.approvalAbove !== undefined) notes.push(`In your organisation, ${a.label} over ${String(own.approvalAbove.above)} needs approval.`);
         const inputs: UiInput[] = Object.entries(a.input).map(([name, s]) => {
           const max = typeof s.max === 'number' ? s.max : s.max === undefined ? undefined : readPath({ record: rec }, s.max.from);
           return {
@@ -402,6 +416,27 @@ export function createEngine(d: EngineDeps): Engine {
     return { decision: a.default, rule: ruleRef(widget, aid, 'default'), reason: a.default === 'allow' ? 'Allowed by policy.' : a.default === 'approval' ? 'Needs approval.' : 'Blocked by default.', approvers: a.approvers ?? [] };
   }
 
+  /**
+   * What the organisation's own rules and the agent setting make of the manifest's verdict. They only
+   * ever turn an allow into an approval (or a block when nobody could approve), never the reverse.
+   */
+  function narrowed(widget: string, aid: string, a: ActionSpec, ruled: Verdict, own: TenantActionRules | undefined, agents: 'allow' | 'approval' | 'never', p: Principal, input: Readonly<Record<string, unknown>>): Verdict {
+    if (ruled.decision !== 'allow') return ruled;
+    const approvers = a.approvers ?? a.rules.flatMap((r) => (r.approvers === undefined ? [] : [...r.approvers]));
+    const toApproval = (rule: string, reason: string): Verdict => (approvers.length > 0
+      ? { decision: 'approval', rule, reason, approvers }
+      : { decision: 'block', rule, reason: `${reason} Nobody is set to approve it, so it is refused.`, approvers: [] });
+    const t = own?.approvalAbove;
+    const n = t === undefined ? undefined : input[t.input];
+    if (t !== undefined && typeof n === 'number' && n > t.above) {
+      return toApproval(tenantRef(p.tenantId, widget, aid, 'approval-above'), `Your organisation sends ${a.label.toLowerCase()} over ${String(t.above)} for approval.`);
+    }
+    if (p.agent !== undefined && agents === 'approval') {
+      return toApproval(a.agents === 'approval' ? ruleRef(widget, aid, 'agents') : tenantRef(p.tenantId, widget, aid, 'agents'), 'Done through an AI assistant, so a person approves it first.');
+    }
+    return ruled;
+  }
+
   async function act(req: ActRequest): Promise<ActResult> {
     const t0 = performance.now();
     const timing = { backendMs: 0 };
@@ -450,8 +485,12 @@ export function createEngine(d: EngineDeps): Engine {
     const a = w?.actions[cap.action];
     if (w === undefined || a === undefined || w.lookup === undefined) return deny(cap.widget, 'manifest:unknown-action', 'This action no longer exists.', bound);
 
-    if (principal.agent !== undefined && a.agents === 'never') {
-      return deny(cap.widget, ruleRef(cap.widget, cap.action, 'agents'), 'The company does not allow this action through an AI assistant. Use the company app.', bound);
+    const own: TenantActionRules | undefined = (await d.tenantRules?.get(principal.tenantId))?.actions[`${cap.widget}.${cap.action}`];
+    if (own?.off === true) return deny(cap.widget, tenantRef(principal.tenantId, cap.widget, cap.action, 'off'), 'Your organisation has turned this action off.', bound);
+    const agents = stricterAgents(a.agents, own?.agents);
+    if (principal.agent !== undefined && agents === 'never') {
+      const by = a.agents === 'never' ? ruleRef(cap.widget, cap.action, 'agents') : tenantRef(principal.tenantId, cap.widget, cap.action, 'agents');
+      return deny(cap.widget, by, 'This action is not allowed through an AI assistant. Use the company app.', bound);
     }
     const v = validateInput(a, req.input);
     if (!v.ok) return deny(cap.widget, v.rule, v.reason, bound, 422);
@@ -471,9 +510,7 @@ export function createEngine(d: EngineDeps): Engine {
     }
     const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
     // An agent never gets more than its person: what the rules allow, agents: approval sends to a human.
-    const verdict: Verdict = principal.agent !== undefined && a.agents === 'approval' && ruled.decision === 'allow'
-      ? { decision: 'approval', rule: ruleRef(cap.widget, cap.action, 'agents'), reason: 'Done through an AI assistant, so a person approves it first.', approvers: a.approvers ?? [] }
-      : ruled;
+    const verdict: Verdict = narrowed(cap.widget, cap.action, a, ruled, own, agents, principal, v.input);
     const ctxExtra = { input: v.input as Record<string, Json> };
     if (verdict.decision === 'block') return deny(cap.widget, verdict.rule, verdict.reason, { ...bound, context: ctxExtra } as Partial<AuditEvent>);
 
@@ -536,6 +573,7 @@ export function createEngine(d: EngineDeps): Engine {
     const w = manifest.widgets[a.widget];
     const spec = w?.actions[a.action];
     if (w === undefined || spec === undefined || w.lookup === undefined) return refuse('manifest:unknown-action', 'This action no longer exists.');
+    if ((await d.tenantRules?.get(a.tenantId))?.actions[`${a.widget}.${a.action}`]?.off === true) return refuse(tenantRef(a.tenantId, a.widget, a.action, 'off'), 'Your organisation has turned this action off.');
     const g = await meets({ ...(spec.requires.flag === undefined ? {} : { flag: spec.requires.flag }) }, ctx);
     if (!g.ok) return refuse(g.rule, g.reason);
     let rec: unknown;

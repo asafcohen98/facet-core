@@ -159,3 +159,25 @@ counted after the token is verified: `CORDON_TENANT_ACTIONS_PER_MINUTE`,
 `CORDON_TENANT_LIMITS='{"acme": {"actionsPerTenant": 120}}'`. A spent budget answers 429 with
 Retry-After, and a refused action is in the activity log (`limit:person-actions`,
 `limit:tenant-actions`). Budgets are counted per instance.
+
+## Rules a customer organisation adds
+
+A vendor's customers can be held to stricter rules than the manifest, one organisation at a time:
+`CORDON_TENANT_RULES` (JSON) or `CORDON_TENANT_RULES_FILE`:
+
+```json
+{
+  "northwind": {
+    "hide": ["invoices.card_last4"],
+    "actions": {
+      "invoices.refund": { "approvalAbove": { "input": "amount", "above": 250 }, "agents": "never" },
+      "credits.issue_credit": { "off": true }
+    }
+  }
+}
+```
+
+They only ever narrow: hide a field, send an action for approval sooner, keep it from AI agents, or turn
+it off. An entry that would loosen anything is refused when Cordon starts. Decisions name the rule as
+`tenant:<organisation>#<widget>.<action>.<what>` in the activity log. Approvals use the manifest's
+approvers for that action; with none, the action is refused instead.

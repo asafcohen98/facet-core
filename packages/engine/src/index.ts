@@ -10,3 +10,4 @@ export * from './governance';
 export * from './retention';
 export * from './admin';
 export * from './limits';
+export * from './tenant-rules';

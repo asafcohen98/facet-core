@@ -318,3 +318,52 @@ describe('Budgets in the engine', () => {
     expect((await store.listAudit('orbitly')).at(-1)).toMatchObject({ outcome: 'blocked', rule: 'limit:person-actions' });
   });
 });
+
+describe('Rules a customer organisation adds (only stricter)', () => {
+  const build = async (rules: string) => {
+    const { tenantRulesFromJson } = await import('./index');
+    const { privatePem, publicPem } = generatePem();
+    const viaAgent = {
+      verify: async (t: string) => (t.startsWith('agent:') ? { ...(await auth.verify(t.slice(6))), agent: 'mcp-client' } : auth.verify(t)),
+      check: auth.check.bind(auth),
+    };
+    return createEngine({ manifest, auth: viaAgent, flags, backend: createMockBilling({ clock: () => clock }), keys: await loadSigningKeys(privatePem, publicPem), store, clock: () => clock, tenantRules: tenantRulesFromJson(rules) });
+  };
+  const view = async (e: Engine, token: string) => {
+    const r = await e.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
+    return r.payload;
+  };
+
+  it('a lower approval threshold sends a $120 refund for approval, and the screen says so', async () => {
+    const e = await build('{"orbitly": {"actions": {"invoices.refund": {"approvalAbove": {"input": "amount", "above": 100}}}}}');
+    const p = await view(e, await as('sam@orbitly'));
+    expect(refundOf(p, 'ORB-1002').notes.join(' ')).toMatch(/over 100 needs approval/);
+    const r = await e.act({ token: await as('sam@orbitly'), capability: refundOf(p, 'ORB-1002').capability, input: { amount: 120 }, surface: 'test' });
+    expect(r).toMatchObject({ outcome: 'pending_approval', rule: 'tenant:orbitly#invoices.refund.approval-above' });
+    const small = await e.act({ token: await as('sam@orbitly'), capability: refundOf(await view(e, await as('sam@orbitly')), 'ORB-1002').capability, input: { amount: 50 }, surface: 'test' });
+    expect(small).toMatchObject({ outcome: 'executed' });
+  });
+
+  it('a field hidden and an action turned off for one organisation only', async () => {
+    const e = await build('{"orbitly": {"hide": ["invoices.contact_email"], "actions": {"invoices.refund": {"off": true}}}}');
+    const p = await view(e, await as('sam@orbitly'));
+    expect(p.fields.map((f) => f.key)).not.toContain('contact_email');
+    expect(JSON.stringify(p)).not.toContain('dana@acme-corp.example');
+    expect(p.rows.every((row) => row.actions.length === 0)).toBe(true);
+    expect(p.notices.join(' ')).toMatch(/turned off for your organisation/);
+  });
+
+  it('an organisation can keep an action from agents, and can never loosen the manifest', async () => {
+    const e = await build('{"orbitly": {"actions": {"invoices.refund": {"agents": "never"}}}}');
+    const p = await view(e, `agent:${await as('sam@orbitly')}`);
+    expect(p.rows.every((row) => row.actions.every((x) => x.id !== 'refund'))).toBe(true);
+    // A rule that tries to loosen ("agents" may only be approval or never) is refused when loaded.
+    const { tenantRulesFromJson } = await import('./index');
+    expect(() => tenantRulesFromJson('{"orbitly": {"actions": {"invoices.refund": {"agents": "allow"}}}}')).toThrow();
+    // The manifest's agents: approval still holds for an organisation that set nothing.
+    const plain = await build('{}');
+    const q = await view(plain, `agent:${await as('sam@orbitly')}`);
+    expect(await plain.act({ token: `agent:${await as('sam@orbitly')}`, capability: refundOf(q, 'ORB-1002').capability, input: { amount: 10 }, surface: 'mcp' })).toMatchObject({ outcome: 'pending_approval' });
+  });
+});
