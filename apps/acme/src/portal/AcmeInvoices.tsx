@@ -10,8 +10,8 @@ import { Button, Input } from '@facet/ui';
 type ActionOutcome = Awaited<ReturnType<CordonClient['act']>>;
 
 /** The columns Acme Billing has always shown, in its order. Cordon decides which of them this person gets. */
-/** In a narrow frame (a phone, or inside an AI agent) only the `compact` columns show. */
-const COLUMNS: readonly { key: string; label: string; money?: boolean; compact?: boolean }[] = [
+/** In a narrow frame (a phone) only the `compact` columns show; inside an AI agent the `siteOnly` ones stay on Acme's site. */
+const COLUMNS: readonly { key: string; label: string; money?: boolean; compact?: boolean; siteOnly?: boolean }[] = [
   { key: 'number', label: 'Invoice', compact: true },
   { key: 'issued_on', label: 'Issued' },
   { key: 'amount_paid', label: 'Paid', money: true },
@@ -19,7 +19,7 @@ const COLUMNS: readonly { key: string; label: string; money?: boolean; compact?:
   { key: 'status', label: 'Status', compact: true },
   { key: 'contact_email', label: 'Billing contact' },
   { key: 'card_last4', label: 'Card' },
-  { key: 'internal_note', label: 'Internal note' },
+  { key: 'internal_note', label: 'Internal note', siteOnly: true },
 ];
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const show = (v: unknown, money?: boolean) => (v === null || v === undefined ? '' : money === true && typeof v === 'number' ? usd.format(v) : String(v).replace(/_/g, ' '));
@@ -34,14 +34,14 @@ function RefundForm({ row, action, onAct, onClose }: { row: CordonViewRow; actio
     setBusy(false);
   };
   return (
-    <div className="grid gap-3 rounded-lg bg-stone-50 p-4 text-sm" data-testid="acme-refund-form">
+    <div className="grid gap-3 rounded-lg bg-stone-50 dark:bg-muted p-4 text-sm" data-testid="acme-refund-form">
       <div className="font-medium">{action.label} {String(row.values.number ?? '')}</div>
       {action.notes.map((n) => <p key={n} className="text-muted-foreground">{n}</p>)}
       <div className="flex flex-wrap items-end gap-3">
             {action.inputs.map((i) => (
               <label key={i.name} className="grid gap-1">
                 <span className="text-muted-foreground text-xs">{i.label}{i.max === undefined ? '' : `, up to ${usd.format(i.max)}`}</span>
-                <Input className="w-40 bg-white" type={i.type === 'number' ? 'number' : 'text'} value={values[i.name] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))} aria-label={i.label} />
+                <Input className="w-40 bg-white dark:bg-background" type={i.type === 'number' ? 'number' : 'text'} value={values[i.name] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))} aria-label={i.label} />
               </label>
             ))}
       </div>
@@ -55,7 +55,7 @@ function RefundForm({ row, action, onAct, onClose }: { row: CordonViewRow; actio
 
 export function AcmeInvoices({ client, customer }: { client: CordonClient; customer: string }) {
   const { state, act, has } = useCordonView(client, 'invoices', { customer });
-  const { compact } = useCordonLayout(client);
+  const { compact, surface } = useCordonLayout(client);
   const [open, setOpen] = useState<string>();
   const [said, setSaid] = useState<{ ok: boolean; text: string }>();
   const refundOn = async (row: CordonViewRow, input: Record<string, unknown>) => {
@@ -67,9 +67,9 @@ export function AcmeInvoices({ client, customer }: { client: CordonClient; custo
   if (state.status === 'loading') return <p className="text-muted-foreground text-sm">Loading invoices…</p>;
   if (state.status === 'error') return <p role="alert" className="text-destructive text-sm">{state.reason}</p>;
   if (state.status === 'unavailable') return <p className="text-muted-foreground text-sm">{state.reason}</p>;
-  const cols = COLUMNS.filter((c) => has(c.key) && (!compact || c.compact === true));
+  const cols = COLUMNS.filter((c) => has(c.key) && (compact ? c.compact === true : surface === 'app' || c.siteOnly !== true));
   return (
-    <div className={compact ? 'grid gap-3 rounded-xl border bg-white p-3' : 'grid gap-3 rounded-xl border bg-white p-5'} data-testid="acme-own-invoices">
+    <div className={compact ? 'grid gap-3 rounded-xl border bg-card text-card-foreground p-3' : 'grid gap-3 rounded-xl border bg-card text-card-foreground p-5'} data-testid="acme-own-invoices">
       <div className="flex items-baseline justify-between">
         <h2 className="text-lg font-semibold">Invoices</h2>
         <span className="text-muted-foreground text-xs">{state.rows.length} invoices</span>

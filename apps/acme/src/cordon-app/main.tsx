@@ -12,6 +12,9 @@ import './app.css';
 const app = new App({ name: 'acme-billing-invoices', version: '1.0.0' }, {}, { autoResize: true });
 // The client listens to the host itself: the assistant's tool call (which invoices) and the frame's size.
 const cordon = createMcpAppClient(app);
+// Follow the host's light or dark theme, as Acme's components already support.
+const applyTheme = () => document.documentElement.classList.toggle('dark', cordon.layout().theme === 'dark');
+cordon.onLayout(applyTheme);
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
@@ -22,4 +25,4 @@ createRoot(root).render(
     </div>
   </StrictMode>,
 );
-void app.connect();
+void app.connect().then(applyTheme);
