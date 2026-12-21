@@ -7,13 +7,13 @@ import type { ActionOutcome, UiView } from '@facet/contract';
 import { loadManifest } from '@facet/manifest';
 import { buildProxy, createDemoStack } from '@facet/proxy';
 import { describe, expect, it } from 'vitest';
-import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, httpProxyClient } from './mcp';
+import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, httpProxyClient } from './mcp';
 import { buildServer } from './server';
 import { connectTestClient, injectFetch } from './testing';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo } = await createDemoStack({ manifestText, backend: createMockBilling(), flags: { adapter: mem, write: async () => undefined } });
+const { engine, demo } = await createDemoStack({ manifestText, backend: createMockBilling(), flags: { adapter: mem, write: async (st) => { for (const [t, f] of Object.entries(st)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } } });
 const proxy = await buildProxy({ engine, demo });
 const mcp = buildServer({}, {
   deps: { manifest: loadManifest(manifestText), proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: (w) => `<html><body>${w}</body></html>` },
@@ -26,7 +26,7 @@ describe('MCP Apps adapter', () => {
     const client = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
     const tools = (await client.listTools()).tools;
     expect(tools.filter((t) => !isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual(['credits', 'invoices']);
-    expect(tools.filter((t) => isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual([ACT_TOOL, PAYLOAD_TOOL].sort());
+    expect(tools.filter((t) => isToolVisibilityAppOnly(t)).map((t) => t.name).sort()).toEqual([ACT_TOOL, PAYLOAD_TOOL, REFRESH_TOOL, VERSION_TOOL].sort());
     expect(getToolUiResourceUri(tools.find((t) => t.name === 'invoices')!)).toBe('ui://facet/invoices');
   });
 
@@ -54,5 +54,26 @@ describe('MCP Apps adapter', () => {
     const vera = await connectTestClient(mcp, await tokenFor('vera@orbitly'));
     const p = await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId: (r.structuredContent as { renderId: string }).renderId } });
     expect(p.isError).toBe(true);
+  });
+});
+
+describe('live changes in an open widget', () => {
+  it('sees the change counter move when a flag flips, and renders again without the Refund action', async () => {
+    const sam = await connectTestClient(mcp, await tokenFor('sam@orbitly'));
+    const r = await sam.callTool({ name: 'invoices', arguments: { customer: 'ACME-114' } });
+    const renderId = (r.structuredContent as { renderId: string }).renderId;
+    const v0 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
+
+    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: false } });
+    const v1 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
+    expect(v1).toBeGreaterThan(v0);
+
+    const again = await sam.callTool({ name: REFRESH_TOOL, arguments: { renderId } });
+    const payload = (again.structuredContent as { payload: UiView }).payload;
+    expect(payload.rows.every((x) => x.actions.length === 0)).toBe(true);
+    await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'refunds_v2', value: true } });
+
+    const vera = await connectTestClient(mcp, await tokenFor('vera@orbitly'));
+    expect((await vera.callTool({ name: REFRESH_TOOL, arguments: { renderId } })).isError).toBe(true);
   });
 });

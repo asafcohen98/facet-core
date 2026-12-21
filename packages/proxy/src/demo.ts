@@ -79,7 +79,11 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
       roles: Object.keys(DEMO_PERMISSIONS),
     }),
     tokenFor: (u) => auth.tokenFor(u),
-    setRoles: (u, roles) => auth.setRoles(u, roles.filter((r) => Object.hasOwn(DEMO_PERMISSIONS, r))),
+    setRoles(u, roles) {
+      auth.setRoles(u, roles.filter((r) => Object.hasOwn(DEMO_PERMISSIONS, r)));
+      const tenant = auth.users().find((x) => x.id === u)?.tenantId;
+      if (tenant !== undefined) engine.notifyChange('policy', tenant);
+    },
     async setFlag(tenant, flag, value) {
       if (!current.manifest.flags.includes(flag) || !DEMO_TENANTS.some((t) => t.id === tenant)) return;
       (flagState[tenant] ??= {})[flag] = value;

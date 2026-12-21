@@ -10,7 +10,7 @@ import {
   CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView,
 } from '@facet/ui';
 import { ManifestEditor } from './ManifestEditor';
-import { MCP_HOST, api, subscribeAudit, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
+import { MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
 const CUSTOMER = 'ACME-114';
 const roleLabel: Record<string, string> = { viewer: 'Viewer', support: 'Support', finance_manager: 'Finance Manager' };
@@ -27,6 +27,8 @@ export function App() {
   const [attack, setAttack] = useState<{ name: string; outcome: ActionOutcome; status: number }>();
   const [history, setHistory] = useState<{ n: number; name: string; outcome: ActionOutcome; status: number }[]>([]);
   const [pendingFlag, setPendingFlag] = useState<string>();
+  const [live, setLive] = useState(false);
+  const [liveNote, setLiveNote] = useState<string>();
   const [page, setPage] = useState('harness');
   const [view, setView] = useState('ui');
   const [step, setStep] = useState<number>();
@@ -83,6 +85,21 @@ export function App() {
   useEffect(() => {
     void render();
   }, [render]);
+
+  // Off by default, so the demo can show a stale button being refused; on, open screens follow every change.
+  useEffect(() => {
+    if (!live || token === undefined) return undefined;
+    return subscribeChanges(token, (reason) => {
+      void render();
+      void api.state().then(setState);
+      setLiveNote(`Re-rendered: ${reason} changed`);
+    });
+  }, [live, token, render]);
+  useEffect(() => {
+    if (liveNote === undefined) return undefined;
+    const t = setTimeout(() => setLiveNote(undefined), 5000);
+    return () => clearTimeout(t);
+  }, [liveNote]);
 
   /** Flips a flag at the company's flag source, then waits until the proxy reads the new value (flagd polls the file). */
   const toggleFlag = async (k: string, on: boolean) => {
@@ -200,6 +217,10 @@ export function App() {
             <div className="flex flex-wrap items-center gap-2">
               {(['invoices', 'credits'] as const).map((w) => <Button key={w} size="sm" variant={w === widget ? 'secondary' : 'ghost'} onClick={() => setWidget(w)}>{w === 'invoices' ? 'Invoices' : 'Account credits'}</Button>)}
               <Button onClick={() => void render()} data-testid="render"><RefreshCw /> Send the request again</Button>
+              <label className="flex items-center gap-2 text-sm" title="When on, Cordon pushes flag, policy and manifest changes to this screen, so a button that is no longer allowed disappears by itself.">
+                <Switch checked={live} onCheckedChange={setLive} data-testid="live-switch" /> Push changes to open screens
+              </label>
+              {liveNote !== undefined && <Badge variant="approval" data-testid="live-note">{liveNote}</Badge>}
               {timing !== undefined && (
                 <Badge variant="mono" data-testid="overhead">Cordon overhead {(timing.totalMs - timing.backendMs).toFixed(1)} ms · backend {timing.backendMs.toFixed(1)} ms</Badge>
               )}

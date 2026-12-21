@@ -72,6 +72,38 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     return reply.code(status).send(body);
   });
 
+  // ---------- change feed: open screens re-render when flags, policy or the manifest change ----------
+  app.get('/v1/changes', async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const r = await o.engine.changeVersion(token);
+    return r.ok ? { version: r.version } : unauthorized(reply);
+  });
+  app.get('/v1/changes/stream', async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const first = await o.engine.changeVersion(token);
+    if (!first.ok) return unauthorized(reply);
+    reply.hijack();
+    const set = Object.fromEntries(Object.entries(reply.getHeaders()).filter((e): e is [string, string | number | string[]] => e[1] !== undefined));
+    reply.raw.writeHead(200, { ...set, 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    reply.raw.write(`data: ${JSON.stringify({ version: first.version })}\n\n`);
+    const off = o.engine.onChange((e) => {
+      if (e.tenantId !== undefined && e.tenantId !== first.tenantId) return;
+      // The version is re-read with the same token, so an expired token ends the stream.
+      void o.engine.changeVersion(token).then((v) => {
+        if (v.ok) reply.raw.write(`data: ${JSON.stringify({ version: v.version, reason: e.reason })}\n\n`);
+        else reply.raw.end();
+      });
+    });
+    const ping = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);
+    req.raw.on('close', () => {
+      clearInterval(ping);
+      off();
+    });
+    return reply;
+  });
+
   // ---------- approvals ----------
   app.get('/v1/approvals', async (req, reply) => {
     const token = bearer(req);

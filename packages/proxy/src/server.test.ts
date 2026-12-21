@@ -118,3 +118,23 @@ describe('manifest editor routes', () => {
     expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('••••••');
   });
 });
+
+describe('change feed', () => {
+  const version = async (userId: string) => ((await app.inject({ method: 'GET', url: '/v1/changes', headers: { authorization: `Bearer ${await token(userId)}` } })).json() as { version: number }).version;
+
+  it('moves for a flag flip everywhere, and for a role change only in that tenant', async () => {
+    const [o0, k0] = [await version('sam@orbitly'), await version('kai@kestrel')];
+    await app.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'orbitly', flag: 'credits_panel', value: false } });
+    const [o1, k1] = [await version('sam@orbitly'), await version('kai@kestrel')];
+    expect(o1).toBeGreaterThan(o0);
+    expect(k1).toBeGreaterThan(k0);
+    await app.inject({ method: 'POST', url: '/demo/roles', payload: { userId: 'vera@orbitly', roles: ['support'] } });
+    expect(await version('sam@orbitly')).toBe(o1 + 1);
+    expect(await version('kai@kestrel')).toBe(k1);
+  });
+
+  it('needs the person\'s token', async () => {
+    expect((await app.inject({ method: 'GET', url: '/v1/changes' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/v1/changes/stream' })).statusCode).toBe(401);
+  });
+});

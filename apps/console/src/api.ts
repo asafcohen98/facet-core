@@ -95,3 +95,44 @@ export function subscribeAudit(onEntry: (tenantId: string) => void): () => void 
   };
   return () => es.close();
 }
+
+/**
+ * The proxy's change feed for this person (flags, policy or manifest changed), read with fetch so the
+ * token travels in a header. Calls onChange for every change after the first message.
+ */
+export function subscribeChanges(token: string, onChange: (reason: string) => void): () => void {
+  const ctrl = new AbortController();
+  void (async () => {
+    try {
+      const res = await fetch(new URL('/v1/changes/stream', PROXY), { headers: { authorization: `Bearer ${token}` }, signal: ctrl.signal });
+      if (!res.ok || res.body === null) return;
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = '';
+      let first = true;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const data = chunk.split('\n').find((l) => l.startsWith('data: '));
+          if (data === undefined) continue;
+          if (first) {
+            first = false;
+            continue;
+          }
+          try {
+            onChange(String((JSON.parse(data.slice(6)) as { reason?: unknown }).reason ?? 'change'));
+          } catch {
+            /* ignore malformed events */
+          }
+        }
+      }
+    } catch {
+      /* aborted or the proxy went away */
+    }
+  })();
+  return () => ctrl.abort();
+}

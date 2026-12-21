@@ -13,12 +13,15 @@ import type { Manifest } from '@facet/manifest';
 export const SERVER_INFO = { name: 'cordon', version: '0.7.0' } as const;
 export const PAYLOAD_TOOL = 'facet_payload';
 export const ACT_TOOL = 'facet_act';
+export const VERSION_TOOL = 'facet_version';
+export const REFRESH_TOOL = 'facet_refresh';
 
 /** The app has no network: everything goes through the host's postMessage bridge. */
 export const APP_UI_META = { csp: { connectDomains: [] as string[], resourceDomains: [] as string[] }, prefersBorder: true } as const;
 
 export interface ProxyClient {
   call(token: string, path: '/v1/render' | '/v1/actions', body: unknown): Promise<{ status: number; body: unknown }>;
+  get(token: string, path: '/v1/changes'): Promise<{ status: number; body: unknown }>;
 }
 
 export function httpProxyClient(baseUrl: string, doFetch: typeof fetch = fetch): ProxyClient {
@@ -32,22 +35,38 @@ export function httpProxyClient(baseUrl: string, doFetch: typeof fetch = fetch):
       });
       return { status: res.status, body: (await res.json().catch(() => ({}))) as unknown };
     },
+    async get(token, path) {
+      const res = await doFetch(new URL(path, baseUrl), { headers: { authorization: `Bearer ${token}`, 'x-facet-surface': 'mcp' }, signal: AbortSignal.timeout(5000) });
+      return { status: res.status, body: (await res.json().catch(() => ({}))) as unknown };
+    },
   };
 }
 
-/** Rendered payloads waiting for their app, per person, for the lifetime of their capabilities. */
+/**
+ * Rendered payloads waiting for their app, per person, for the lifetime of their capabilities, and what
+ * was asked for each render (widget and parameters, no data) for a while longer, so an open widget can
+ * be rendered again when the company's flags or policy change.
+ */
 export class PayloadCache {
   private readonly items = new Map<string, { owner: string; payload: UiPayload; expires: number }>();
+  private readonly requests = new Map<string, { owner: string; widget: string; params: Record<string, string>; expires: number }>();
   constructor(private readonly clock: () => number = Date.now) {}
-  put(owner: string, payload: UiPayload): void {
+  put(owner: string, payload: UiPayload, request?: { widget: string; params: Record<string, string> }): void {
     const now = this.clock();
     for (const [k, v] of this.items) if (v.expires < now) this.items.delete(k);
+    for (const [k, v] of this.requests) if (v.expires < now) this.requests.delete(k);
     this.items.set(payload.renderId, { owner, payload, expires: now + 90_000 });
+    if (request !== undefined) this.requests.set(payload.renderId, { owner, ...request, expires: now + 30 * 60_000 });
   }
   take(owner: string, renderId: string): UiPayload | undefined {
     const hit = this.items.get(renderId);
     if (hit === undefined || hit.owner !== owner || hit.expires < this.clock()) return undefined;
     return hit.payload;
+  }
+  request(owner: string, renderId: string): { widget: string; params: Record<string, string> } | undefined {
+    const hit = this.requests.get(renderId);
+    if (hit === undefined || hit.owner !== owner || hit.expires < this.clock()) return undefined;
+    return { widget: hit.widget, params: hit.params };
   }
 }
 
@@ -85,7 +104,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       const res = await deps.proxy.call(token, '/v1/render', { widget: id, params });
       const payload = (res.body as { payload?: UiPayload }).payload;
       if (res.status !== 200 || payload === undefined) return { isError: true, content: text(`${w.title} could not be shown (${String(res.status)}).`) };
-      deps.cache.put(owner, payload);
+      deps.cache.put(owner, payload, { widget: id, params });
       return {
         content: text(`Showing ${w.title} to the person. Summary for you: ${JSON.stringify(modelView(payload))}`),
         structuredContent: { renderId: payload.renderId, widget: id },
@@ -108,6 +127,32 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
     return payload === undefined
       ? { isError: true, content: text('This view expired; ask again.') }
       : { content: text('Payload delivered to the widget.'), structuredContent: { payload } };
+  });
+
+  registerAppTool(server, VERSION_TOOL, {
+    title: 'Cordon change counter (widget apps only)',
+    description: 'Used by Cordon widget apps to notice that flags, policy or the manifest changed. Not for the assistant.',
+    inputSchema: z.object({}),
+    _meta: { ui: { visibility: ['app'] } },
+  }, async () => {
+    const res = await deps.proxy.get(token, '/v1/changes');
+    const version = (res.body as { version?: unknown }).version;
+    return res.status === 200 && typeof version === 'number' ? { content: text('ok'), structuredContent: { version } } : { isError: true, content: text('No change counter.') };
+  });
+
+  registerAppTool(server, REFRESH_TOOL, {
+    title: 'Cordon refresh (widget apps only)',
+    description: 'Used by Cordon widget apps to render an open widget again after a change. Not for the assistant.',
+    inputSchema: z.object({ renderId: z.string().min(1).max(64) }),
+    _meta: { ui: { visibility: ['app'] } },
+  }, async ({ renderId }: { renderId: string }) => {
+    const req = deps.cache.request(owner, renderId);
+    if (req === undefined) return { isError: true, content: text('This view expired; ask again.') };
+    const res = await deps.proxy.call(token, '/v1/render', { widget: req.widget, params: req.params });
+    const payload = (res.body as { payload?: UiPayload }).payload;
+    if (res.status !== 200 || payload === undefined) return { isError: true, content: text('Could not render again.') };
+    deps.cache.put(owner, payload, req);
+    return { content: text('Rendered again for the widget.'), structuredContent: { payload } };
   });
 
   registerAppTool(server, ACT_TOOL, {

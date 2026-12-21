@@ -41,6 +41,10 @@ with the full text, in each tenant's audit chain.
 the manifest maps it or lists it as `withheld`, and so does a renamed field, a removed operation or an
 input the backend no longer takes. The Manifest tab shows the same check as you edit.
 
+Open screens can follow changes: when a flag, the policy or the manifest changes, the proxy's change feed
+(`/v1/changes`) moves and the widget renders again, so a button that is no longer allowed disappears by
+itself, in the console (the "Push changes to open screens" switch) and in an MCP host.
+
 ## Your own stack
 `FACET_AUTH=oidc` connects the proxy to your IdP (Okta, Auth0, Entra ID, Keycloak or any OpenID Connect
 provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come

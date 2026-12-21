@@ -1,7 +1,7 @@
 // FlagsAdapter over OpenFeature (CNCF): any provider plugs in (flagd, LaunchDarkly, Statsig, Unleash…).
 // The evaluation context carries the user as `targetingKey` and the tenant as `tenant`, so the company's
 // own targeting rules decide. A flag that errors or is unknown evaluates to false (fail closed).
-import { OpenFeature, type Client, type Provider } from '@openfeature/server-sdk';
+import { OpenFeature, ProviderEvents, type Client, type Provider } from '@openfeature/server-sdk';
 import type { FlagsAdapter } from './types';
 
 export function openFeatureFlags(client: Client): FlagsAdapter {
@@ -10,6 +10,11 @@ export function openFeatureFlags(client: Client): FlagsAdapter {
       const ctx = { targetingKey: userId, tenant: tenantId };
       const values = await Promise.all(keys.map((k) => client.getBooleanValue(k, false, ctx).catch(() => false)));
       return Object.fromEntries(keys.map((k, i) => [k, values[i] === true]));
+    },
+    onChange(listener) {
+      const handler = () => listener();
+      client.addHandler(ProviderEvents.ConfigurationChanged, handler);
+      return () => client.removeHandler(ProviderEvents.ConfigurationChanged, handler);
     },
   };
 }

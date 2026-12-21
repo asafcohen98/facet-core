@@ -9,6 +9,7 @@ export interface MockFlags extends FlagsAdapter {
 
 export function createMockFlags(initial: Readonly<Record<string, Readonly<Record<string, boolean>>>>): MockFlags {
   const byTenant = new Map(Object.entries(initial).map(([t, f]) => [t, { ...f }]));
+  const listeners = new Set<() => void>();
   return {
     async evaluate({ tenantId }, keys) {
       const f = byTenant.get(tenantId) ?? {};
@@ -18,6 +19,11 @@ export function createMockFlags(initial: Readonly<Record<string, Readonly<Record
       const f = byTenant.get(tenantId) ?? {};
       f[key] = value;
       byTenant.set(tenantId, f);
+      for (const l of listeners) l();
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     snapshot: (tenantId) => ({ ...(byTenant.get(tenantId) ?? {}) }),
   };

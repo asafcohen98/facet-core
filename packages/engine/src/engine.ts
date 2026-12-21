@@ -76,6 +76,18 @@ export interface Engine {
    * each listed tenant's audit chain.
    */
   updateManifest(next: Manifest, change: ManifestUpdate): Promise<{ hash: string; changes: ManifestChange[] }>;
+  /** Something that decides what people see changed (flags, policy, manifest): open screens should re-render. */
+  notifyChange(reason: ChangeReason, tenantId?: string): void;
+  /** The change counter for the token's tenant: a client re-renders when it moves. */
+  changeVersion(token: string): Promise<{ ok: true; tenantId: string; version: number } | { ok: false; status: 401 }>;
+  onChange(listener: (e: ChangeEvent) => void): () => void;
+}
+
+export type ChangeReason = 'flags' | 'policy' | 'manifest';
+export interface ChangeEvent {
+  readonly reason: ChangeReason;
+  /** Absent: every tenant. */
+  readonly tenantId?: string;
 }
 
 export interface ManifestUpdate {
@@ -91,6 +103,17 @@ export function createEngine(d: EngineDeps): Engine {
   const now = d.clock ?? Date.now;
   let manifest = d.manifest;
   let manifestHash: string | undefined;
+  // Change feed: a global counter plus one per tenant, so a tenant's version moves on its own and on global changes.
+  let globalVersion = 0;
+  const tenantVersion = new Map<string, number>();
+  const changeListeners = new Set<(e: ChangeEvent) => void>();
+  const notifyChange = (reason: ChangeReason, tenantId?: string) => {
+    if (tenantId === undefined) globalVersion += 1;
+    else tenantVersion.set(tenantId, (tenantVersion.get(tenantId) ?? 0) + 1);
+    const e: ChangeEvent = tenantId === undefined ? { reason } : { reason, tenantId };
+    for (const l of changeListeners) l(e);
+  };
+  d.flags.onChange?.(() => notifyChange('flags'));
   const iso = () => new Date(now()).toISOString();
 
   const principalOf = async (token: string): Promise<Principal | undefined> => {
@@ -460,6 +483,16 @@ export function createEngine(d: EngineDeps): Engine {
     verify: async (tenantId) => verifyChain(await d.store.listAudit(tenantId), tenantId),
     snapshot: (hash) => d.store.getSnapshot(hash),
     updateManifest,
+    notifyChange,
+    async changeVersion(token) {
+      const p = await principalOf(token);
+      if (p === undefined) return { ok: false, status: 401 };
+      return { ok: true, tenantId: p.tenantId, version: globalVersion + (tenantVersion.get(p.tenantId) ?? 0) };
+    },
+    onChange(listener) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
   };
 
   async function updateManifest(next: Manifest, u: ManifestUpdate): Promise<{ hash: string; changes: ManifestChange[] }> {
@@ -469,6 +502,7 @@ export function createEngine(d: EngineDeps): Engine {
     const previous = manifestHash;
     manifest = next;
     manifestHash = hash;
+    notifyChange('manifest');
     for (const tenantId of u.tenants) {
       await audit({
         tenantId,

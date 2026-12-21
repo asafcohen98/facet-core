@@ -23,6 +23,8 @@ export interface AuthAdapter {
 /** The company's feature-flag service (LaunchDarkly, Statsig, Unleash, their own). */
 export interface FlagsAdapter {
   evaluate(subject: { readonly tenantId: string; readonly userId: string }, keys: readonly string[]): Promise<Readonly<Record<string, boolean>>>;
+  /** Called when the flag service's configuration changes (so open screens can be refreshed). Returns an unsubscribe. */
+  onChange?(listener: () => void): () => void;
 }
 
 export interface BackendContext {

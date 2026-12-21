@@ -154,3 +154,24 @@ test('the manifest editor shows the backend contract, and what would fail CI', a
   await yaml.fill((await yaml.inputValue()).replace('    withheld: [refunded]\n', ''));
   await expect(page.getByTestId('manifest-contract')).toContainText('listInvoices returns refunded, which the manifest neither maps nor withholds');
 });
+
+test('with changes pushed, a role taken away removes the Refund button from the open screen by itself', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
+  await page.getByTestId('live-switch').click();
+  await page.getByTestId('role-viewer').click();
+  await expect(page.getByTestId('live-note')).toContainText('policy');
+  await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
+});
+
+test('an open widget inside the MCP host follows a flag flip without a click', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('tab', { name: 'In an MCP host' }).click();
+  const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
+  await host.getByRole('button', { name: 'Send' }).click();
+  const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
+  await expect(app.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
+  await page.getByTestId('flag-refunds_v2').click();
+  await expect(app.getByTestId('live-update')).toBeVisible({ timeout: 30_000 });
+  await expect(app.getByRole('button', { name: 'Refund' })).toHaveCount(0);
+});
