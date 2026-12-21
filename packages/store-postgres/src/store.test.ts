@@ -80,5 +80,11 @@ describe('Postgres store', () => {
     expect(log.map((e) => e.outcome)).toEqual(['rendered', 'executed', 'blocked']);
     expect(verifyChain(log, 'orbitly')).toMatchObject({ ok: true });
     expect(await reopened.getSnapshot(log[0]!.snapshot!)).toMatchObject({ widget: 'invoices' });
+
+    // Retention: the payload goes, the entry and the chain stay.
+    expect(await reopened.purgeRenderSnapshots('2000-01-01T00:00:00.000Z')).toBe(0);
+    expect(await reopened.purgeRenderSnapshots('2999-01-01T00:00:00.000Z')).toBe(1);
+    expect(await reopened.getSnapshot(log[0]!.snapshot!)).toBeUndefined();
+    expect(verifyChain(await reopened.listAudit('orbitly'), 'orbitly')).toMatchObject({ ok: true, count: 3 });
   });
 });

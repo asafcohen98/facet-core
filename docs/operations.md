@@ -41,7 +41,7 @@ Two Secrets are yours to create; the chart never holds a secret value:
 
 - `proxy.existingSecret` (default `cordon-env`): environment variables such as `DATABASE_URL`,
   `REDIS_URL`, `CORDON_BACKEND_CLIENT_SECRET`, `CORDON_POLICY_WEBHOOK_SECRET`,
-  `CORDON_FLAGS_HTTP_TOKEN`, `CORDON_OPA_TOKEN`, `FACET_CHANGES_HOOK_SECRET`.
+  `CORDON_FLAGS_HTTP_TOKEN`, `CORDON_OPA_TOKEN`, `CORDON_SNAPSHOT_KEYS`, `FACET_CHANGES_HOOK_SECRET`.
 - `signingKey.secretName` (default `cordon-signing-key`): `signing.pem` and `signing.pub.pem`,
   plus any older public keys still accepted during a rotation.
 
@@ -58,6 +58,8 @@ Everything defaults to the self-contained demo. A company sets these:
 | Backend | `CORDON_BACKEND_URL`, `CORDON_BACKEND_OPENAPI` or `CORDON_BACKEND_OPS`, `CORDON_BACKEND_AUTH=service-key` / `client-credentials` / `none`, `CORDON_BACKEND_TOKEN_URL`, `CORDON_BACKEND_CLIENT_ID`, `CORDON_BACKEND_CLIENT_SECRET`, `CORDON_BACKEND_SCOPE`, `CORDON_BACKEND_TENANT_HEADER`, `CORDON_BACKEND_USER_HEADER` |
 | Storage | `FACET_STORE=postgres` + `DATABASE_URL`; `FACET_CAPABILITIES=redis` + `REDIS_URL` |
 | Signing | `CORDON_SIGNING_KEY` (path to the private key, public key beside it as `.pub.pem`), `CORDON_SIGNING_ALSO_ACCEPT` (comma-separated public key files) |
+| Limits | `CORDON_RATE_LIMIT_PER_MINUTE` (default 600), `CORDON_ACTION_RATE_LIMIT_PER_MINUTE` (default 60), per caller and per instance; 0 turns them off. `CORDON_TRUST_PROXY=1` (or the load balancer's addresses) behind an ingress |
+| Snapshots | `CORDON_SNAPSHOT_RETENTION_DAYS` (purge render payloads older than this; audit entries stay and still verify), `CORDON_SNAPSHOT_KEYS` (comma-separated `openssl rand -base64 32` keys; the first encrypts, all decrypt) |
 | Serving | `FACET_HOST`, `FACET_PORT`, `FACET_MANIFEST`, `FACET_DEMO=0` (turns off the demo routes) |
 
 The proxy refuses to start when the manifest calls a backend operation that the OpenAPI file or
@@ -80,6 +82,13 @@ publishes the keys it accepts at `/.well-known/jwks.json`. A rotation needs no d
 
 Approvals and audit entries signed with an old key stay verifiable as long as that public key is
 kept somewhere you can check against; keep retired public keys with your audit records.
+
+## Logs
+
+Proxy logs are JSON lines with the request id, method, route and status. Authorization headers,
+cookies and signatures are redacted, and query strings, bodies and client addresses are never
+written, so the logs hold no tokens and no customer data. What a person saw lives only in the audit
+log and its snapshots.
 
 ## Upgrades
 

@@ -127,3 +127,42 @@ export function backendFromEnv(env: Env, manifestOps: readonly string[], readFil
     ...(env.CORDON_BACKEND_USER_HEADER === undefined ? {} : { userHeader: env.CORDON_BACKEND_USER_HEADER }),
   };
 }
+
+/**
+ * How the proxy serves callers. CORDON_RATE_LIMIT_PER_MINUTE (default 600) and
+ * CORDON_ACTION_RATE_LIMIT_PER_MINUTE (default 60) are per caller and per instance; 0 turns limiting
+ * off. CORDON_TRUST_PROXY=1 (or a list of the load balancer's addresses) behind an ingress.
+ */
+export function servingFromEnv(env: Env): { rateLimit: false | { perMinute: number; actionsPerMinute: number } | undefined; trustProxy: boolean | string } {
+  const count = (k: string): number | undefined => {
+    const v = env[k]?.trim();
+    if (v === undefined || v === '') return undefined;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0) throw new Error(`${k} must be a whole number (0 turns limiting off)`);
+    return n;
+  };
+  const perMinute = count('CORDON_RATE_LIMIT_PER_MINUTE');
+  const actionsPerMinute = count('CORDON_ACTION_RATE_LIMIT_PER_MINUTE');
+  const off = perMinute === 0 || actionsPerMinute === 0;
+  const trust = env.CORDON_TRUST_PROXY?.trim();
+  return {
+    rateLimit: off ? false : perMinute === undefined && actionsPerMinute === undefined ? undefined : { perMinute: perMinute ?? 600, actionsPerMinute: actionsPerMinute ?? 60 },
+    trustProxy: trust === undefined || trust === '' || trust === '0' ? false : trust === '1' || trust === 'true' ? true : trust,
+  };
+}
+
+/**
+ * What happens to "what they saw" payloads. CORDON_SNAPSHOT_RETENTION_DAYS: purge render payloads
+ * older than this (the audit entries and their hashes stay). Unset: keep them. CORDON_SNAPSHOT_KEYS:
+ * comma-separated base64 32-byte keys; the first encrypts, all decrypt. Unset: stored as is (rely on
+ * the database's own encryption at rest).
+ */
+export function snapshotsFromEnv(env: Env): { retentionDays: number | undefined; keys: string[] } {
+  const d = env.CORDON_SNAPSHOT_RETENTION_DAYS?.trim();
+  let retentionDays: number | undefined;
+  if (d !== undefined && d !== '') {
+    retentionDays = Number(d);
+    if (!Number.isInteger(retentionDays) || retentionDays < 1) throw new Error('CORDON_SNAPSHOT_RETENTION_DAYS must be a whole number of days, 1 or more');
+  }
+  return { retentionDays, keys: list(env.CORDON_SNAPSHOT_KEYS) };
+}

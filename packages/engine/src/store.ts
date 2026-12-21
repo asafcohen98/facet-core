@@ -1,6 +1,7 @@
 // State the proxy keeps: the audit chain and its snapshots, used capability ids, approvals. In memory for
 // the POC (one process); the interface is what a Postgres + Redis implementation provides later.
 import { chainNext, type AuditEntry, type AuditEvent } from './audit';
+import { retiredSnapshots } from './retention';
 import type { Approval, ApprovalStatus } from './approvals';
 
 export interface Store {
@@ -8,6 +9,8 @@ export interface Store {
   listAudit(tenantId: string): Promise<readonly AuditEntry[]>;
   putSnapshot(hash: string, payload: unknown): Promise<void>;
   getSnapshot(hash: string): Promise<unknown>;
+  /** Deletes the render payloads that only entries from before `before` (ISO 8601) point to. Returns how many. */
+  purgeRenderSnapshots(before: string): Promise<number>;
   /** True the first time a capability id is seen, false on every replay. */
   consumeCapability(jti: string, expiresAt: number): Promise<boolean>;
   createApproval(a: Approval): Promise<void>;
@@ -49,6 +52,11 @@ export function createMemoryStore(clock: () => number = Date.now): MemoryStore {
     },
     async getSnapshot(hash) {
       return structuredClone(snapshots.get(hash));
+    },
+    async purgeRenderSnapshots(before) {
+      const gone = retiredSnapshots([...chains.values()].flat(), before);
+      for (const h of gone) snapshots.delete(h);
+      return gone.size;
     },
     async consumeCapability(jti, expiresAt) {
       const nowS = clock() / 1000;

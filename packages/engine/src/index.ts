@@ -7,3 +7,4 @@ export * from './capability';
 export * from './canonical';
 export * from './changes';
 export * from './governance';
+export * from './retention';

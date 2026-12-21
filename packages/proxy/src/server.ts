@@ -4,6 +4,7 @@
 // The /demo/* routes drive the live harness and exist only when a Demo is passed in.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Engine, AuditEntry, GovernanceResult, ManifestGovernance } from '@facet/engine';
 import type { Demo } from './demo';
@@ -14,16 +15,45 @@ export interface ProxyOptions {
   /** Manifest change requests: propose, approve with four eyes, roll back. Absent: no admin routes. */
   readonly governance?: ManifestGovernance;
   readonly allowedOrigins?: readonly string[];
-  readonly logger?: boolean;
+  /** true: log to stdout. A stream: log there (tests). */
+  readonly logger?: boolean | { readonly stream: { write(line: string): void } };
   /**
    * A shared secret for POST /v1/changes, the hook an IdP or policy pipeline calls when roles or policy
    * change outside Cordon. Absent: the route does not exist. At least 32 characters.
    */
   readonly changesHookSecret?: string;
+  /**
+   * Requests per minute per caller (the bearer token, or the address when there is none), on this
+   * instance. Actions get their own, lower limit. false turns limiting off (tests). Defaults: 600 / 60.
+   */
+  readonly rateLimit?: false | { readonly perMinute?: number; readonly actionsPerMinute?: number };
+  /** Behind a load balancer: true, or the trusted proxy addresses, so the caller's address is the real one. */
+  readonly trustProxy?: boolean | string;
 }
+
+export const DEFAULT_RATE_LIMIT_PER_MINUTE = 600;
+export const DEFAULT_ACTION_RATE_LIMIT_PER_MINUTE = 60;
+
+/**
+ * Log lines carry the method, the route and the status, never a header, a query string, a body or the
+ * caller's address: tokens, record ids and personal data stay out of the logs.
+ */
+export const LOGGER_OPTIONS = {
+  redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-cordon-signature"]'], censor: '[redacted]' },
+  serializers: {
+    req: (req: FastifyRequest) => ({ id: req.id, method: req.method, route: req.routeOptions.url ?? req.url.split('?')[0] ?? '' }),
+    res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode ?? 0 }),
+  },
+};
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected));
+
+/** The key a caller is counted under: a hash of its token (one user session), or its address. */
+const callerKey = (req: FastifyRequest): string => {
+  const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+  return token === undefined ? `ip:${req.ip}` : `t:${createHash('sha256').update(token).digest('base64url').slice(0, 22)}`;
+};
 
 const bearer = (req: FastifyRequest): string | undefined => /^Bearer ([\x21-\x7e]{1,4096})$/.exec(req.headers.authorization ?? '')?.[1];
 const surfaceOf = (req: FastifyRequest): string => {
@@ -33,7 +63,19 @@ const surfaceOf = (req: FastifyRequest): string => {
 const unauthorized = (reply: FastifyReply) => reply.code(401).send({ error: 'unauthorized', reason: 'Sign in again.' });
 
 export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
-  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: o.logger === true ? LOGGER_OPTIONS : typeof o.logger === 'object' ? { ...LOGGER_OPTIONS, stream: o.logger.stream } : false, bodyLimit: 64 * 1024, trustProxy: o.trustProxy ?? false });
+  const limits = o.rateLimit === false ? undefined : { perMinute: o.rateLimit?.perMinute ?? DEFAULT_RATE_LIMIT_PER_MINUTE, actionsPerMinute: o.rateLimit?.actionsPerMinute ?? DEFAULT_ACTION_RATE_LIMIT_PER_MINUTE };
+  if (limits !== undefined) {
+    await app.register(rateLimit, {
+      global: true,
+      max: limits.perMinute,
+      timeWindow: 60_000,
+      keyGenerator: callerKey,
+      // Health checks and the public keys are for load balancers and verifiers, not callers.
+      allowList: (req) => req.url === '/healthz' || req.url === '/readyz' || req.url === '/.well-known/jwks.json',
+      errorResponseBuilder: (_req, ctx) => ({ statusCode: 429, error: 'rate_limited', reason: `Too many requests. Try again in ${String(Math.ceil(ctx.ttl / 1000))} s.` }),
+    });
+  }
   await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff');
@@ -68,6 +110,7 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
 
   // ---------- Action Gate ----------
   app.post<{ Body: { capability: string; input?: unknown } }>('/v1/actions', {
+    ...(limits === undefined ? {} : { config: { rateLimit: { max: limits.actionsPerMinute, timeWindow: 60_000, keyGenerator: (req: FastifyRequest) => `act:${callerKey(req)}` } } }),
     schema: {
       body: {
         type: 'object', additionalProperties: false, required: ['capability'],

@@ -80,6 +80,19 @@ export async function createPostgresStore(db: Db, opts: { clock?: () => number; 
       const row = (await db.query<{ payload: unknown }>('SELECT payload FROM cordon.snapshots WHERE hash = $1', [hash])).rows[0];
       return row === undefined ? undefined : typeof row.payload === 'string' ? (JSON.parse(row.payload) as unknown) : row.payload;
     },
+    async purgeRenderSnapshots(before) {
+      // Render payloads that only entries older than the cut-off point to; manifest snapshots and payloads
+      // shown again later stay. The audit rows themselves are never touched.
+      const r = await db.query(
+        `DELETE FROM cordon.snapshots WHERE hash IN (
+           SELECT entry->>'snapshot' FROM cordon.audit WHERE entry->>'kind' = 'render' AND entry->>'at' < $1 AND entry ? 'snapshot'
+           EXCEPT
+           SELECT entry->>'snapshot' FROM cordon.audit WHERE entry ? 'snapshot' AND (entry->>'kind' <> 'render' OR entry->>'at' >= $1)
+         )`,
+        [before],
+      );
+      return r.rowCount ?? r.affectedRows ?? 0;
+    },
     async consumeCapability(jti, expiresAt) {
       await db.query('DELETE FROM cordon.used_capabilities WHERE expires_at < $1', [Math.floor(clock() / 1000) - 60]);
       return changed(await db.query('INSERT INTO cordon.used_capabilities (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING', [jti, Math.ceil(expiresAt)]));

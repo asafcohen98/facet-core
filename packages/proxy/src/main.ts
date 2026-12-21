@@ -8,12 +8,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
-import { createEngine, createManifestGovernance, createMemoryStore, signingKeysFromFile } from '@facet/engine';
+import { createEngine, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
-import { backendFromEnv, capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
+import { backendFromEnv, capabilitiesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
@@ -21,6 +21,10 @@ import { createDemoStack, flagdFileWriter } from './demo';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = (k: string, d: string) => process.env[k] ?? d;
+const serving = () => {
+  const s = servingFromEnv(process.env);
+  return { trustProxy: s.trustProxy, ...(s.rateLimit === undefined ? {} : { rateLimit: s.rateLimit }) };
+};
 const manifestText = readFileSync(env('FACET_MANIFEST', join(root, 'config/manifest.billing.yaml')), 'utf8');
 const billingUrl = env('BILLING_URL', 'http://127.0.0.1:4200');
 const serviceKey = env('BILLING_SERVICE_KEY', 'billing_service_key_local_only');
@@ -63,6 +67,14 @@ async function build() {
       await redis.connect();
       store = withRedisCapabilities(base, redis as unknown as RedisCommands);
     }
+    const snaps = snapshotsFromEnv(process.env);
+    if (snaps.keys.length > 0) store = withEncryptedSnapshots(store, snaps.keys.map(parseSnapshotKey));
+    if (snaps.retentionDays !== undefined) {
+      const days = snaps.retentionDays;
+      const purge = () => void store.purgeRenderSnapshots(new Date(Date.now() - days * 86_400_000).toISOString()).catch(onError);
+      purge();
+      setInterval(purge, 3_600_000).unref();
+    }
     const engine = createEngine({
       manifest: loadManifest(manifestText),
       manifestText,
@@ -90,7 +102,7 @@ async function build() {
     });
     await governance.init();
     const hook = process.env.FACET_CHANGES_HOOK_SECRET;
-    return buildProxy({ engine, governance, allowedOrigins, logger: true, ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    return buildProxy({ engine, governance, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -103,7 +115,7 @@ async function build() {
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
   const { engine, demo, governance } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
-  return buildProxy({ engine, governance, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true });
+  return buildProxy({ engine, governance, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
 }
 
 const app = await build();

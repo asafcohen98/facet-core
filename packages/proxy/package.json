@@ -20,6 +20,7 @@
     "@facet/store-postgres": "workspace:*",
     "@facet/store-redis": "workspace:*",
     "@fastify/cors": "11.4.3",
+    "@fastify/rate-limit": "11.3.0",
     "@openfeature/flagd-provider": "0.18.0",
     "@openfeature/server-sdk": "1.23.0",
     "fastify": "5.12.10",
