@@ -6,8 +6,8 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import type { JWK } from 'jose';
-import { createMockBilling } from '@facet/adapters';
+import type { JWK, JWTVerifyGetKey } from 'jose';
+import { createCordonAssertionVerifier, createMockBilling } from '@facet/adapters';
 import { buildBillingApi } from '@facet-app/billing-api';
 import { registerIdp, type IdpClient } from './idp';
 
@@ -30,8 +30,10 @@ export interface AcmeOptions {
   readonly cordonUrl: string;
   readonly password: string;
   readonly idpPrivateJwk?: JWK;
-  /** What Cordon presents to the billing API. */
-  readonly billingKey: string;
+  /** A static key Cordon may present to the billing API. Leave out to accept only Cordon's signed tokens. */
+  readonly billingKey?: string;
+  /** Accept Cordon's short-lived signed token per call, checked against these keys (Cordon's JWKS). */
+  readonly cordonAssertions?: { readonly keys: JWTVerifyGetKey; readonly issuer: string; readonly audience: string };
   /** Cordon signs policy questions with this (X-Cordon-Signature). */
   readonly policySecret: string;
   /** Cordon sends this as a bearer token when it asks for a flag. */
@@ -62,7 +64,11 @@ const TYPES: Readonly<Record<string, string>> = { '.html': 'text/html; charset=u
 
 export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
   const publicUrl = o.publicUrl.replace(/\/$/, '');
-  const app = buildBillingApi({ billing: createMockBilling(), serviceKey: o.billingKey, logger: o.logger ?? false });
+  const app = buildBillingApi({
+    billing: createMockBilling(), logger: o.logger ?? false,
+    ...(o.billingKey === undefined ? {} : { serviceKey: o.billingKey }),
+    ...(o.cordonAssertions === undefined ? {} : { cordon: createCordonAssertionVerifier(o.cordonAssertions) }),
+  });
   const clients: IdpClient[] = [
     { clientId: 'acme-portal', redirects: [`${publicUrl}/`] },
     ...(o.cordonConsoleUrl === undefined ? [] : [{ clientId: 'cordon-console', redirects: [`${o.cordonConsoleUrl.replace(/\/$/, '')}/`] }]),

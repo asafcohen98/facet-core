@@ -280,3 +280,26 @@ describe('An AI agent gets less than its person', () => {
     expect(last.surface).toBe('agent');
   });
 });
+
+describe('What the backend is told', () => {
+  it('each write carries a no-repeat key from its capability, and reads carry the log reference', async () => {
+    const seen: { op: string; ctx: Record<string, unknown> }[] = [];
+    const real = createMockBilling({ clock: () => clock });
+    const spy = {
+      read: async (op: string, p: Readonly<Record<string, string>>, ctx: Parameters<typeof real.read>[2]) => { seen.push({ op, ctx: { ...ctx } }); return real.read(op, p, ctx); },
+      execute: async (op: string, i: Readonly<Record<string, unknown>>, ctx: Parameters<typeof real.execute>[2]) => { seen.push({ op, ctx: { ...ctx } }); return real.execute(op, i, ctx); },
+    };
+    const { privatePem, publicPem } = generatePem();
+    const e = createEngine({ manifest, auth, flags, backend: spy, keys: await loadSigningKeys(privatePem, publicPem), store, clock: () => clock });
+    const r = await e.render({ token: await as('sam@orbitly'), widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'test' });
+    if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
+    expect(seen[0]!.ctx.requestId).toBe(r.payload.renderId);
+    const cap = refundOf(r.payload, 'ORB-1002').capability;
+    await e.act({ token: await as('sam@orbitly'), capability: cap, input: { amount: 10 }, surface: 'test' });
+    const write = seen.find((s) => s.op === 'createRefund')!;
+    expect(write.ctx.idempotencyKey).toMatch(/^cordon-[0-9a-f-]{36}$/);
+    expect(write.ctx.idempotencyKey).toBe(`cordon-${String(write.ctx.requestId)}`);
+    const last = (await store.listAudit('orbitly')).at(-1)!;
+    expect(last.context.requestId).toBe(write.ctx.requestId);
+  });
+});

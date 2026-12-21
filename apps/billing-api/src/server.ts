@@ -1,15 +1,31 @@
-// The demo company's existing billing backend, over REST. Facet reaches it through the REST
-// BackendAdapter with a service key and the tenant in a header; agents never reach it directly.
+// The demo company's existing billing backend, over REST. Cordon reaches it through the REST
+// BackendAdapter; agents never reach it directly. It accepts a short-lived token Cordon signs per call
+// (tenant, person, agent and log entry inside; checked against Cordon's keys) and, for older setups, a
+// static service key with the tenant in a header. Writes carrying an Idempotency-Key run once.
 import { timingSafeEqual, createHash } from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
-import { BackendError, type MockBilling } from '@facet/adapters';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { BackendError, type CordonCaller, type MockBilling } from '@facet/adapters';
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const TENANT = /^[a-z][a-z0-9-]{0,39}$/;
 
-export function buildBillingApi(opts: { billing: MockBilling; serviceKey: string; logger?: boolean }): FastifyInstance {
+export interface BillingApiOptions {
+  readonly billing: MockBilling;
+  /** A static key, for setups that do not sign per call. Leave out to accept only Cordon's tokens. */
+  readonly serviceKey?: string;
+  /** Checks a Cordon assertion (createCordonAssertionVerifier). */
+  readonly cordon?: (token: string) => Promise<CordonCaller>;
+  readonly logger?: boolean;
+}
+
+const callers = new WeakMap<FastifyRequest, CordonCaller>();
+
+export function buildBillingApi(opts: BillingApiOptions): FastifyInstance {
+  if (opts.serviceKey === undefined && opts.cordon === undefined) throw new Error('the billing API needs a service key or a Cordon verifier');
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 64 * 1024 });
-  const key = digest(opts.serviceKey);
+  const key = opts.serviceKey === undefined ? undefined : digest(opts.serviceKey);
+  /** Results of writes by (tenant, Idempotency-Key): a repeat gets the first answer and runs nothing. */
+  const done = new Map<string, { status: number; body: unknown }>();
 
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff');
@@ -20,14 +36,44 @@ export function buildBillingApi(opts: { billing: MockBilling; serviceKey: string
 
   app.register(async (r) => {
     r.addHook('onRequest', async (req, reply) => {
-      const m = /^Bearer (.{1,512})$/.exec(req.headers.authorization ?? '');
-      if (m?.[1] === undefined || !timingSafeEqual(digest(m[1]), key)) return reply.code(401).send({ error: 'unauthorized' });
+      const m = /^Bearer (.{1,4096})$/.exec(req.headers.authorization ?? '');
+      const bearer = m?.[1];
+      if (bearer === undefined) return reply.code(401).send({ error: 'unauthorized' });
+      if (opts.cordon !== undefined && bearer.split('.').length === 3) {
+        let caller: CordonCaller;
+        try {
+          caller = await opts.cordon(bearer);
+        } catch {
+          return reply.code(401).send({ error: 'unauthorized' });
+        }
+        // The tenant comes from the signed token; a header that says otherwise is refused, not believed.
+        const claimed = req.headers['x-tenant-id'];
+        if (!TENANT.test(caller.tenantId) || (claimed !== undefined && claimed !== caller.tenantId)) return reply.code(403).send({ error: 'tenant mismatch' });
+        callers.set(req, caller);
+        return undefined;
+      }
+      if (key === undefined || !timingSafeEqual(digest(bearer), key)) return reply.code(401).send({ error: 'unauthorized' });
       const t = req.headers['x-tenant-id'];
       if (typeof t !== 'string' || !TENANT.test(t)) return reply.code(400).send({ error: 'missing tenant' });
       return undefined;
     });
-    const ctx = (req: { headers: Record<string, unknown> }) => ({ tenantId: String(req.headers['x-tenant-id']), userId: String(req.headers['x-user-id'] ?? 'service') });
-    const read = async (op: string, params: Record<string, string>, req: { headers: Record<string, unknown> }, reply: { code: (n: number) => { send: (b: unknown) => unknown } }) => {
+    const ctx = (req: FastifyRequest) => {
+      const c = callers.get(req);
+      return c !== undefined ? { tenantId: c.tenantId, userId: c.userId } : { tenantId: String(req.headers['x-tenant-id']), userId: String(req.headers['x-user-id'] ?? 'service') };
+    };
+    /** Runs a write once per Idempotency-Key and tenant; a repeat gets the first answer. */
+    const once = async (req: FastifyRequest, run: () => Promise<{ status: number; body: unknown }>) => {
+      const k = req.headers['idempotency-key'];
+      if (typeof k !== 'string' || k === '' || k.length > 200) return run();
+      const id = `${ctx(req).tenantId}\u0000${k}`;
+      const prev = done.get(id);
+      if (prev !== undefined) return { ...prev, replayed: true };
+      const res = await run();
+      done.set(id, res);
+      if (done.size > 10_000) done.delete(done.keys().next().value as string);
+      return res;
+    };
+    const read = async (op: string, params: Record<string, string>, req: FastifyRequest, reply: { code: (n: number) => { send: (b: unknown) => unknown } }) => {
       try {
         return await opts.billing.read(op, params, ctx(req));
       } catch (e) {
@@ -44,17 +90,20 @@ export function buildBillingApi(opts: { billing: MockBilling; serviceKey: string
     r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown } }>('/credit-accounts/:id/grants', {
       schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 } }, required: ['amount', 'reason'] } },
     }, async (req, reply) => {
-      const res = await opts.billing.execute('issueCredit', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req));
+      const res = await once(req, () => opts.billing.execute('issueCredit', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req)));
+      if ('replayed' in res) reply.header('idempotent-replayed', 'true');
       return reply.code(res.status).send(res.body);
     });
     r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown } }>('/invoices/:id/refunds', {
       schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 } }, required: ['amount'] } },
     }, async (req, reply) => {
-      const res = await opts.billing.execute('createRefund', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req));
+      const res = await once(req, () => opts.billing.execute('createRefund', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req)));
+      if ('replayed' in res) reply.header('idempotent-replayed', 'true');
       return reply.code(res.status).send(res.body);
     });
     r.post('/demo/reset', async () => {
       opts.billing.reset();
+      done.clear();
       return { ok: true };
     });
   });

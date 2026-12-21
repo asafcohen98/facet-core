@@ -4,13 +4,16 @@
 //   CORDON_CONSOLE_URL       Cordon's console, allowed to sign admins in through Acme
 //   ACME_DEMO_PASSWORD       the password of every demo person
 //   ACME_IDP_PRIVATE_JWK     the sign-in signing key, as a JWK (JSON); without it a key is made at start
-//   ACME_BILLING_KEY         what Cordon presents to the billing API
+//   ACME_BILLING_KEY         a static key Cordon may present to the billing API (optional)
+//   ACME_CORDON_ISSUER       Cordon's public URL: the billing API then accepts Cordon's short-lived signed
+//                            token per call, checked against <issuer>/.well-known/jwks.json
+//   ACME_BILLING_AUDIENCE    the name those tokens must carry (default acme-billing-api)
 //   ACME_POLICY_SECRET       what Cordon signs its policy questions with
 //   ACME_FLAGS_TOKEN         what Cordon presents when it asks for a flag
 //   ACME_FLAGS_OFF           flags Acme has switched off, comma-separated
 //   ACME_PORTAL_DIR          the built portal (default: dist/ next to this app)
 import { fileURLToPath } from 'node:url';
-import type { JWK } from 'jose';
+import { createRemoteJWKSet, type JWK } from 'jose';
 import { buildAcme } from './server';
 
 const need = (k: string) => {
@@ -21,13 +24,20 @@ const need = (k: string) => {
 const port = Number(process.env.PORT ?? process.env.ACME_PORT ?? 4600);
 const publicUrl = process.env.ACME_PUBLIC_URL ?? `http://localhost:${String(port)}`;
 const jwk = process.env.ACME_IDP_PRIVATE_JWK;
+const cordonIssuer = process.env.ACME_CORDON_ISSUER?.trim().replace(/\/$/, '') || undefined;
 const app = await buildAcme({
   publicUrl,
   cordonUrl: process.env.CORDON_URL ?? 'http://localhost:4000',
   ...(process.env.CORDON_CONSOLE_URL === undefined ? {} : { cordonConsoleUrl: process.env.CORDON_CONSOLE_URL }),
   password: need('ACME_DEMO_PASSWORD'),
   ...(jwk === undefined || jwk === '' ? {} : { idpPrivateJwk: JSON.parse(jwk) as JWK }),
-  billingKey: need('ACME_BILLING_KEY'),
+  ...(process.env.ACME_BILLING_KEY === undefined || process.env.ACME_BILLING_KEY === '' ? {} : { billingKey: process.env.ACME_BILLING_KEY }),
+  ...(cordonIssuer === undefined ? {} : {
+    cordonAssertions: {
+      keys: createRemoteJWKSet(new URL(`${cordonIssuer}/.well-known/jwks.json`), { cooldownDuration: 30_000, timeoutDuration: 3000 }),
+      issuer: cordonIssuer, audience: process.env.ACME_BILLING_AUDIENCE ?? 'acme-billing-api',
+    },
+  }),
   policySecret: need('ACME_POLICY_SECRET'),
   flagsToken: need('ACME_FLAGS_TOKEN'),
   flagsOff: (process.env.ACME_FLAGS_OFF ?? '').split(',').map((f) => f.trim()).filter(Boolean),

@@ -59,3 +59,50 @@ describe('openapi.yaml describes what the API really returns', () => {
     expect(Object.keys(grant.json() as object).sort()).toEqual(keys('CreditGrant'));
   });
 });
+
+describe('Cordon signs each call instead of a standing key', () => {
+  const setup = async () => {
+    const { generateKeyPair, exportJWK, createLocalJWKSet } = await import('jose');
+    const { cordonAssertionAuth, createCordonAssertionVerifier } = await import('@facet/adapters');
+    const { privateKey, publicKey } = await generateKeyPair('Ed25519');
+    const jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'Ed25519' }] });
+    const billing = createMockBilling();
+    const app = buildBillingApi({ billing, cordon: createCordonAssertionVerifier({ keys: jwks, issuer: 'https://cordon.example', audience: 'billing' }) });
+    const auth = cordonAssertionAuth({ key: { privateKey, kid: 'k1' }, issuer: 'https://cordon.example', audience: 'billing' });
+    const backend = createRestBackend({
+      baseUrl: 'http://billing.local', auth, ops: BILLING_REST_OPS,
+      fetch: async (url, init) => {
+        const u = new URL(String(url));
+        const res = await app.inject({ method: init?.method as 'GET', url: u.pathname + u.search, headers: init?.headers as Record<string, string>, ...(init?.body === undefined ? {} : { payload: String(init.body) }) });
+        return new Response(res.body === '' ? null : res.body, { status: res.statusCode, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    return { app, backend, auth };
+  };
+
+  it('accepts the signed token, takes the tenant from it, and runs a write once per Idempotency-Key', async () => {
+    const { backend } = await setup();
+    const ctx = { tenantId: 'orbitly', userId: 'sam@orbitly', requestId: 'cap-1', idempotencyKey: 'cordon-cap-1' };
+    const first = await backend.execute('createRefund', { id: 'inv_o_1002', amount: 20 }, ctx);
+    const again = await backend.execute('createRefund', { id: 'inv_o_1002', amount: 20 }, ctx);
+    expect(first).toMatchObject({ ok: true, status: 201 });
+    expect(again.body).toEqual(first.body);
+    const inv = (await backend.read('getInvoice', { id: 'inv_o_1002' }, { tenantId: 'orbitly', userId: 'sam@orbitly' })) as { refundable: number };
+    const fresh = (await createMockBilling().read('getInvoice', { id: 'inv_o_1002' }, { tenantId: 'orbitly', userId: 'x' })) as { refundable: number };
+    expect(inv.refundable).toBe(fresh.refundable - 20);
+  });
+
+  it('refuses no token, a static key, a token signed by another key, and a tenant header that disagrees with the token', async () => {
+    const { app, auth } = await setup();
+    expect((await app.inject({ method: 'GET', url: '/invoices', headers: { 'x-tenant-id': 'orbitly' } })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/invoices', headers: { authorization: 'Bearer k', 'x-tenant-id': 'orbitly' } })).statusCode).toBe(401);
+    const { cordonAssertionAuth } = await import('@facet/adapters');
+    const { generateKeyPair } = await import('jose');
+    const other = cordonAssertionAuth({ key: { privateKey: (await generateKeyPair('Ed25519')).privateKey, kid: 'k1' }, issuer: 'https://cordon.example', audience: 'billing' });
+    const forged = await other.headers({ tenantId: 'orbitly', userId: 'sam@orbitly' });
+    expect((await app.inject({ method: 'GET', url: '/invoices', headers: { ...forged } })).statusCode).toBe(401);
+    const good = await auth.headers({ tenantId: 'orbitly', userId: 'sam@orbitly' });
+    expect((await app.inject({ method: 'GET', url: '/invoices', headers: { ...good, 'x-tenant-id': 'kestrel' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/invoices', headers: { ...good } })).statusCode).toBe(200);
+  });
+});

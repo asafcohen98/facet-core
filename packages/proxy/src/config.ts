@@ -1,6 +1,6 @@
 // Production configuration from the environment: connecting Cordon to the company's own IdP.
 import { readFileSync } from 'node:fs';
-import { BILLING_REST_OPS, clientCredentialsAuth, createCerbosPolicy, createOpaPolicy, createPermitPolicy, noBackendAuth, opsFromOpenApi, opsFromYaml, serviceKeyAuth, type RestBackendOptions, type RestOp, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
+import { BILLING_REST_OPS, clientCredentialsAuth, cordonAssertionAuth, type CordonAssertionOptions, createCerbosPolicy, createOpaPolicy, createPermitPolicy, noBackendAuth, opsFromOpenApi, opsFromYaml, serviceKeyAuth, type RestBackendOptions, type RestOp, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -99,13 +99,18 @@ export function capabilitiesFromEnv(env: Env): 'store' | { redisUrl: string } {
  *   CORDON_BACKEND_URL (or BILLING_URL)
  *   CORDON_BACKEND_OPENAPI (operations from its OpenAPI file) or CORDON_BACKEND_OPS (a YAML ops file);
  *     neither: the demo billing API's operations
- *   CORDON_BACKEND_AUTH = service-key (CORDON_BACKEND_SERVICE_KEY or BILLING_SERVICE_KEY)
+ *   CORDON_BACKEND_AUTH = cordon-jwt (a 60 s token Cordon signs per call; CORDON_BACKEND_AUDIENCE, issuer CORDON_PUBLIC_URL)
+ *                       | service-key (CORDON_BACKEND_SERVICE_KEY or BILLING_SERVICE_KEY)
  *                       | client-credentials (CORDON_BACKEND_TOKEN_URL, _CLIENT_ID, _CLIENT_SECRET, _SCOPE?, _AUDIENCE?)
  *                       | none
  *   CORDON_BACKEND_TENANT_HEADER / CORDON_BACKEND_USER_HEADER (defaults x-tenant-id / x-user-id)
  * Every operation the manifest calls must exist, or the proxy refuses to start.
  */
-export function backendFromEnv(env: Env, manifestOps: readonly string[], readFile: (path: string) => string = (p) => readFileSync(p, 'utf8')): RestBackendOptions {
+export function backendFromEnv(
+  env: Env, manifestOps: readonly string[], readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
+  /** Cordon's own signing key, for CORDON_BACKEND_AUTH=cordon-jwt. */
+  signingKey?: CordonAssertionOptions['key'],
+): RestBackendOptions {
   const baseUrl = env.CORDON_BACKEND_URL ?? env.BILLING_URL ?? 'http://127.0.0.1:4200';
   const ops: Readonly<Record<string, RestOp>> = env.CORDON_BACKEND_OPENAPI !== undefined
     ? opsFromOpenApi(readFile(env.CORDON_BACKEND_OPENAPI))
@@ -119,8 +124,12 @@ export function backendFromEnv(env: Env, manifestOps: readonly string[], readFil
       ...(env.CORDON_BACKEND_SCOPE === undefined ? {} : { scope: env.CORDON_BACKEND_SCOPE }), ...(env.CORDON_BACKEND_AUDIENCE === undefined ? {} : { audience: env.CORDON_BACKEND_AUDIENCE }),
     })
     : kind === 'service-key' ? serviceKeyAuth(env.CORDON_BACKEND_SERVICE_KEY ?? env.BILLING_SERVICE_KEY ?? 'billing_service_key_local_only')
+    : kind === 'cordon-jwt' ? cordonAssertionAuth({
+      key: signingKey ?? (() => { throw new Error('CORDON_BACKEND_AUTH=cordon-jwt needs Cordon\'s signing key'); })(),
+      issuer: required(env, 'CORDON_PUBLIC_URL'), audience: required(env, 'CORDON_BACKEND_AUDIENCE'),
+    })
     : undefined;
-  if (auth === undefined) throw new Error('CORDON_BACKEND_AUTH must be service-key, client-credentials or none');
+  if (auth === undefined) throw new Error('CORDON_BACKEND_AUTH must be cordon-jwt, service-key, client-credentials or none');
   return {
     baseUrl, ops, auth,
     ...(env.CORDON_BACKEND_TENANT_HEADER === undefined ? {} : { tenantHeader: env.CORDON_BACKEND_TENANT_HEADER }),

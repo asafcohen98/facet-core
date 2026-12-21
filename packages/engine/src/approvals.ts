@@ -14,7 +14,7 @@ export interface ApprovalRequest {
   readonly label: string;
   readonly recordId: string;
   readonly input: Readonly<Record<string, Json>>;
-  readonly requestedBy: { readonly userId: string; readonly roles: readonly string[] };
+  readonly requestedBy: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
   readonly requestedAt: string;
   readonly expiresAt: string;
   readonly approvers: readonly string[];

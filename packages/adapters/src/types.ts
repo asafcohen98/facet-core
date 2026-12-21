@@ -50,6 +50,12 @@ export interface FlagsAdapter {
 export interface BackendContext {
   readonly tenantId: string;
   readonly userId: string;
+  /** The AI agent acting for the user, if any. */
+  readonly agent?: string;
+  /** Links the call to Cordon's activity log: the render id, the capability id or the approval id. */
+  readonly requestId?: string;
+  /** Writes only: the same key for the same action, so the backend can refuse to run it twice. */
+  readonly idempotencyKey?: string;
 }
 
 export interface BackendResult {

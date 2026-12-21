@@ -34,7 +34,18 @@ const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http:
 const authMode = env('FACET_AUTH', 'demo');
 if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
 
-const backend = createRestBackend(backendFromEnv(process.env, manifestOps(loadManifest(manifestText))));
+// CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
+// accepts during a rotation (see docs/operations.md).
+// On a platform with no lasting disk (serverless containers), the pair comes in as PEM text instead:
+// CORDON_SIGNING_PRIVATE_KEY_PEM and CORDON_SIGNING_PUBLIC_KEY_PEM, so every instance signs alike.
+const signingKeys = process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && process.env.CORDON_SIGNING_PUBLIC_KEY_PEM !== undefined
+  ? await loadSigningKeys(process.env.CORDON_SIGNING_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'), process.env.CORDON_SIGNING_PUBLIC_KEY_PEM.replace(/\\n/g, '\n'))
+  : await signingKeysFromFile(process.env.CORDON_SIGNING_KEY ?? env('FACET_SIGNING_KEY', join(root, '.facet/signing')), {
+    create: process.env.CORDON_SIGNING_KEY === undefined,
+    alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
+  });
+
+const backend = createRestBackend(backendFromEnv(process.env, manifestOps(loadManifest(manifestText)), undefined, signingKeys));
 
 // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
 const companyFlagd = () => {
@@ -83,16 +94,7 @@ async function build() {
       auth,
       flags,
       backend,
-      // CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
-      // accepts during a rotation (see docs/operations.md).
-      // On a platform with no lasting disk (serverless containers), the pair comes in as PEM text instead:
-      // CORDON_SIGNING_PRIVATE_KEY_PEM and CORDON_SIGNING_PUBLIC_KEY_PEM, so every instance signs alike.
-      keys: process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && process.env.CORDON_SIGNING_PUBLIC_KEY_PEM !== undefined
-        ? await loadSigningKeys(process.env.CORDON_SIGNING_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'), process.env.CORDON_SIGNING_PUBLIC_KEY_PEM.replace(/\\n/g, '\n'))
-        : await signingKeysFromFile(process.env.CORDON_SIGNING_KEY ?? env('FACET_SIGNING_KEY', join(root, '.facet/signing')), {
-          create: process.env.CORDON_SIGNING_KEY === undefined,
-          alsoAccept: (process.env.CORDON_SIGNING_ALSO_ACCEPT ?? '').split(',').map((p) => p.trim()).filter(Boolean),
-        }),
+      keys: signingKeys,
       store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,

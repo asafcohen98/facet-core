@@ -55,7 +55,7 @@ Everything defaults to the self-contained demo. A company sets these:
 | Policy | `CORDON_POLICY_PROVIDER=opa` (`CORDON_OPA_URL`, `CORDON_OPA_POLICY_PATH`) or `webhook` (`CORDON_POLICY_WEBHOOK_URL`, `CORDON_POLICY_WEBHOOK_SECRET`) |
 | Flags | `CORDON_FLAG_PROVIDER=openfeature` (flagd: `FLAGD_HOST`, `FLAGD_PORT`, or `CORDON_FLAGD_FILE`) or `http` (`CORDON_FLAGS_HTTP_URL`, `CORDON_FLAGS_HTTP_TOKEN` or `CORDON_FLAGS_HTTP_HMAC_SECRET`) |
 | Timing | `CORDON_PROVIDER_TIMEOUT_MS` (default 150), `CORDON_RENDER_CACHE_TTL_MS` (default 15000; the Action Gate never uses the cache) |
-| Backend | `CORDON_BACKEND_URL`, `CORDON_BACKEND_OPENAPI` or `CORDON_BACKEND_OPS`, `CORDON_BACKEND_AUTH=service-key` / `client-credentials` / `none`, `CORDON_BACKEND_TOKEN_URL`, `CORDON_BACKEND_CLIENT_ID`, `CORDON_BACKEND_CLIENT_SECRET`, `CORDON_BACKEND_SCOPE`, `CORDON_BACKEND_TENANT_HEADER`, `CORDON_BACKEND_USER_HEADER` |
+| Backend | `CORDON_BACKEND_URL`, `CORDON_BACKEND_OPENAPI` or `CORDON_BACKEND_OPS`, `CORDON_BACKEND_AUTH=cordon-jwt` (with `CORDON_BACKEND_AUDIENCE`) / `service-key` / `client-credentials` / `none`, `CORDON_BACKEND_TOKEN_URL`, `CORDON_BACKEND_CLIENT_ID`, `CORDON_BACKEND_CLIENT_SECRET`, `CORDON_BACKEND_SCOPE`, `CORDON_BACKEND_TENANT_HEADER`, `CORDON_BACKEND_USER_HEADER` |
 | Storage | `FACET_STORE=postgres` + `DATABASE_URL`; `FACET_CAPABILITIES=redis` + `REDIS_URL` |
 | Signing | `CORDON_SIGNING_KEY` (path to the private key, public key beside it as `.pub.pem`), `CORDON_SIGNING_ALSO_ACCEPT` (comma-separated public key files) |
 | Limits | `CORDON_RATE_LIMIT_PER_MINUTE` (default 600), `CORDON_ACTION_RATE_LIMIT_PER_MINUTE` (default 60), per caller and per instance; 0 turns them off. `CORDON_TRUST_PROXY=1` (or the load balancer's addresses) behind an ingress |
@@ -132,3 +132,21 @@ Who can do what comes from your roles, through the policy provider:
 
 Opening what a person saw is written to that tenant's log with the admin's name, so viewing customer
 data is itself audited.
+
+## Calls to the company's backend
+
+With `CORDON_BACKEND_AUTH=cordon-jwt`, Cordon sends no standing key. Each call carries a token Cordon
+signs with its own key (Ed25519, 60 seconds, a fresh `jti` each time) that names:
+
+| Claim | Meaning |
+|---|---|
+| `iss` | Cordon (`CORDON_PUBLIC_URL`) |
+| `aud` | this backend (`CORDON_BACKEND_AUDIENCE`): a token for one backend is refused by another |
+| `sub`, `tenant_id` | the person and their organisation; the backend takes the tenant from here, not from a header |
+| `act.sub` | the AI agent acting for the person, when there is one |
+| `audit_ref` | the render, capability or approval id, which Cordon's activity log records as `requestId` |
+
+The backend checks it against Cordon's keys at `/.well-known/jwks.json`
+(`createCordonAssertionVerifier` in `@facet/adapters` does this in a few lines). Every write also
+carries `Idempotency-Key: cordon-<capability id>` (or `cordon-approval-<approval id>` for an approved
+request), the same on every retry, so a backend that honours it never runs an action twice.

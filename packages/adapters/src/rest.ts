@@ -2,7 +2,7 @@
 // method and a path template; path parameters are encoded, query and body keys are allowlisted per op.
 // The proxy's service credential is sent server-side only; the agent never sees it.
 import type { BackendAuth } from './backend-config';
-import { BackendError, type BackendAdapter } from './types';
+import { BackendError, type BackendAdapter, type BackendContext } from './types';
 
 export interface RestOp {
   readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -58,10 +58,13 @@ export function buildPath(template: string, params: Readonly<Record<string, unkn
 export function createRestBackend(o: RestBackendOptions): BackendAdapter {
   const doFetch = o.fetch ?? fetch;
   if (o.auth === undefined && o.serviceKey === undefined) throw new Error('the REST backend needs a serviceKey or an auth');
-  const authHeaders = o.auth?.headers.bind(o.auth) ?? (() => Promise.resolve({ authorization: `Bearer ${o.serviceKey ?? ''}` }));
+  const auth0 = o.auth;
+  const authHeaders: (ctx: BackendContext) => Promise<Readonly<Record<string, string>>> = auth0 === undefined
+    ? () => Promise.resolve({ authorization: `Bearer ${o.serviceKey ?? ''}` })
+    : (ctx) => auth0.headers(ctx);
   const tenantHeader = o.tenantHeader ?? 'x-tenant-id';
   const userHeader = o.userHeader ?? 'x-user-id';
-  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: { tenantId: string; userId: string }) => {
+  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext) => {
     const op = Object.hasOwn(o.ops, opName) ? o.ops[opName] : undefined;
     if (op === undefined) throw new BackendError('unknown_op', `unknown op ${opName}`);
     const { path, used } = buildPath(op.path, values);
@@ -71,12 +74,17 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
       if (!used.has(q) && (typeof v === 'string' || typeof v === 'number')) url.searchParams.set(q, String(v));
     }
     const body = op.body === undefined ? undefined : JSON.stringify(Object.fromEntries(op.body.filter((k) => values[k] !== undefined).map((k) => [k, values[k]])));
-    const auth = await authHeaders();
+    const auth = await authHeaders(ctx);
     let res: Response;
     try {
       res = await doFetch(url, {
         method: op.method,
-        headers: { ...auth, [tenantHeader]: ctx.tenantId, [userHeader]: ctx.userId, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: {
+          ...auth, [tenantHeader]: ctx.tenantId, [userHeader]: ctx.userId, accept: 'application/json',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          // The same key for the same action (Cordon derives it from the capability or the approval), so a retry never runs twice.
+          ...(ctx.idempotencyKey === undefined || op.method === 'GET' ? {} : { 'idempotency-key': ctx.idempotencyKey }),
+        },
         ...(body === undefined ? {} : { body }),
         signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
         redirect: 'error',

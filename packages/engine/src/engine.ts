@@ -71,6 +71,12 @@ interface Ctx {
 const actorOf = (p: Principal) => ({ userId: p.userId, roles: [...p.roles], ...(p.agent === undefined ? {} : { agent: p.agent }) });
 /** The surface is the token's word when an agent acts: a header cannot make an agent look like the person's own app. */
 const surfaceFor = (p: Principal, claimed: string) => (p.agent === undefined ? claimed : claimed === 'mcp' ? 'mcp' : 'agent');
+/** What the backend is told about a call: who, for which agent, which log entry, and the no-repeat key on writes. */
+const backendCtx = (p: Pick<Principal, 'tenantId' | 'userId' | 'agent'>, requestId: string, idempotencyKey?: string) => ({
+  tenantId: p.tenantId, userId: p.userId, requestId,
+  ...(p.agent === undefined ? {} : { agent: p.agent }),
+  ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+});
 const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
 
 const isValue = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);
@@ -254,7 +260,7 @@ export function createEngine(d: EngineDeps): Engine {
     let data: unknown;
     const tb = performance.now();
     try {
-      data = await d.backend.read(w.source.op, params, { tenantId: principal.tenantId, userId: principal.userId });
+      data = await d.backend.read(w.source.op, params, backendCtx(principal, renderId));
     } catch (e) {
       backendMs += performance.now() - tb;
       if (e instanceof BackendError && e.code === 'not_found') return finish(unavailable(req.widget, w.title, renderId, 'Nothing found.'), 'unavailable', 'backend:not-found', {}, 'Not found.');
@@ -397,8 +403,10 @@ export function createEngine(d: EngineDeps): Engine {
     if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
     const actor = actorOf(principal);
     const ctx = await contextOf(principal, true); // live: never from a cache on the action path
+    /** The capability id, once known: the backend gets it as audit_ref, so its logs and Cordon's line up. */
+    const ref: { requestId?: string } = {};
     const record = async (e: Omit<AuditEvent, 'at' | 'tenantId' | 'actor' | 'kind' | 'surface' | 'context'> & { context?: Record<string, Json> }) =>
-      audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: surfaceFor(principal, req.surface), ...e, context: contextJson(ctx, e.context ?? {}) });
+      audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: surfaceFor(principal, req.surface), ...e, context: contextJson(ctx, { ...(e.context ?? {}), ...(ref.requestId === undefined ? {} : { requestId: ref.requestId }) }) });
     const deny = async (widget: string, rule: string, reason: string, extra: Partial<AuditEvent> = {}, status = 403): Promise<ActResult> => {
       await record({ widget, outcome: 'blocked', rule, reason, ...extra });
       return { ...blocked(rule, reason, status), timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
@@ -413,6 +421,7 @@ export function createEngine(d: EngineDeps): Engine {
       const code = e instanceof CapabilityError ? e.code : 'invalid';
       return deny('-', `capability:${code}`, e instanceof CapabilityError ? e.message : 'No valid capability.');
     }
+    ref.requestId = cap.jti;
     const bound = { action: cap.action, recordId: cap.recordId, renderId: cap.renderId };
     if (cap.tenantId !== principal.tenantId) return deny(cap.widget, 'capability:other-tenant', 'This action was issued to another organisation.', bound);
     if (cap.userId !== principal.userId) return deny(cap.widget, 'capability:other-user', 'This action was issued to someone else.', bound);
@@ -446,7 +455,7 @@ export function createEngine(d: EngineDeps): Engine {
     let rec: unknown;
     const tb = performance.now();
     try {
-      rec = await d.backend.read(w.lookup.op, { id: cap.recordId }, { tenantId: principal.tenantId, userId: principal.userId });
+      rec = await d.backend.read(w.lookup.op, { id: cap.recordId }, backendCtx(principal, cap.jti));
     } catch {
       return deny(cap.widget, 'backend:record-not-found', 'That record no longer exists.', bound, 404);
     } finally {
@@ -474,7 +483,7 @@ export function createEngine(d: EngineDeps): Engine {
     }
 
     const te = performance.now();
-    const res = await d.backend.execute(a.execute.op, { id: cap.recordId, ...v.input }, { tenantId: principal.tenantId, userId: principal.userId });
+    const res = await d.backend.execute(a.execute.op, { id: cap.recordId, ...v.input }, backendCtx(principal, cap.jti, `cordon-${cap.jti}`));
     timing.backendMs += performance.now() - te;
     const out: ActResult = res.ok
       ? { outcome: 'executed', rule: verdict.rule, reason: verdict.reason, result: res.body, status: 200 }
@@ -523,7 +532,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (!g.ok) return refuse(g.rule, g.reason);
     let rec: unknown;
     try {
-      rec = await d.backend.read(w.lookup.op, { id: a.recordId }, { tenantId: a.tenantId, userId: principal.userId });
+      rec = await d.backend.read(w.lookup.op, { id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id));
     } catch {
       return refuse('backend:record-not-found', 'That record no longer exists.', 404);
     }
@@ -537,7 +546,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (!(await verifyApproval(d.keys, approved))) return refuse('approval:tampered', 'The request changed after it was made.');
     await audit({ ...base, outcome: 'approved', rule: a.rule, context: contextJson(ctx, { approvalId: a.id }) });
 
-    const res = await d.backend.execute(spec.execute.op, { id: a.recordId, ...a.input }, { tenantId: a.tenantId, userId: a.requestedBy.userId });
+    const res = await d.backend.execute(spec.execute.op, { id: a.recordId, ...a.input }, backendCtx({ tenantId: a.tenantId, userId: a.requestedBy.userId, ...(a.requestedBy.agent === undefined ? {} : { agent: a.requestedBy.agent }) }, a.id, `cordon-approval-${a.id}`));
     await d.store.updateApproval(a.tenantId, a.id, 'approved', { ...approved, status: res.ok ? 'executed' : 'failed', result: { status: res.status, ok: res.ok } });
     const outcome = res.ok ? 'executed' : 'failed';
     await audit({

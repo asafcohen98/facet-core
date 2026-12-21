@@ -1,10 +1,13 @@
 // Connecting the company's own REST backend without code: the operations come from its OpenAPI file
 // (operationId → method, path, query and body keys) or from a small YAML file, and the proxy
-// authenticates with a static service key or OAuth 2.0 client credentials.
+// authenticates with a short-lived token Cordon signs per call, OAuth 2.0 client credentials, or a
+// static service key.
+import { randomUUID } from 'node:crypto';
+import { SignJWT, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import type { RestOp } from './rest';
-import { BackendError } from './types';
+import { BackendError, type BackendContext } from './types';
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -70,9 +73,47 @@ export function opsFromYaml(text: string): Record<string, RestOp> {
   return Object.fromEntries(Object.entries(r.data.ops).map(([k, v]) => [k, { method: v.method, path: v.path, ...(v.query === undefined ? {} : { query: v.query }), ...(v.body === undefined ? {} : { body: v.body }) }]));
 }
 
-/** How the proxy proves itself to the backend. */
+/** How the proxy proves itself to the backend. Given the call's context where the method needs it. */
 export interface BackendAuth {
-  headers(): Promise<Readonly<Record<string, string>>>;
+  headers(ctx?: BackendContext): Promise<Readonly<Record<string, string>>>;
+}
+
+export interface CordonAssertionOptions {
+  /** Cordon's Ed25519 signing key (the one its JWKS publishes) and its key id. */
+  readonly key: { readonly privateKey: Parameters<SignJWT['sign']>[0]; readonly kid: string };
+  /** Who the tokens say they are from (Cordon's public URL). */
+  readonly issuer: string;
+  /** The backend's own name for itself: tokens for one backend are refused by another. */
+  readonly audience: string;
+  /** Lifetime in seconds. Default 60. */
+  readonly ttlSeconds?: number;
+  readonly clock?: () => number;
+}
+
+/**
+ * A short-lived token per call, signed by Cordon, in place of a standing service key: it names the
+ * tenant, the person, the agent acting for them (`act`, RFC 8693) and the activity log entry it belongs
+ * to (`audit_ref`), so the backend can check each call on its own and a leaked token is worth a minute.
+ * The backend verifies it with Cordon's JWKS (/.well-known/jwks.json).
+ */
+export function cordonAssertionAuth(o: CordonAssertionOptions): BackendAuth {
+  const now = o.clock ?? Date.now;
+  const ttl = o.ttlSeconds ?? 60;
+  return {
+    async headers(ctx) {
+      if (ctx === undefined) throw new Error('a Cordon assertion needs the call context');
+      const iat = Math.floor(now() / 1000);
+      const token = await new SignJWT({
+        tenant_id: ctx.tenantId,
+        ...(ctx.agent === undefined ? {} : { act: { sub: ctx.agent } }),
+        ...(ctx.requestId === undefined ? {} : { audit_ref: ctx.requestId }),
+      })
+        .setProtectedHeader({ alg: 'Ed25519', kid: o.key.kid, typ: 'cordon-assertion+jwt' })
+        .setIssuer(o.issuer).setAudience(o.audience).setSubject(ctx.userId).setJti(randomUUID()).setIssuedAt(iat).setExpirationTime(iat + ttl)
+        .sign(o.key.privateKey);
+      return { authorization: `Bearer ${token}` };
+    },
+  };
 }
 
 export const serviceKeyAuth = (key: string): BackendAuth => {
@@ -124,5 +165,38 @@ export function clientCredentialsAuth(o: ClientCredentialsOptions): BackendAuth 
       inflight ??= fetchToken().finally(() => { inflight = undefined; });
       return { authorization: `Bearer ${await inflight}` };
     },
+  };
+}
+
+/** What a backend learns from a verified Cordon assertion. */
+export interface CordonCaller {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly agent?: string;
+  readonly auditRef?: string;
+}
+
+export interface CordonAssertionVerifierOptions {
+  /** Cordon's keys: createRemoteJWKSet(new URL('<cordon>/.well-known/jwks.json')), or a local key set in tests. */
+  readonly keys: JWTVerifyGetKey;
+  readonly issuer: string;
+  readonly audience: string;
+  readonly clock?: () => number;
+}
+
+/** For the backend's side: checks a Cordon assertion and returns who the call is for. Throws on anything else. */
+export function createCordonAssertionVerifier(o: CordonAssertionVerifierOptions): (token: string) => Promise<CordonCaller> {
+  return async (token) => {
+    const { payload } = await jwtVerify(token, o.keys, {
+      issuer: o.issuer, audience: o.audience, algorithms: ['Ed25519', 'EdDSA'], typ: 'cordon-assertion+jwt',
+      requiredClaims: ['sub', 'exp', 'iat', 'jti', 'tenant_id'], maxTokenAge: 120, clockTolerance: 5,
+      ...(o.clock === undefined ? {} : { currentDate: new Date(o.clock()) }),
+    });
+    const tenant = payload.tenant_id;
+    if (typeof tenant !== 'string' || tenant === '' || typeof payload.sub !== 'string') throw new Error('malformed Cordon assertion');
+    const act = payload.act as { sub?: unknown } | undefined;
+    const agent = typeof act?.sub === 'string' ? act.sub : undefined;
+    const ref = typeof payload.audit_ref === 'string' ? payload.audit_ref : undefined;
+    return { tenantId: tenant, userId: payload.sub, ...(agent === undefined ? {} : { agent }), ...(ref === undefined ? {} : { auditRef: ref }) };
   };
 }
