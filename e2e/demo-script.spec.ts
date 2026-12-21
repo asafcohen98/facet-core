@@ -56,6 +56,14 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await expect(page.getByText('Sent for approval')).toBeVisible();
   await closeDialog(page);
 
+  // A prompt-injected agent replays the last action and raises an amount.
+  await chapter(page, 'attack');
+  await row(page, 'Replay the last action').click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
+  await row(page, 'Raise the amount').click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
+  await chapter(page, 'act');
+
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
   await refund(page, 'ORB-1002', '5');
@@ -68,16 +76,6 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await page.getByTestId('approve').first().click();
   await expect(page.getByTestId('act-outcome')).toContainText('Approved and executed');
 
-  // A prompt-injected agent replays Sam's last action and raises an amount.
-  await signIn(page, 'sam@orbitly');
-  await refund(page, 'ORB-1002', '1');
-  await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
-  await closeDialog(page);
-  await chapter(page, 'attack');
-  await row(page, 'Replay the last action').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
-  await row(page, 'Raise the amount').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
 });
 
 test('the audit log verifies, and shows where it breaks after tampering', async ({ page }) => {
@@ -254,6 +252,7 @@ test('the credits widget has its own action: Support issues a small credit, a bi
 });
 
 test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
   await chapter(page, 'govern');
   await page.getByRole('tab', { name: 'Admin console' }).click();
   await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');

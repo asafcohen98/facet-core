@@ -252,7 +252,7 @@ export function App() {
                   <TabsList aria-label="Where it is shown" className="max-w-full justify-start overflow-x-auto">
                     <TabsTrigger value="ui">Cordon preview</TabsTrigger>
                     <TabsTrigger value="mcp">In Claude (MCP)</TabsTrigger>
-                    <TabsTrigger value="desk">In the company's app</TabsTrigger>
+                    <TabsTrigger value="desk">In the company's own app</TabsTrigger>
                     <TabsTrigger value="model">What the AI model receives</TabsTrigger>
                   </TabsList>
                 </Tabs>
@@ -455,9 +455,9 @@ function PersonaStrip({ tenant, tenants, onTenant, users, userId, onUser, liveNo
 
 function WidgetPicker({ widget, onWidget }: { widget: 'invoices' | 'credits'; onWidget: (w: 'invoices' | 'credits') => void }) {
   return (
-    <div className="flex gap-1" role="radiogroup" aria-label="Screen">
+    <div className="flex gap-1" role="group" aria-label="Screen">
       {(['invoices', 'credits'] as const).map((w) => (
-        <Button key={w} size="sm" role="radio" aria-checked={w === widget} variant={w === widget ? 'secondary' : 'ghost'} onClick={() => onWidget(w)}>{w === 'invoices' ? 'Invoices' : 'Account credits'}</Button>
+        <Button key={w} size="sm" aria-pressed={w === widget} variant={w === widget ? 'secondary' : 'ghost'} onClick={() => onWidget(w)}>{w === 'invoices' ? 'Invoices' : 'Account credits'}</Button>
       ))}
     </div>
   );
