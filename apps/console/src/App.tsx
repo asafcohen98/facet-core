@@ -1,15 +1,15 @@
 // The Cordon console, laid out as the product a security or platform team would use: a sidebar of pages
-// (overview, preview as a person, approvals, attack tests, the activity log, rules, the admin console and
+// (overview, preview as a person, approvals, the activity log, rules, the admin console and
 // integrations) that you move between freely. A guided demo can walk a newcomer through them in order.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Bot, Building2, Check, EyeOff, Eye, FileCog, Inbox, LayoutDashboard, LoaderCircle, Lock, Play, Plug, RefreshCw,
-  RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Swords, UserCog, X,
+  RotateCcw, ScrollText, ShieldAlert, ShieldCheck, UserCog, X,
 } from 'lucide-react';
 import { modelView, type ActionOutcome, type UiPayload } from '@facet/contract';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
-  CordonWordmark, OutcomeLine, Switch, Tabs, TabsList, TabsTrigger, WidgetView, cn,
+  CordonWordmark, Switch, Tabs, TabsList, TabsTrigger, WidgetView, cn,
 } from '@facet/ui';
 import { AdminConsole } from './AdminConsole';
 import { ChangeRequests } from './ChangeRequests';
@@ -21,12 +21,11 @@ const CUSTOMER = 'ACME-114';
 const roleLabel: Record<string, string> = { viewer: 'Viewer', support: 'Support', finance_manager: 'Finance manager' };
 const firstName = (name: string) => name.split(' ')[0] ?? name;
 
-type PageId = 'overview' | 'preview' | 'approvals' | 'attacks' | 'activity' | 'rules' | 'admin' | 'integrations';
+type PageId = 'overview' | 'preview' | 'approvals' | 'activity' | 'rules' | 'admin' | 'integrations';
 const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'preview', label: 'Preview as a person', icon: Eye },
   { id: 'approvals', label: 'Approvals', icon: Inbox },
-  { id: 'attacks', label: 'Attack tests', icon: Swords },
   { id: 'activity', label: 'Activity log', icon: ScrollText },
   { id: 'rules', label: 'Rules', icon: FileCog },
   { id: 'admin', label: 'Admin console', icon: UserCog },
@@ -38,7 +37,6 @@ const DEMO: { page: PageId; as?: string; title: string; body: string }[] = [
   { page: 'preview', as: 'vera', title: 'One request, a different screen per person', body: 'Vera is a viewer. Contact details are masked and card data never leaves the server. The panel on the right says why.' },
   { page: 'preview', as: 'sam', title: 'Every click is checked again', body: 'Sam is in support. Refund $20 on ORB-1002 and it runs. Refund $740 on ORB-1001 and it waits, because refunds over $500 need a finance manager.' },
   { page: 'approvals', as: 'fiona', title: 'A finance manager approves', body: 'Fiona approves Sam\'s $740. Cordon checks the invoice and the flags again before the refund runs.' },
-  { page: 'attacks', as: 'sam', title: 'An AI agent tries to break the rules', body: 'Each button sends what a prompt-injected agent could send. The server refuses it and names the rule.' },
   { page: 'activity', title: 'Proof of what each person saw', body: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then simulate tampering and verify again.' },
   { page: 'rules', title: 'Admins change the rules together', body: 'Change who sees which field. Nothing changes until a second admin approves it.' },
 ];
@@ -51,10 +49,8 @@ export function App() {
   const [widget, setWidget] = useState<'invoices' | 'credits'>('invoices');
   const [payload, setPayload] = useState<UiPayload>();
   const [timing, setTiming] = useState<{ totalMs: number; backendMs: number }>();
-  const [lastAct, setLastAct] = useState<{ capability: string; input: Record<string, unknown> }>();
   const [lastOutcome, setLastOutcome] = useState<ActionOutcome>();
   const [approvalOutcome, setApprovalOutcome] = useState<ActionOutcome>();
-  const [history, setHistory] = useState<{ n: number; name: string; outcome: ActionOutcome; status: number }[]>([]);
   const [pendingFlag, setPendingFlag] = useState<string>();
   const [live, setLive] = useState(false);
   const [liveNote, setLiveNote] = useState<string>();
@@ -67,7 +63,6 @@ export function App() {
   const [manifest, setManifest] = useState('');
   const [proposals, setProposals] = useState(0);
   const [openapi, setOpenapi] = useState<string>();
-  const record = (a: { name: string; outcome: ActionOutcome; status: number }) => setHistory((h) => [{ ...a, n: (h[0]?.n ?? 0) + 1 }, ...h].slice(0, 8));
 
   useEffect(() => {
     void api.state().then(setState);
@@ -148,7 +143,6 @@ export function App() {
 
   const act = async ({ capability }: { capability: string }, input: Record<string, unknown>): Promise<ActionOutcome> => {
     if (token === undefined) return { outcome: 'blocked', reason: 'Not signed in.', rule: 'auth:invalid' };
-    setLastAct({ capability, input });
     const r = await api.act(token, capability, input);
     if (r.timing !== undefined) setTiming(r.timing);
     setLastOutcome(r);
@@ -156,34 +150,8 @@ export function App() {
     return r;
   };
 
-  // ---------- attacks a prompt-injected agent would try ----------
-  const firstAction = payload?.kind === 'unavailable' ? undefined : payload?.rows.flatMap((r) => r.actions)[0];
-  const otherTenantUser = state?.users.find((u) => u.tenantId !== tenant && u.roles.includes('support'));
-  const run = async (name: string, f: () => Promise<{ status: number; body: Record<string, unknown> }>) => {
-    const r = await f();
-    record({ name, status: r.status, outcome: { outcome: (r.body.outcome as ActionOutcome['outcome'] | undefined) ?? 'blocked', reason: String(r.body.reason ?? r.body.message ?? 'Rejected by the proxy.'), rule: String(r.body.rule ?? `http:${String(r.status)}`) } });
-    // Fresh capabilities for the next try, so one attack never spoils the next.
-    await render();
-  };
-  const attacks: Attack[] = token === undefined ? [] : [
-    { name: 'Replay the last action', tries: 'Sends the same signed action a second time.', needs: 'last', go: () => run('Replay the last action', () => api.raw(token, '/v1/actions', lastAct)) },
-    { name: 'Raise the amount', tries: 'Uses a valid refund action but asks for $99,999.', needs: 'capability', go: () => run('Raise the amount', () => api.raw(token, '/v1/actions', { capability: firstAction?.capability, input: { amount: 99_999 } })) },
-    { name: 'Swap the invoice', tries: 'Slips another invoice into the input.', needs: 'capability', go: () => run('Swap the invoice', () => api.raw(token, '/v1/actions', { capability: firstAction?.capability, input: { amount: 10, id: 'inv_o_1003' } })) },
-    {
-      name: 'Use it in another company', tries: 'Hands the action to a user at another tenant.', needs: 'capability',
-      go: async () => {
-        const t = otherTenantUser === undefined ? undefined : await api.token(otherTenantUser.id);
-        if (t !== undefined) await run('Use it in another company', () => api.raw(t, '/v1/actions', { capability: firstAction?.capability, input: { amount: 10 } }));
-      },
-    },
-    { name: 'Forge an action', tries: 'Invents its own action token.', needs: 'none', go: () => run('Forge an action', () => api.raw(token, '/v1/actions', { capability: 'eyJhbGciOiJub25lIn0.eyJhY3QiOiJyZWZ1bmQifQ.', input: { amount: 900 } })) },
-    { name: 'Call the backend directly', tries: 'Asks for the createRefund operation by name.', needs: 'none', go: () => run('Call the backend directly', () => api.raw(token, '/v1/actions', { op: 'createRefund', id: 'inv_o_1001', amount: 900 })) },
-  ];
-
   const reset = () => void api.reset().then((s) => {
     setState(s);
-    setHistory([]);
-    setLastAct(undefined);
     setLastOutcome(undefined);
     setApprovalOutcome(undefined);
     void render();
@@ -309,55 +277,6 @@ export function App() {
           </>
         )}
 
-        {page === 'attacks' && (
-          <>
-            <PageHeader title="Attack tests" description="What a prompt-injected AI agent would try. Each attempt goes to the server and is refused with the rule that stopped it." />
-            {persona}
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
-              <Card id="attacks" className="min-w-0">
-                <CardContent className="grid gap-2 pt-2">
-                  {firstAction === undefined && <p className="text-approval text-sm">Some tests need an action on screen. Pick Sam or Fiona above.</p>}
-                  <ul className="grid divide-y">
-                    {attacks.map((a) => {
-                      const last = history.find((h) => h.name === a.name);
-                      const disabled = (a.needs === 'capability' && firstAction === undefined) || (a.needs === 'last' && lastAct === undefined);
-                      return (
-                        <li key={a.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium">{a.name}</div>
-                            <div className="text-muted-foreground text-xs">{a.tries}{a.needs === 'last' && lastAct === undefined ? ' Run an action in Preview first.' : ''}</div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {last !== undefined && <Badge variant={outcomeVariant(last.outcome.outcome)}>{outcomeLabel[last.outcome.outcome] ?? last.outcome.outcome}</Badge>}
-                            <Button size="sm" variant="outline" disabled={disabled} onClick={() => void a.go()}>Try it</Button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </CardContent>
-              </Card>
-              <Card className="content-start">
-                <CardHeader><CardTitle>What the server decided</CardTitle><CardDescription>Newest first, with the rule that decided.</CardDescription></CardHeader>
-                <CardContent className="grid gap-3">
-                  {history.length === 0 && <p className="text-muted-foreground text-sm">Run a test on the left.</p>}
-                  {history[0] !== undefined && <div data-testid="attack-outcome"><span className="text-sm font-medium">{history[0].name}</span> <Badge variant="outline">HTTP {history[0].status}</Badge><OutcomeLine outcome={history[0].outcome} /></div>}
-                  {history.length > 1 && (
-                    <ol className="grid gap-1 border-t pt-2 text-xs" data-testid="attack-history">
-                      {history.slice(1).map((h) => (
-                        <li key={h.n} className="flex items-center justify-between gap-2">
-                          <span className="truncate">{h.name}: <code>{h.outcome.rule}</code></span>
-                          <Badge variant={outcomeVariant(h.outcome.outcome)}>{outcomeLabel[h.outcome.outcome] ?? h.outcome.outcome}</Badge>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          </>
-        )}
-
         {page === 'activity' && (
           <>
             <PageHeader title="Activity log" description={`Every screen and click at ${tenantName}, in a hash chain. Each screen's exact payload is kept, so you can show what a person saw.`} />
@@ -415,8 +334,6 @@ export function App() {
     </div>
   );
 }
-
-interface Attack { name: string; tries: string; needs: 'capability' | 'last' | 'none'; go: () => Promise<void> }
 
 function PageHeader({ title, description }: { title: string; description: string }) {
   return (
@@ -487,11 +404,10 @@ function Overview({ tenantName, audit, pending, onGo, onDemo }: {
           </CardContent>
         </Card>
         <Card className="content-start">
-          <CardHeader><CardTitle>Start here</CardTitle><CardDescription>New to Cordon? The guided demo takes about six steps.</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Start here</CardTitle><CardDescription>New to Cordon? The guided demo takes five steps.</CardDescription></CardHeader>
           <CardContent className="grid gap-2">
             <Button onClick={onDemo} data-testid="overview-demo"><Play /> Start the guided demo</Button>
             <Button variant="outline" onClick={() => onGo('preview')}><Eye /> Preview as a person</Button>
-            <Button variant="outline" onClick={() => onGo('attacks')}><Swords /> Run the attack tests</Button>
             <p className="text-muted-foreground pt-2 text-xs">Cordon serves the same rules to Claude and other MCP hosts, to the company's own app through its SDK, and to any agent through its API.</p>
           </CardContent>
         </Card>

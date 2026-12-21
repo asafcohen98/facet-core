@@ -1,8 +1,8 @@
 // The investor demo, end to end in the console: preview as a person (redaction per role), the Action Gate,
-// approvals, attack tests, the activity log with Verify and Tamper, rules, integrations and the guided demo.
+// approvals, the activity log with Verify and Tamper, rules, integrations and the guided demo.
 import { expect, test, type Page } from '@playwright/test';
 
-type PageId = 'overview' | 'preview' | 'approvals' | 'attacks' | 'activity' | 'rules' | 'admin' | 'integrations';
+type PageId = 'overview' | 'preview' | 'approvals' | 'activity' | 'rules' | 'admin' | 'integrations';
 const nav = async (page: Page, id: PageId) => {
   await page.getByTestId(`nav-${id}`).click();
   await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
@@ -19,7 +19,6 @@ const setup = async (page: Page, f: () => Promise<unknown>, back: PageId = 'prev
   await f();
   await nav(page, back);
 };
-const row = (page: Page, attack: string) => page.getByRole('listitem').filter({ hasText: attack }).getByRole('button', { name: 'Try it' });
 const closeDialog = async (page: Page) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -57,14 +56,6 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await refund(page, 'ORB-1001', '740');
   await expect(page.getByText('Sent for approval')).toBeVisible();
   await closeDialog(page);
-
-  // A prompt-injected agent replays the last action and raises an amount.
-  await nav(page, 'attacks');
-  await row(page, 'Replay the last action').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
-  await row(page, 'Raise the amount').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
-  await nav(page, 'preview');
 
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
@@ -149,18 +140,6 @@ test('the MCP host tab renders the widget app inside the console, on the widget 
   await expect(app.getByText('ORB-1001')).toBeVisible();
 });
 
-test('a direct backend call is refused cleanly, and the next attack gets a fresh capability', async ({ page }) => {
-  await nav(page, 'attacks');
-  await signIn(page, 'sam@orbitly');
-  await row(page, 'Call the backend directly').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('capability:missing');
-  await row(page, 'Raise the amount').click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
-  await row(page, 'Swap the invoice').click();
-  await expect(page.getByTestId('attack-outcome')).not.toContainText('capability:replayed');
-  await expect(page.getByTestId('attack-history')).toContainText('capability:missing');
-});
-
 test('a flag change shows progress until the proxy reads it, then the Refund button is gone', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
@@ -174,13 +153,13 @@ test('a flag change shows progress until the proxy reads it, then the Refund but
 
 test('a tampered entry is marked as tampered, not denied, and the guided demo opens each page as the right person', async ({ page }) => {
   await page.getByTestId('demo-start').click();
-  await expect(page.getByTestId('demo-step')).toContainText('step 1 of 6');
+  await expect(page.getByTestId('demo-step')).toContainText('step 1 of 5');
   await expect(page.getByTestId('nav-preview')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
-  const pages = ['preview', 'approvals', 'attacks', 'activity', 'rules'];
+  const pages = ['preview', 'approvals', 'activity', 'rules'];
   for (const [i, id] of pages.entries()) {
     await page.getByTestId('demo-next').click();
-    await expect(page.getByTestId('demo-step')).toContainText(`step ${String(i + 2)} of 6`);
+    await expect(page.getByTestId('demo-step')).toContainText(`step ${String(i + 2)} of 5`);
     await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
   }
   await expect(page.getByTestId('demo-next')).toHaveCount(0);
