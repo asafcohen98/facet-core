@@ -88,7 +88,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" lint /charts/cordon
           docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" template t /charts/cordon --set signingKey.alsoAccept[0]=old.pub.pem > rendered.yaml
-          grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml
+          grep -q 'CORDON_SIGNING_ALSO_ACCEPT' rendered.yaml && grep -q 'readOnlyRootFilesystem: true' rendered.yaml && grep -q 'fsGroup: 1000' rendered.yaml
 
   semgrep:
     runs-on: ubuntu-latest

@@ -16,6 +16,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      # Mounted secret files (the signing key) are readable by group 1000, the image user.
+      securityContext: { fsGroup: 1000 }
       containers:
         - name: proxy
           image: "{{ .Values.image.registry }}/cordon-proxy:{{ .Values.image.tag }}"
@@ -51,7 +53,7 @@ spec:
         - name: config
           configMap: { name: {{ include "cordon.name" . }}-config }
         - name: keys
-          secret: { secretName: {{ .Values.signingKey.secretName }}, defaultMode: 0400 }
+          secret: { secretName: {{ .Values.signingKey.secretName }}, defaultMode: 0440 }
         - { name: tmp, emptyDir: {} }
         - { name: state, emptyDir: {} }
 ---
