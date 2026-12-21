@@ -9,10 +9,14 @@ export interface VerifiedIdentity {
   readonly tenantId: string;
   readonly roles: readonly string[];
   readonly email?: string;
+  /** How people know this person ("Sam Reyes"), for display only; never used to decide. */
+  readonly name?: string;
   /** Claims the company chose to expose to manifest conditions and policy (department, region…). */
   readonly claims: Readonly<Record<string, string>>;
   /** An AI agent acting for this person (the token carries an `act` claim, RFC 8693): the client it names. */
   readonly agent?: string;
+  /** The agent's name as it registered ("Claude"), for display only. */
+  readonly agentName?: string;
 }
 
 export interface IdentityProvider {

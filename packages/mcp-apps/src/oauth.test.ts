@@ -146,6 +146,8 @@ describe('MCP sign-in per employee', () => {
     expect(JSON.stringify(r.content)).toContain('NW-1001');
     const log = await store.listAudit('northwind');
     expect(log.at(-1)).toMatchObject({ kind: 'render', actor: { userId: 'sam@northwind', roles: ['support'] }, surface: 'mcp' });
+    // People read "through Test MCP client": the name the client registered with, carried on the exchanged token.
+    expect(log.at(-1)?.actor.agentName).toBe('Test MCP client');
     await client.close();
   });
 

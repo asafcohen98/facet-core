@@ -16,7 +16,8 @@ export interface ApprovalRequest {
   /** How people name the record (the first text field models may see, e.g. NW-1001). Display only: not in the hash. */
   readonly recordName?: string;
   readonly input: Readonly<Record<string, Json>>;
-  readonly requestedBy: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
+  /** `name` and `agentName` are for display; the rules read userId, roles and agent. */
+  readonly requestedBy: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string; readonly name?: string; readonly agentName?: string };
   readonly requestedAt: string;
   readonly expiresAt: string;
   readonly approvers: readonly string[];

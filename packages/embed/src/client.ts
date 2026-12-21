@@ -26,7 +26,7 @@ export interface CordonApproval {
   /** How people name the record, e.g. NW-1001. */
   readonly recordName?: string;
   readonly input: Readonly<Record<string, unknown>>;
-  readonly requestedBy: { readonly userId: string; readonly agent?: string };
+  readonly requestedBy: { readonly userId: string; readonly agent?: string; readonly name?: string; readonly agentName?: string };
   readonly requestedAt: string;
   readonly expiresAt: string;
   readonly approvers: readonly string[];
@@ -45,7 +45,7 @@ export interface CordonActivityEntry {
   readonly seq: number;
   readonly at: string;
   /** `agent` is set when an AI assistant acted for this person. */
-  readonly actor: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
+  readonly actor: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string; readonly name?: string; readonly agentName?: string };
   /** render, action, approval.approve, approval.reject, audit.snapshot.view, ... */
   readonly kind: string;
   readonly widget: string;

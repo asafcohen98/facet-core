@@ -88,7 +88,7 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
         </nav>
         <main className="grid content-start gap-6">
           {c === undefined ? <AcmeSettings token={token} /> : view === 'activity' && ws !== undefined ? <CordonActivity client={cordon} title={`Activity at ${ws.company}`} /> : (<>
-          <CordonApprovals client={cordon} me={typeof user.profile.email === 'string' ? user.profile.email : undefined} />
+          <CordonApprovals client={cordon} me={user.profile.sub} />
           <section className="grid gap-1 rounded-xl border bg-white p-5">
             <h1 className="text-2xl font-semibold">{c.name}</h1>
             <p className="text-muted-foreground text-sm">{c.id} · {c.plan}</p>

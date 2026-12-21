@@ -57,7 +57,10 @@ export interface CordonApprovalsProps {
 
 const money = (v: unknown) => (typeof v === 'number' ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v) : undefined);
 const what = (a: CordonApproval) => [a.label, money(a.input.amount), 'on', a.recordName ?? a.recordId].filter((x) => x !== undefined).join(' ');
-const who = (a: CordonApproval) => (a.requestedBy.agent === undefined ? a.requestedBy.userId : `${a.requestedBy.userId} through ${a.requestedBy.agent}`);
+/** "Sam Reyes through Claude": the person's and the agent's names where the token gave them, else their ids. */
+const personAndAgent = (p: { readonly userId: string; readonly agent?: string; readonly name?: string; readonly agentName?: string }) =>
+  (p.agent === undefined ? (p.name ?? p.userId) : `${p.name ?? p.userId} through ${p.agentName ?? 'an AI assistant'}`);
+const who = (a: CordonApproval) => personAndAgent(a.requestedBy);
 
 /**
  * <CordonApprovals>: the requests waiting for this person, inside the company's own app, with Approve and
@@ -141,7 +144,7 @@ const whatHappened = (e: CordonActivityEntry): string => {
   if (e.kind === 'audit.export') return 'Exported this log';
   return words(e.kind);
 };
-const whoDid = (e: CordonActivityEntry) => (e.actor.agent === undefined ? e.actor.userId : `${e.actor.userId}, through ${e.actor.agent}`);
+const whoDid = (e: CordonActivityEntry) => personAndAgent(e.actor);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const inertAct = async (): Promise<ActionOutcome> => ({ outcome: 'blocked', reason: 'This is a saved screen.', rule: 'replay' });

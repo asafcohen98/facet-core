@@ -62,7 +62,7 @@ describe('<CordonWidget>', () => {
 describe('<CordonApprovals>', () => {
   const approval = (o: Partial<CordonApproval>): CordonApproval => ({
     id: 'a1', label: 'Refund', widget: 'invoices', recordId: 'inv_o_1001', recordName: 'NW-1001', input: { amount: 1240 },
-    requestedBy: { userId: 'sam@northwind.example', agent: 'Claude' }, requestedAt: '2026-12-22T00:00:00Z', expiresAt: '2026-12-23T00:00:00Z',
+    requestedBy: { userId: 'u-sam', name: 'Sam Reyes', agent: 'mcp_5Pua', agentName: 'Claude' }, requestedAt: '2026-12-22T00:00:00Z', expiresAt: '2026-12-23T00:00:00Z',
     approvers: ['finance_manager'], reason: 'Refunds over $500 need a finance manager.', status: 'pending', canDecide: true, ...o,
   });
 
@@ -75,9 +75,9 @@ describe('<CordonApprovals>', () => {
       approvals: vi.fn(async () => ({ ok: true as const, approvals: list })),
       decide: vi.fn(async () => { list = [approval({ status: 'executed' })]; return { outcome: 'executed' as const, reason: 'Done.', rule: 'manifest:invoices.refund#big-refund' }; }),
     };
-    render(<CordonApprovals client={client} me="fiona@northwind.example" />);
+    render(<CordonApprovals client={client} me="u-fiona" />);
     expect(await screen.findByText('Refund $1,240.00 on NW-1001')).toBeTruthy();
-    expect(screen.getByText(/Asked by sam@northwind.example through Claude/)).toBeTruthy();
+    expect(screen.getByText(/Asked by Sam Reyes through Claude/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(client.decide).toHaveBeenCalledWith('a1', 'approve'));
     expect(await screen.findByText('Refund $1,240.00 on NW-1001: approved and done.')).toBeTruthy();
@@ -91,7 +91,7 @@ describe('<CordonApprovals>', () => {
     const { container } = render(<CordonApprovals client={client([])} me="sam@northwind.example" />);
     await waitFor(() => expect(container.innerHTML).toBe(''));
     cleanup();
-    render(<CordonApprovals client={client([approval({ canDecide: false })])} me="sam@northwind.example" />);
+    render(<CordonApprovals client={client([approval({ canDecide: false })])} me="u-sam" />);
     expect(await screen.findByText(/Waiting for a finance manager to approve/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
@@ -99,8 +99,8 @@ describe('<CordonApprovals>', () => {
 
 describe('<CordonActivity>', () => {
   const entries: CordonActivityEntry[] = [
-    { seq: 2, at: '2026-12-21T20:05:00Z', actor: { userId: 'sam@northwind.example', roles: ['support'], agent: 'Claude' }, kind: 'action', widget: 'invoices', action: 'refund', recordId: 'inv_o_1001', outcome: 'pending_approval', rule: 'manifest:invoices.refund#big', reason: 'Refunds over $500 need a finance manager.', surface: 'mcp' },
-    { seq: 1, at: '2026-12-21T20:04:00Z', actor: { userId: 'sam@northwind.example', roles: ['support'], agent: 'Claude' }, kind: 'render', widget: 'invoices', outcome: 'rendered', rule: 'manifest:invoices', surface: 'mcp', snapshot: 'abc' },
+    { seq: 2, at: '2026-12-21T20:05:00Z', actor: { userId: 'u-sam', name: 'Sam Reyes', roles: ['support'], agent: 'mcp_5Pua', agentName: 'Claude' }, kind: 'action', widget: 'invoices', action: 'refund', recordId: 'inv_o_1001', outcome: 'pending_approval', rule: 'manifest:invoices.refund#big', reason: 'Refunds over $500 need a finance manager.', surface: 'mcp' },
+    { seq: 1, at: '2026-12-21T20:04:00Z', actor: { userId: 'u-sam', name: 'Sam Reyes', roles: ['support'], agent: 'mcp_5Pua', agentName: 'Claude' }, kind: 'render', widget: 'invoices', outcome: 'rendered', rule: 'manifest:invoices', surface: 'mcp', snapshot: 'abc' },
   ];
   const withLog = (status = 200): CordonClient => ({
     render: vi.fn(), act: vi.fn(), watch: vi.fn(() => () => undefined),
@@ -115,7 +115,7 @@ describe('<CordonActivity>', () => {
     render(<CordonActivity client={client} title="Activity at Northwind" />);
     expect(await screen.findByText('Activity at Northwind')).toBeTruthy();
     expect(screen.getAllByTestId('cordon-activity-entry')).toHaveLength(2);
-    expect(screen.getAllByText('sam@northwind.example, through Claude')).toHaveLength(2);
+    expect(screen.getAllByText('Sam Reyes through Claude')).toHaveLength(2);
     expect(screen.getByText('waiting for approval')).toBeTruthy();
     expect(screen.getByTestId('cordon-activity-chain').textContent).toContain('verified');
     fireEvent.click(screen.getByTestId('cordon-activity-open'));

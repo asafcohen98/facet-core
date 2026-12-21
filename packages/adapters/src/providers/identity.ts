@@ -28,6 +28,8 @@ export interface OidcIdentityOptions {
   readonly userClaim?: string;
   /** Claims copied for manifest conditions and policy. */
   readonly claims?: readonly string[];
+  /** The claim with the person's display name. Default `name`. */
+  readonly nameClaim?: string;
   /** Every user belongs to this tenant (a single-company deployment). */
   readonly fixedTenant?: string;
   readonly algorithms?: readonly string[];
@@ -78,9 +80,13 @@ export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
       }
       const named = o.userClaim === undefined ? undefined : readClaim(payload, o.userClaim);
       const agent = agentOf(payload);
+      const display = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? [...v.trim()].filter((ch) => ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127).join('').slice(0, 100) : undefined);
+      const name = display(readClaim(payload, o.nameClaim ?? 'name'));
+      const agentName = agent === undefined ? undefined : display(payload.client_name);
       const id: VerifiedIdentity = {
         sub: typeof named === 'string' && named !== '' ? named : String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims,
         ...(typeof email === 'string' ? { email } : {}), ...(agent === undefined ? {} : { agent }),
+        ...(name === undefined ? {} : { name }), ...(agentName === undefined ? {} : { agentName }),
       };
       return id;
     },

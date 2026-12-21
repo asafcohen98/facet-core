@@ -49,7 +49,7 @@ export function fromProviders(o: ComposeOptions): { auth: AuthAdapter; flags: Fl
       const id = await o.identity.verify(token).catch((e: unknown) => {
         throw e instanceof AuthError ? e : new AuthError('the identity provider could not verify the token');
       });
-      const p: Principal = { tenantId: id.tenantId, userId: id.sub, roles: [...id.roles], attributes: { ...id.claims, ...(id.email === undefined ? {} : { email: id.email }) }, ...(id.agent === undefined ? {} : { agent: id.agent }) };
+      const p: Principal = { tenantId: id.tenantId, userId: id.sub, roles: [...id.roles], attributes: { ...id.claims, ...(id.email === undefined ? {} : { email: id.email }) }, ...(id.agent === undefined ? {} : { agent: id.agent }), ...(id.name === undefined ? {} : { name: id.name }), ...(id.agentName === undefined ? {} : { agentName: id.agentName }) };
       return p;
     },
     async check(p, permission, resource, opts) {

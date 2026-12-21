@@ -14,7 +14,7 @@ export interface AuditEvent {
   /** ISO 8601, from the proxy clock. */
   readonly at: string;
   /** `agent` is set when an AI agent acted for this person (the client it was). */
-  readonly actor: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
+  readonly actor: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string; readonly name?: string; readonly agentName?: string };
   /** render | action | approval.approve | approval.reject | manifest.* | audit.snapshot.view */
   readonly kind: string;
   readonly widget: string;

@@ -55,6 +55,14 @@ describe('oidc identity (local JWKS)', () => {
     expect(id).toEqual({ sub: 'sam', tenantId: 'northwind', roles: ['support'], email: 'sam@northwind.example', claims: { department: 'billing' } });
   });
 
+  it('carries the person\'s name and an agent\'s registered name for display, and ignores a name with no agent', async () => {
+    const p = identity();
+    const agent = await p.verify(await sign({ sub: 'u-sam', org: 'northwind', groups: ['support'], name: 'Sam Reyes', client_id: 'mcp_5Pua', client_name: 'Claude', act: { sub: 'cordon-mcp' } }));
+    expect(agent).toMatchObject({ sub: 'u-sam', name: 'Sam Reyes', agent: 'mcp_5Pua', agentName: 'Claude' });
+    const person = await p.verify(await sign({ sub: 'u-sam', org: 'northwind', name: 'Sam Reyes', client_name: 'Claude' }));
+    expect(person.agentName).toBeUndefined();
+  });
+
   it('refuses missing, expired, wrongly signed and tenant-less tokens', async () => {
     const p = identity();
     await expect(p.verify('')).rejects.toBeInstanceOf(AuthError);

@@ -383,9 +383,11 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
         return oauthError(reply, 400, 'invalid_grant', 'The subject token is not a valid Cordon token for an MCP server.');
       }
       const ttl = Math.max(1, Math.min(accessTtl, (subject.exp ?? 0) - nowS()));
+      // The name the MCP client registered with, so people see "through Claude" rather than its id.
+      const agentClient = typeof subject.client_id === 'string' ? await store.getClient(subject.client_id) : undefined;
       const token = await sign({
         tid: subject.tid, roles: listOf(subject.roles), ...(typeof subject.email === 'string' ? { email: subject.email } : {}), ...(typeof subject.name === 'string' ? { name: subject.name } : {}),
-        client_id: subject.client_id, act: { sub: ex.clientId }, scope: SCOPE,
+        client_id: subject.client_id, ...(agentClient === undefined ? {} : { client_name: agentClient.name }), act: { sub: ex.clientId }, scope: SCOPE,
       }, String(subject.sub), ex.audience, ttl);
       return { access_token: token, issued_token_type: ACCESS_TOKEN_TYPE, token_type: 'Bearer', expires_in: ttl };
     }

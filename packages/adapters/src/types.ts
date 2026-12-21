@@ -13,6 +13,9 @@ export interface Principal {
    * 8693), e.g. the MCP client an employee connected. Cordon gives an agent less than its person.
    */
   readonly agent?: string;
+  /** Display only: the person's name and the agent's registered name, from the token. Never used to decide. */
+  readonly name?: string;
+  readonly agentName?: string;
 }
 
 export class AuthError extends Error {}

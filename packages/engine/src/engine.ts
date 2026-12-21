@@ -74,7 +74,10 @@ interface Ctx {
 }
 
 /** Who the log names: the person, and the AI agent when one acted for them. */
-const actorOf = (p: Principal) => ({ userId: p.userId, roles: [...p.roles], ...(p.agent === undefined ? {} : { agent: p.agent }) });
+const actorOf = (p: Principal) => ({
+  userId: p.userId, roles: [...p.roles], ...(p.agent === undefined ? {} : { agent: p.agent }),
+  ...(p.name === undefined ? {} : { name: p.name }), ...(p.agentName === undefined ? {} : { agentName: p.agentName }),
+});
 /** The surface is the token's word when an agent acts: a header cannot make an agent look like the person's own app. */
 const surfaceFor = (p: Principal, claimed: string) => (p.agent === undefined ? claimed : claimed === 'mcp' ? 'mcp' : 'agent');
 /** What the backend is told about a call: who, for which agent, which log entry, and the no-repeat key on writes. */
