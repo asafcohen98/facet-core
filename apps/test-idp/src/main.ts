@@ -113,4 +113,4 @@ createServer((req, res) => {
     }
     send(res, 404, '{"error":"not found"}');
   })().catch(() => send(res, 500, '{"error":"server_error"}'));
-}).listen(PORT, '127.0.0.1', () => process.stdout.write(`test IdP on ${ISSUER}\n`));
+}).listen(PORT, process.env.TEST_IDP_LISTEN ?? '127.0.0.1', () => process.stdout.write(`test IdP on ${ISSUER}\n`));

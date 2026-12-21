@@ -2,6 +2,7 @@
 # Starts the Cordon demo behind public URLs (a hosted preview, e.g. a Vercel Sandbox with ports
 # 5173, 4000, 4100, 5177, 5178 and 5179 exposed). Pass each port's public origin:
 #   CONSOLE_URL=… PROXY_URL=… MCP_URL=… HOST_URL=… SANDBOX_URL=… DESK_URL=… scripts/preview-start.sh
+# Optional, for the admin console with sign-in (ports 5190, 4300, 5181): IDP_URL, SSO_PROXY_URL, ADMIN_URL.
 # Needs `pnpm install` and `pnpm --filter @facet/mcp-apps build:app` first. Logs go to /tmp/cordon-logs.
 set -euo pipefail
 : "${CONSOLE_URL:?}" "${PROXY_URL:?}" "${MCP_URL:?}" "${HOST_URL:?}" "${SANDBOX_URL:?}" "${DESK_URL:?}"
@@ -18,5 +19,15 @@ FACET_MCP_HOST_LISTEN=0.0.0.0 FACET_MCP_HOST_ORIGIN="$HOST_URL" FACET_MCP_SANDBO
 (cd apps/console && FACET_ALLOWED_HOSTS=.vercel.run nohup pnpm exec vite preview --host 0.0.0.0 --port 5173 --strictPort >"$LOGS/console.log" 2>&1 &)
 (cd apps/support-desk && VITE_FACET_PROXY_URL="$PROXY_URL" pnpm exec vite build >"$LOGS/desk-build.log" 2>&1)
 (cd apps/support-desk && FACET_ALLOWED_HOSTS=.vercel.run nohup pnpm exec vite preview --host 0.0.0.0 --port 5179 --strictPort >"$LOGS/desk.log" 2>&1 &)
+if [ -n "${IDP_URL:-}" ] && [ -n "${SSO_PROXY_URL:-}" ] && [ -n "${ADMIN_URL:-}" ]; then
+  # A test IdP ("Acme"), a proxy that takes its tokens, and the console built as the admin console.
+  TEST_IDP_LISTEN=0.0.0.0 TEST_IDP_ISSUER="$IDP_URL" TEST_IDP_REDIRECTS="$ADMIN_URL/" nohup pnpm --filter @facet-app/test-idp start >"$LOGS/idp.log" 2>&1 &
+  FACET_HOST=0.0.0.0 FACET_PORT=4300 FACET_ALLOWED_ORIGINS="$ADMIN_URL" FACET_TENANTS=orbitly,kestrel FACET_SIGNING_KEY=.facet/sso-signing \
+    CORDON_IDENTITY_PROVIDER=oidc CORDON_OIDC_ISSUER="$IDP_URL" CORDON_OIDC_JWKS_URL=http://127.0.0.1:5190/jwks CORDON_OIDC_AUDIENCE=cordon \
+    nohup pnpm --filter @facet/proxy start >"$LOGS/sso-proxy.log" 2>&1 &
+  (cd apps/console && VITE_FACET_PROXY_URL="$SSO_PROXY_URL" VITE_CORDON_OIDC_ISSUER="$IDP_URL" VITE_CORDON_OIDC_CLIENT_ID=cordon-console pnpm exec vite build --outDir dist-sso >"$LOGS/admin-build.log" 2>&1)
+  (cd apps/console && FACET_ALLOWED_HOSTS=.vercel.run nohup pnpm exec vite preview --host 0.0.0.0 --port 5181 --strictPort --outDir dist-sso >"$LOGS/admin.log" 2>&1 &)
+  echo "admin console: $ADMIN_URL"
+fi
 echo "console: $CONSOLE_URL"
 wait
