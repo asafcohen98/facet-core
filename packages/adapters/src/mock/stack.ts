@@ -24,6 +24,18 @@ export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   finance_manager: ['invoices:read', 'refunds:create', 'credits:read'],
 };
 
+/**
+ * The people who run Cordon at the billing company (the SaaS vendor, not its tenants): both may
+ * propose a manifest change and approve someone else's, never their own.
+ */
+export const DEMO_OPERATORS: readonly MockUser[] = [
+  { id: 'ada@cordon-ops', name: 'Ada (Platform admin)', tenantId: 'cordon-ops', roles: ['manifest_admin'] },
+  { id: 'lin@cordon-ops', name: 'Lin (Security admin)', tenantId: 'cordon-ops', roles: ['manifest_admin'] },
+];
+export const DEMO_OPERATOR_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+  manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve'],
+};
+
 export const DEMO_FLAGS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {
   orbitly: { refunds_v2: true, credits_panel: true },
   kestrel: { refunds_v2: false, credits_panel: false },

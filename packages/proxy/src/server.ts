@@ -5,12 +5,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { Engine, AuditEntry } from '@facet/engine';
+import type { Engine, AuditEntry, GovernanceResult, ManifestGovernance } from '@facet/engine';
 import type { Demo } from './demo';
 
 export interface ProxyOptions {
   readonly engine: Engine;
   readonly demo?: Demo;
+  /** Manifest change requests: propose, approve with four eyes, roll back. Absent: no admin routes. */
+  readonly governance?: ManifestGovernance;
   readonly allowedOrigins?: readonly string[];
   readonly logger?: boolean;
   /**
@@ -32,7 +34,7 @@ const unauthorized = (reply: FastifyReply) => reply.code(401).send({ error: 'una
 
 export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 64 * 1024 });
-  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST', 'PUT'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
+  await app.register(cors, { origin: [...(o.allowedOrigins ?? [])], methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type', 'x-facet-surface'] });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
@@ -126,6 +128,49 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     return reply;
   });
 
+  // ---------- manifest governance: the admin's own token, propose → approve (four eyes) → rollback ----------
+  if (o.governance !== undefined) {
+    const gov = o.governance;
+    const send = <T>(reply: FastifyReply, r: GovernanceResult<T>, ok: (v: T) => unknown, okStatus = 200) =>
+      r.ok ? reply.code(okStatus).send(ok(r.value)) : reply.code(r.status).send({ error: r.reason, ...(r.problems === undefined ? {} : { problems: r.problems }) });
+    const ID = { type: 'string', pattern: '^[a-f0-9-]{36}$' };
+    const HASH = { type: 'string', pattern: '^[a-f0-9]{64}$' };
+    app.get('/v1/admin/manifest', async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      return send(reply, await gov.list(token), (v) => v);
+    });
+    app.get<{ Params: { hash: string } }>('/v1/admin/manifest/versions/:hash', { schema: { params: { type: 'object', properties: { hash: HASH } } } }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await gov.text(token, req.params.hash);
+      return r.ok ? reply.type('text/plain; charset=utf-8').send(r.value) : reply.code(r.status).send({ error: r.reason });
+    });
+    app.post<{ Body: { text: string; note?: string } }>('/v1/admin/manifest/proposals', {
+      schema: { body: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 60_000 }, note: { type: 'string', maxLength: 500 } } } },
+    }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      return send(reply, await gov.propose(token, req.body.text, req.body.note ?? ''), (v) => v, 201);
+    });
+    for (const verdict of ['approve', 'reject'] as const) {
+      app.post<{ Params: { id: string }; Body: { reason?: string } | undefined }>(`/v1/admin/manifest/proposals/:id/${verdict}`, {
+        schema: { params: { type: 'object', properties: { id: ID } }, body: { type: ['object', 'null'], additionalProperties: false, properties: { reason: { type: 'string', maxLength: 500 } } } },
+      }, async (req, reply) => {
+        const token = bearer(req);
+        if (token === undefined) return unauthorized(reply);
+        return send(reply, await gov.decide(token, req.params.id, verdict, req.body?.reason), (v) => v);
+      });
+    }
+    app.post<{ Body: { hash: string } }>('/v1/admin/manifest/rollback', {
+      schema: { body: { type: 'object', additionalProperties: false, required: ['hash'], properties: { hash: HASH } } },
+    }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      return send(reply, await gov.rollback(token, req.body.hash), (v) => v);
+    });
+  }
+
   // ---------- approvals ----------
   app.get('/v1/approvals', async (req, reply) => {
     const token = bearer(req);
@@ -179,13 +224,6 @@ function registerDemo(app: FastifyInstance, engine: Engine, demo: Demo): void {
   });
   app.get('/demo/openapi', async (_req, reply) => (demo.openapiText === undefined ? reply.code(404).send({ error: 'no OpenAPI file' }) : reply.type('text/plain; charset=utf-8').send(demo.openapiText)));
   app.get('/demo/manifest', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(demo.manifestText()));
-  app.put<{ Body: { text: string } }>('/demo/manifest', {
-    bodyLimit: 256 * 1024,
-    schema: { body: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 100_000 } } } },
-  }, async (req, reply) => {
-    const r = await demo.applyManifest(req.body.text);
-    return r.ok ? r : reply.code(422).send(r);
-  });
   app.get<{ Querystring: { tenant: string } }>('/demo/audit', { schema: { querystring: { type: 'object', required: ['tenant'], properties: { tenant: TENANT } } } }, async (req) => ({
     entries: await engine.audit(req.query.tenant),
     verify: await engine.verify(req.query.tenant),

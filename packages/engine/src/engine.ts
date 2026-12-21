@@ -14,6 +14,8 @@ import { createLocalChangeBus, type ChangeBus, type ChangeEvent, type ChangeReas
 
 export interface EngineDeps {
   readonly manifest: Manifest;
+  /** The manifest's source text, so the version in force has a hash from the start. */
+  readonly manifestText?: string;
   readonly auth: AuthAdapter;
   readonly flags: FlagsAdapter;
   readonly backend: BackendAdapter;
@@ -86,6 +88,13 @@ export interface Engine {
   /** The change counter for the token's tenant: a client re-renders when it moves. */
   changeVersion(token: string): Promise<{ ok: true; tenantId: string; version: number } | { ok: false; status: 401 }>;
   onChange(listener: (e: ChangeEvent) => void): () => void;
+  /** The hash of the manifest in force (of its text), when known. */
+  manifestHash(): string | undefined;
+  /**
+   * Takes on a manifest already recorded elsewhere (its snapshot), without writing to the audit log:
+   * at start-up, and when another instance applied it.
+   */
+  adoptManifest(hash: string): Promise<void>;
 }
 
 
@@ -101,7 +110,7 @@ export interface ManifestUpdate {
 export function createEngine(d: EngineDeps): Engine {
   const now = d.clock ?? Date.now;
   let manifest = d.manifest;
-  let manifestHash: string | undefined;
+  let manifestHash: string | undefined = d.manifestText === undefined ? undefined : sha256({ manifest: d.manifestText });
   // Change feed: a global counter plus one per tenant, so a tenant's version moves on its own and on global changes.
   let globalVersion = 0;
   const tenantVersion = new Map<string, number>();
@@ -115,21 +124,23 @@ export function createEngine(d: EngineDeps): Engine {
   };
   // Events from the bus, this instance's own included. A manifest edited on another instance is loaded
   // from the snapshot it wrote, so every instance enforces the same one.
+  const loadSnapshot = async (wanted: string): Promise<void> => {
+    if (wanted === manifestHash) return;
+    const snap = await d.store.getSnapshot(wanted);
+    const text = (snap as { manifest?: unknown } | undefined)?.manifest;
+    if (typeof text !== 'string' || sha256({ manifest: text }) !== wanted) throw new Error(`manifest snapshot ${wanted.slice(0, 12)} is missing or does not match its hash`);
+    manifest = loadManifest(text);
+    manifestHash = wanted;
+  };
   // Manifest loads run one after another, so the last edit published is the one that stays.
   let manifestLoads: Promise<void> = Promise.resolve();
+  const queueLoad = (wanted: string) => (manifestLoads = manifestLoads.catch(() => undefined).then(() => loadSnapshot(wanted)));
   bus.subscribe((e) => {
     if (e.reason !== 'manifest' || e.manifestHash === undefined || e.manifestHash === manifestHash) {
       apply(e);
       return;
     }
-    const wanted = e.manifestHash;
-    manifestLoads = manifestLoads.then(() => d.store.getSnapshot(wanted)).then((snap) => {
-      const text = (snap as { manifest?: unknown } | undefined)?.manifest;
-      if (typeof text !== 'string' || sha256({ manifest: text }) !== wanted) throw new Error(`manifest snapshot ${wanted.slice(0, 12)} is missing or does not match its hash`);
-      manifest = loadManifest(text);
-      manifestHash = wanted;
-      apply(e);
-    }).catch(reportError);
+    queueLoad(e.manifestHash).then(() => apply(e)).catch(reportError);
   });
   const notifyChange = (reason: ChangeReason, tenantId?: string, manifestHashNow?: string) => {
     const e: ChangeEvent = { reason, ...(tenantId === undefined ? {} : { tenantId }), ...(manifestHashNow === undefined ? {} : { manifestHash: manifestHashNow }) };
@@ -520,6 +531,8 @@ export function createEngine(d: EngineDeps): Engine {
       changeListeners.add(listener);
       return () => changeListeners.delete(listener);
     },
+    manifestHash: () => manifestHash,
+    adoptManifest: (hash) => queueLoad(hash),
   };
 
   async function updateManifest(next: Manifest, u: ManifestUpdate): Promise<{ hash: string; changes: ManifestChange[] }> {

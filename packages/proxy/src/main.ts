@@ -8,8 +8,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy } from '@facet/adapters';
-import { createEngine, createMemoryStore, signingKeysFromFile } from '@facet/engine';
-import { loadManifest } from '@facet/manifest';
+import { createEngine, createManifestGovernance, createMemoryStore, signingKeysFromFile } from '@facet/engine';
+import { checkManifest, loadManifest } from '@facet/manifest';
+import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
 import { oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
@@ -34,22 +35,35 @@ async function build() {
     const flags = await createOpenFeatureFlags(new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
     const identity = await createOidcAuth(oidcOptionsFromEnv(process.env));
     const policy = policyFromEnv(process.env);
+    const auth = policy === undefined ? identity : withPolicy(identity, policy);
     const onError = (err: unknown) => process.stderr.write(`cordon: ${err instanceof Error ? err.message : String(err)}\n`);
     // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY).
     const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined;
     const db = pool === undefined ? undefined : fromPgPool(pool);
+    const store = db === undefined ? createMemoryStore() : await createPostgresStore(db);
     const engine = createEngine({
       manifest: loadManifest(manifestText),
-      auth: policy === undefined ? identity : withPolicy(identity, policy),
+      manifestText,
+      auth,
       flags,
       backend,
       keys: await signingKeysFromFile(env('FACET_SIGNING_KEY', join(root, '.facet/signing')), { create: true }),
-      store: db === undefined ? createMemoryStore() : await createPostgresStore(db),
+      store,
       ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
       onError,
     });
+    // Manifest changes: proposed and approved by two people holding cordon:manifest.propose / .approve in
+    // the IdP's role map (or the policy engine), checked against the backend's OpenAPI when there is one.
+    const openapiPath = process.env.FACET_OPENAPI;
+    const spec = openapiPath === undefined ? undefined : (parseYaml(readFileSync(openapiPath, 'utf8'), { maxAliasCount: 0 }) as unknown);
+    const tenants = (process.env.FACET_TENANTS ?? '').split(',').map((t) => t.trim()).filter(Boolean);
+    const governance = createManifestGovernance({
+      engine, auth, store, initialText: manifestText, tenants: () => tenants,
+      ...(spec === undefined ? {} : { check: (m) => checkManifest(m, spec).filter((f) => f.level === 'error').map((f) => `${f.path}: ${f.message}`) }),
+    });
+    await governance.init();
     const hook = process.env.FACET_CHANGES_HOOK_SECRET;
-    return buildProxy({ engine, allowedOrigins, logger: true, ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    return buildProxy({ engine, governance, allowedOrigins, logger: true, ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -61,8 +75,8 @@ async function build() {
   });
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
-  const { engine, demo } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
-  return buildProxy({ engine, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true });
+  const { engine, demo, governance } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
+  return buildProxy({ engine, governance, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true });
 }
 
 const app = await build();

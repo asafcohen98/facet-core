@@ -13,6 +13,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P16 Manifest governance: changes proposed and approved by two people with `cordon:manifest.propose` / `.approve` from the IdP or policy engine (nobody approves their own), stale proposals refused, one-admin rollback to a version that was in force, all in a deployment-wide audit chain that is also where a restarted proxy reads the version in force; `/v1/admin/manifest*` with the admin's own token; console: change requests and versions as two demo operators. The direct `PUT /demo/manifest` is gone | done | |
 | P15 Embedded mode: `@facet/embed` (client for render, act and the change feed with reconnect; `<CordonWidget live>`), `apps/support-desk` as a demo company's own app, console tab and e2e | done | the third surface next to the console and MCP |
 | P14 Cerbos adapter: each permission asked of a Cerbos PDP (`kind:action`, tenant as scope, fail closed), `FACET_POLICY=cerbos`, example policies in `config/cerbos/` | done | |
 | P13 Several proxy instances: a change bus in the engine (`ChangeBus`, local by default), Postgres LISTEN/NOTIFY bus in `@facet/store-postgres` (malformed events dropped, a manifest edited elsewhere loaded from its snapshot after a hash check), `POST /v1/changes` hook for IdP and policy events behind a shared secret | done | tested with two engines on one embedded Postgres |
@@ -21,13 +22,13 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P10 Live policy engine: OPA adapter (roles and decisions per call, fail closed), `withPolicy(identity, policy)`, `FACET_POLICY=opa`, example Rego | done | a role taken away applies to the next call with a real IdP too |
 | P9 Contract check: `pnpm manifest:check` (manifest vs the backend's OpenAPI) in CI, fail closed on new fields (`withheld` for the ones kept inside); the billing API's spec is itself tested against its responses; shown live in the Manifest tab | done | |
 | P8 Real IdP: OIDC AuthAdapter (discovery, JWKS with rotation, issuer / audience / expiry / algorithm checks, tenant and roles from named claims, role → permission map, scopes, fixed tenant); `FACET_AUTH=oidc` in the proxy; tested against a local IdP over HTTP | done | docs/connect-your-idp.md |
-| P7 Manifest editor: fields × roles matrix, rule decisions and thresholds, YAML, checked as you type; the proxy applies it live (also to capabilities already issued) and logs a `manifest.update` entry with the full text in each tenant's chain | done | demo route only; a real deployment needs admin auth and a review step |
+| P7 Manifest editor: fields × roles matrix, rule decisions and thresholds, YAML, checked as you type; the proxy applies it live (also to capabilities already issued) and logs a `manifest.update` entry with the full text in each tenant's chain | done | now goes through P16 |
 | P6 Playwright test of the demo script; README | written | e2e not run in the build sandbox (no browser there); runs in CI |
 
 ## Later (not in the POC)
 Permit adapter ·
 Redis for used capabilities at scale ·
-manifest editor behind real admin auth, with review and rollback · second widget.
+second widget.
 
 ## The three wow moments
 1. **Live redaction**: switch tenant, role or flag; the same request renders a different, redacted UI.

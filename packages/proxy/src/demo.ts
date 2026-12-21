@@ -3,9 +3,10 @@
 // the controls the harness uses to switch roles and flags, reset, and tamper with the log.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createMockAuth, DEMO_FLAGS, DEMO_PERMISSIONS, DEMO_TENANTS, DEMO_USERS, flagdDocument, type BackendAdapter, type FlagsAdapter, type MockAuth } from '@facet/adapters';
-import { createEngine, createMemoryStore, generatePem, loadSigningKeys, type AuditEntry, type Engine, type MemoryStore } from '@facet/engine';
-import { loadManifest, ManifestError, type Manifest, type ManifestChange } from '@facet/manifest';
+import { createMockAuth, DEMO_FLAGS, DEMO_OPERATOR_PERMISSIONS, DEMO_OPERATORS, DEMO_PERMISSIONS, DEMO_TENANTS, DEMO_USERS, flagdDocument, type BackendAdapter, type FlagsAdapter, type MockAuth } from '@facet/adapters';
+import { createEngine, createManifestGovernance, createMemoryStore, generatePem, loadSigningKeys, type AuditEntry, type Engine, type ManifestGovernance, type MemoryStore } from '@facet/engine';
+import { checkManifest, loadManifest, type Manifest } from '@facet/manifest';
+import { parse as parseYaml } from 'yaml';
 
 export interface DemoState {
   readonly tenants: readonly { id: string; name: string; flags: Readonly<Record<string, boolean>> }[];
@@ -13,17 +14,11 @@ export interface DemoState {
   readonly roles: readonly string[];
 }
 
-export type ManifestApplyResult =
-  | { readonly ok: true; readonly hash: string; readonly changes: readonly ManifestChange[] }
-  | { readonly ok: false; readonly problems: readonly string[] };
-
 export interface Demo {
   /** The backend's OpenAPI description (the console's contract check), when one is configured. */
   readonly openapiText?: string;
   /** The manifest in force, as text. */
   manifestText(): string;
-  /** Validates and applies a new manifest (the console's manifest editor). Invalid text changes nothing. */
-  applyManifest(text: string): Promise<ManifestApplyResult>;
   state(): DemoState;
   tokenFor(userId: string): Promise<string>;
   setRoles(userId: string, roles: readonly string[]): void;
@@ -43,35 +38,33 @@ export interface DemoStackOptions {
   readonly flags: { adapter: FlagsAdapter; write: (state: Readonly<Record<string, Readonly<Record<string, boolean>>>>) => Promise<void> };
 }
 
-export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: Engine; demo: Demo }> {
+export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: Engine; demo: Demo; governance: ManifestGovernance }> {
   const original = loadManifest(o.manifestText);
   let current: { text: string; manifest: Manifest } = { text: o.manifestText, manifest: original };
-  const auth: MockAuth = await createMockAuth({ users: DEMO_USERS, permissions: DEMO_PERMISSIONS });
+  const auth: MockAuth = await createMockAuth({ users: [...DEMO_USERS, ...DEMO_OPERATORS], permissions: { ...DEMO_PERMISSIONS, ...DEMO_OPERATOR_PERMISSIONS } });
   const flagState: Record<string, Record<string, boolean>> = structuredClone(DEMO_FLAGS) as Record<string, Record<string, boolean>>;
   await o.flags.write(flagState);
   const { privatePem, publicPem } = generatePem();
   const store: MemoryStore = createMemoryStore();
-  const engine = createEngine({ manifest: original, auth, flags: o.flags.adapter, backend: o.backend, keys: await loadSigningKeys(privatePem, publicPem), store });
-
-  // The harness stands in for an admin signed in to Cordon; a real deployment puts this behind its own auth.
-  const ADMIN = { userId: 'admin@console', roles: ['manifest_admin'] };
+  const engine = createEngine({ manifest: original, manifestText: o.manifestText, auth, flags: o.flags.adapter, backend: o.backend, keys: await loadSigningKeys(privatePem, publicPem), store });
   const tenantIds = DEMO_TENANTS.map((t) => t.id);
+  // Manifest changes go through governance: proposed by one operator, approved by another.
+  const spec = o.openapiText === undefined ? undefined : (parseYaml(o.openapiText, { maxAliasCount: 0 }) as unknown);
+  const governance = createManifestGovernance({
+    engine, auth, store, initialText: o.manifestText, tenants: () => tenantIds, surface: 'console',
+    ...(spec === undefined ? {} : { check: (m: Manifest) => checkManifest(m, spec).filter((f) => f.level === 'error').map((f) => `${f.path}: ${f.message}`) }),
+  });
+  await governance.init();
+  engine.onChange((e) => {
+    if (e.reason !== 'manifest') return;
+    void governance.current().then((c) => { if (c.text !== '' && c.text !== current.text) current = { text: c.text, manifest: loadManifest(c.text) }; });
+  });
+  // Reset puts the original back without asking anyone: it is the harness, not an operator.
+  const HARNESS = { userId: 'harness@console', roles: [] as string[] };
 
   const demo: Demo = {
     ...(o.openapiText === undefined ? {} : { openapiText: o.openapiText }),
     manifestText: () => current.text,
-    async applyManifest(text) {
-      let next: Manifest;
-      try {
-        next = loadManifest(text);
-      } catch (e) {
-        if (e instanceof ManifestError) return { ok: false, problems: e.message.split('\n') };
-        throw e;
-      }
-      const r = await engine.updateManifest(next, { text, actor: ADMIN, surface: 'console', tenants: tenantIds });
-      current = { text, manifest: next };
-      return { ok: true, ...r };
-    },
     state: () => ({
       // Every flag the manifest in force asks about, off unless the company's flag source says otherwise.
       tenants: DEMO_TENANTS.map((t) => ({ ...t, flags: Object.fromEntries(current.manifest.flags.map((f) => [f, flagState[t.id]?.[f] ?? false])) })),
@@ -96,15 +89,16 @@ export async function createDemoStack(o: DemoStackOptions): Promise<{ engine: En
       await o.flags.write(flagState);
       await o.backend.reset?.();
       if (current.text !== o.manifestText) {
-        await engine.updateManifest(original, { text: o.manifestText, actor: ADMIN, surface: 'console', tenants: [] });
+        await engine.updateManifest(original, { text: o.manifestText, actor: HARNESS, surface: 'console', tenants: [] });
         current = { text: o.manifestText, manifest: original };
       }
       store.clear();
+      await governance.init();
     },
     tamper: (tenant, seq) => store.tamper(tenant, seq),
     subscribe: (l) => store.subscribe(l),
   };
-  return { engine, demo };
+  return { engine, demo, governance };
 }
 
 /** Writes the flag state as a flagd flag-definition file (the company's flag source in the demo). */

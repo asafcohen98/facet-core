@@ -9,6 +9,7 @@ import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
   CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView,
 } from '@facet/ui';
+import { ChangeRequests } from './ChangeRequests';
 import { ManifestEditor } from './ManifestEditor';
 import { DESK, MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
@@ -40,6 +41,7 @@ export function App() {
   const [audit, setAudit] = useState<{ entries: AuditEntry[]; verify: Verify }>();
   const [snapshot, setSnapshot] = useState<{ entry: AuditEntry; body: unknown }>();
   const [manifest, setManifest] = useState('');
+  const [proposals, setProposals] = useState(0);
   const [openapi, setOpenapi] = useState<string>();
 
   useEffect(() => {
@@ -151,6 +153,8 @@ export function App() {
   ];
 
   if (state === undefined) return <p className="text-muted-foreground p-8">Connecting to the Cordon proxy…</p>;
+  // The people who run Cordon (not a tenant's users): they propose and approve manifest changes.
+  const operators = state.users.filter((u) => !state.tenants.some((t) => t.id === u.tenantId));
   return (
     <div className="mx-auto max-w-[1840px] p-4">
       <header className="mb-4 flex items-center justify-between">
@@ -296,16 +300,21 @@ export function App() {
           </div>
         </TabsContent>
         <TabsContent value="manifest">
-          <ManifestEditor applied={manifest} roles={state.roles} openapi={openapi} onApply={async (text) => {
-            const r = await api.applyManifest(text);
-            if (r.ok) {
-              setManifest(text);
-              setState(await api.state());
+          <div className="grid gap-4">
+            <ChangeRequests operators={operators} version={proposals} onApplied={() => {
+              void api.manifest().then(setManifest);
+              void api.state().then(setState);
               void render();
               refreshAudit();
-            }
-            return r;
-          }} />
+            }} />
+            <ManifestEditor applied={manifest} roles={state.roles} openapi={openapi} proposer={operators[0]?.name.split(' ')[0] ?? 'admin'} onPropose={async (text, note) => {
+              const first = operators[0];
+              if (first === undefined) return { ok: false, problems: ['No admin in this demo.'] };
+              const r = await api.propose(await api.token(first.id), text, note);
+              if (r.ok) setProposals((n) => n + 1);
+              return r;
+            }} />
+          </div>
         </TabsContent>
       </Tabs>
       {snapshot !== undefined && (

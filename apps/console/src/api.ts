@@ -42,9 +42,23 @@ export interface Approval {
   canDecide: boolean;
 }
 
-export type ManifestApplied =
-  | { ok: true; hash: string; changes: { path: string; change: string; from?: unknown; to?: unknown }[] }
-  | { ok: false; problems: string[] };
+export type Proposed = { ok: true; id: string } | { ok: false; problems: string[] };
+
+export interface Proposal {
+  id: string;
+  hash: string;
+  base: string;
+  note: string;
+  changes: { path: string; change: string; from?: unknown; to?: unknown }[];
+  proposedBy: string;
+  proposedAt: string;
+  status: 'pending' | 'applied' | 'rejected';
+  decidedBy?: string;
+  reason?: string;
+}
+export interface Version { hash: string; at: string; by: string; via: 'initial' | 'approved' | 'rollback'; proposalId?: string }
+export interface Governance { current: string; proposals: Proposal[]; versions: Version[] }
+export type Decided = { ok: true } | { ok: false; error: string };
 
 export type ActResponse = ActionOutcome & { timing?: { totalMs: number; backendMs: number } };
 
@@ -68,7 +82,21 @@ export const api = {
     const res = await fetch(new URL('/demo/openapi', PROXY));
     return res.ok ? res.text() : undefined;
   },
-  applyManifest: async (text: string) => json<ManifestApplied>(await fetch(new URL('/demo/manifest', PROXY), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })),
+  /** Manifest governance, with an operator's own token: propose, approve or reject, roll back. */
+  governance: async (token: string) => json<Governance>(await fetch(new URL('/v1/admin/manifest', PROXY), { headers: { authorization: `Bearer ${token}` } })),
+  propose: async (token: string, text: string, note: string): Promise<Proposed> => {
+    const res = await post('/v1/admin/manifest/proposals', { text, note }, token);
+    const b = await res.json() as { id?: string; error?: string; problems?: string[] };
+    return res.ok && b.id !== undefined ? { ok: true, id: b.id } : { ok: false, problems: b.problems ?? [b.error ?? 'The proxy refused it.'] };
+  },
+  decideProposal: async (token: string, id: string, verdict: 'approve' | 'reject'): Promise<Decided> => {
+    const res = await post(`/v1/admin/manifest/proposals/${id}/${verdict}`, {}, token);
+    return res.ok ? { ok: true } : { ok: false, error: ((await res.json()) as { error?: string }).error ?? 'Refused.' };
+  },
+  rollback: async (token: string, hash: string): Promise<Decided> => {
+    const res = await post('/v1/admin/manifest/rollback', { hash }, token);
+    return res.ok ? { ok: true } : { ok: false, error: ((await res.json()) as { error?: string }).error ?? 'Refused.' };
+  },
   audit: async (tenant: string) => json<{ entries: AuditEntry[]; verify: Verify }>(await fetch(new URL(`/demo/audit?tenant=${encodeURIComponent(tenant)}`, PROXY))),
   snapshot: async (hash: string) => json<unknown>(await fetch(new URL(`/demo/snapshot/${hash}`, PROXY))),
   tamper: async (tenant: string, seq: number) => json<{ tampered: boolean; verify: Verify }>(await post('/demo/tamper', { tenant, seq })),

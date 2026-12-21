@@ -77,7 +77,7 @@ test('Kestrel Labs has refunds off, so no Refund button', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
-test('the manifest editor changes what Support sees on the next render, and the change is logged', async ({ page }) => {
+test('a manifest change is proposed by one admin, refused to its author, applied on a second admin\'s approval, and can be rolled back', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 
@@ -85,13 +85,26 @@ test('the manifest editor changes what Support sees on the next render, and the 
   await page.getByTestId('cell-invoices-card_last4-support').click();
   await expect(page.getByTestId('manifest-status')).toHaveText('1 change');
   await expect(page.getByTestId('manifest-changes')).toContainText('widgets.invoices.fields.card_last4.show.roles');
+  await page.getByTestId('manifest-note').fill('Support matches disputes by card.');
   await page.getByTestId('manifest-apply').click();
-  await expect(page.getByTestId('manifest-result')).toContainText('Applied as version');
+  await expect(page.getByTestId('manifest-result')).toContainText('Nothing changes until a second admin approves it');
+  await expect(page.getByTestId('proposal-0')).toContainText('Support matches disputes by card.');
+
+  await page.getByTestId('approve-as-ada').click();
+  await expect(page.getByTestId('governance-result')).toContainText('Someone else has to approve a change you proposed.');
+  await page.getByTestId('approve-as-lin').click();
+  await expect(page.getByTestId('governance-result')).toContainText('Approved by Lin');
 
   await page.getByRole('tab', { name: 'Harness' }).click();
   await expect(page.getByText('Hidden for your role: Internal note.')).toBeVisible();
   await expect(page.getByRole('cell', { name: '4242' }).first()).toBeVisible();
   await expect(page.getByTestId('audit')).toContainText('manifest.update');
+
+  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await page.getByTestId('restore-1').click();
+  await expect(page.getByTestId('governance-result')).toContainText('restored by Lin');
+  await page.getByRole('tab', { name: 'Harness' }).click();
+  await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 });
 
 test('the manifest editor refuses an invalid manifest before it reaches the proxy', async ({ page }) => {

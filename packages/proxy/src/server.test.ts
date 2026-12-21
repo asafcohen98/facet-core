@@ -9,12 +9,12 @@ import { buildProxy, createDemoStack } from './index';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo } = await createDemoStack({
+const { engine, demo, governance } = await createDemoStack({
   manifestText,
   backend: createMockBilling(),
   flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
 });
-const app = await buildProxy({ engine, demo });
+const app = await buildProxy({ engine, demo, governance });
 
 const token = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
 const render = async (userId: string) => {
@@ -90,29 +90,49 @@ describe('bypass suite: a prompt-injected agent', () => {
   });
 });
 
-describe('manifest editor routes', () => {
+describe('manifest governance routes', () => {
   beforeAll(async () => {
     await app.inject({ method: 'POST', url: '/demo/reset' });
   });
+  const admin = async (method: 'GET' | 'POST', url: string, userId: string, payload?: unknown) =>
+    app.inject({ method, url, headers: { authorization: `Bearer ${await token(userId)}` }, ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }) });
+  const viewerSeesContact = manifestText.replace('contact_email: { label: Billing contact, show: { roles: [support, finance_manager] }, otherwise: mask }', 'contact_email: { label: Billing contact, show: { roles: [viewer, support, finance_manager] }, otherwise: mask }');
 
-  it('refuses an invalid manifest with every problem, and keeps the one in force', async () => {
-    const before = (await app.inject({ method: 'GET', url: '/demo/manifest' })).body;
-    const res = await app.inject({ method: 'PUT', url: '/demo/manifest', payload: { text: manifestText.replace('otherwise: mask', 'otherwise: blur') } });
-    expect(res.statusCode).toBe(422);
-    expect((res.json() as { problems: string[] }).problems.join('\n')).toContain('widgets.invoices.fields.contact_email.otherwise');
-    expect((await app.inject({ method: 'GET', url: '/demo/manifest' })).body).toBe(before);
+  it('refuses an invalid manifest with every problem, and anyone without the permission', async () => {
+    const bad = await admin('POST', '/v1/admin/manifest/proposals', 'ada@cordon-ops', { text: manifestText.replace('otherwise: mask', 'otherwise: blur') });
+    expect(bad.statusCode).toBe(422);
+    expect((bad.json() as { problems: string[] }).problems.join('\n')).toContain('widgets.invoices.fields.contact_email.otherwise');
+    expect((await admin('POST', '/v1/admin/manifest/proposals', 'fiona@orbitly', { text: viewerSeesContact })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/v1/admin/manifest' })).statusCode).toBe(401);
+    // The old direct route is gone.
+    expect((await app.inject({ method: 'PUT', url: '/demo/manifest', payload: { text: viewerSeesContact } })).statusCode).toBe(404);
   });
 
-  it('applies a valid manifest to the next render, logs it, and reset restores the original', async () => {
-    const next = manifestText.replace('contact_email: { label: Billing contact, show: { roles: [support, finance_manager] }, otherwise: mask }', 'contact_email: { label: Billing contact, show: { roles: [viewer, support, finance_manager] }, otherwise: mask }');
-    const res = await app.inject({ method: 'PUT', url: '/demo/manifest', payload: { text: next } });
-    expect(res.statusCode).toBe(200);
-    expect((res.json() as { changes: { path: string }[] }).changes.map((c) => c.path)).toEqual(['widgets.invoices.fields.contact_email.show.roles']);
+  it('applies a proposal only when the other operator approves it, logs it, rolls back, and reset restores the original', async () => {
+    const p = await admin('POST', '/v1/admin/manifest/proposals', 'ada@cordon-ops', { text: viewerSeesContact, note: 'Viewers handle billing questions now.' });
+    expect(p.statusCode).toBe(201);
+    const proposal = p.json() as { id: string; hash: string; changes: { path: string }[] };
+    expect(proposal.changes.map((c) => c.path)).toEqual(['widgets.invoices.fields.contact_email.show.roles']);
+    expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('••••••');
+
+    const self = await admin('POST', `/v1/admin/manifest/proposals/${proposal.id}/approve`, 'ada@cordon-ops');
+    expect(self.statusCode).toBe(403);
+    expect((self.json() as { error: string }).error).toBe('Someone else has to approve a change you proposed.');
+    expect((await admin('POST', `/v1/admin/manifest/proposals/${proposal.id}/approve`, 'lin@cordon-ops')).statusCode).toBe(200);
     expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('dana@acme-corp.example');
-    const audit = (await app.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { kind: string }[]; verify: { ok: boolean } };
-    expect(audit.entries.some((e) => e.kind === 'manifest.update')).toBe(true);
+    expect((await app.inject({ method: 'GET', url: '/demo/manifest' })).body).toBe(viewerSeesContact);
+    const audit = (await app.inject({ method: 'GET', url: '/demo/audit?tenant=orbitly' })).json() as { entries: { kind: string; actor: { userId: string } }[]; verify: { ok: boolean } };
+    expect(audit.entries.some((e) => e.kind === 'manifest.update' && e.actor.userId === 'lin@cordon-ops')).toBe(true);
     expect(audit.verify.ok).toBe(true);
 
+    const list = (await admin('GET', '/v1/admin/manifest', 'lin@cordon-ops')).json() as { current: string; versions: { hash: string; via: string }[] };
+    expect(list.current).toBe(proposal.hash);
+    expect(list.versions.map((v) => v.via)).toEqual(['approved', 'initial']);
+    expect((await admin('GET', `/v1/admin/manifest/versions/${proposal.hash}`, 'lin@cordon-ops')).body).toBe(viewerSeesContact);
+    expect((await admin('POST', '/v1/admin/manifest/rollback', 'lin@cordon-ops', { hash: list.versions[1]!.hash })).statusCode).toBe(200);
+    expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('••••••');
+
+    await admin('POST', '/v1/admin/manifest/rollback', 'lin@cordon-ops', { hash: proposal.hash });
     await app.inject({ method: 'POST', url: '/demo/reset' });
     expect((await app.inject({ method: 'GET', url: '/demo/manifest' })).body).toBe(manifestText);
     expect((await render('vera@orbitly')).payload.rows[0]!.values.contact_email).toBe('••••••');

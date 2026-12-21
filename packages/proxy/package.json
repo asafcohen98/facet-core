@@ -22,7 +22,8 @@
     "@openfeature/flagd-provider": "0.18.0",
     "@openfeature/server-sdk": "1.23.0",
     "fastify": "5.12.10",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",

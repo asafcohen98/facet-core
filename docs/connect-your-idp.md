@@ -51,6 +51,23 @@ per permission, `data.cordon.allow` (input `user`, `permission`, `resource`), wh
 `config/opa/cordon.rego` is an example policy with the demo company's roles. With OPA in place,
 `FACET_OIDC_PERMISSIONS` is not needed.
 
+## Who may change the manifest
+
+Changes to the manifest go through `/v1/admin/manifest` with the admin's own token from the same IdP.
+Give two kinds of people the permissions, in `FACET_OIDC_PERMISSIONS` or your policy engine:
+
+```json
+{ "cordon_admin": ["cordon:manifest.propose", "cordon:manifest.approve"] }
+```
+
+One admin proposes (`POST /v1/admin/manifest/proposals` with the YAML and a note), a different one
+approves (`POST …/proposals/:id/approve`); nobody can approve their own, and a proposal made against an
+older version is refused. Going back to a version that was in force (`POST /v1/admin/manifest/rollback`)
+takes one admin. Every step is in the `_cordon` audit chain, and each tenant's chain in
+`FACET_TENANTS` (comma-separated) also records each applied change. With `FACET_OPENAPI` set, a
+proposal that does not match the backend's OpenAPI is refused. A restarted proxy takes on the latest
+approved version from the store, not the file it booted with.
+
 ## Or Cerbos
 
 To keep roles in the IdP and let a Cerbos PDP decide each permission:

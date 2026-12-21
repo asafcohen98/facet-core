@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { parse as parseYaml, parseDocument } from 'yaml';
 import { checkManifest, diffManifests, isDelegate, loadManifest, ManifestError, type Finding, type Manifest, type ManifestChange } from '@facet/manifest';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from '@facet/ui';
-import type { ManifestApplied } from './api';
+import type { Proposed } from './api';
 
 type Parsed = { ok: true; manifest: Manifest } | { ok: false; problems: string[] };
 
@@ -27,10 +27,11 @@ function setIn(text: string, path: readonly (string | number)[], value: unknown)
 
 const fmt = (v: unknown) => (v === undefined ? '' : JSON.stringify(v));
 
-export function ManifestEditor({ applied, roles, openapi, onApply }: { applied: string; roles: readonly string[]; openapi: string | undefined; onApply: (text: string) => Promise<ManifestApplied> }) {
+export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }: { applied: string; roles: readonly string[]; openapi: string | undefined; proposer: string; onPropose: (text: string, note: string) => Promise<Proposed> }) {
   const [draft, setDraft] = useState(applied);
   const [base, setBase] = useState(applied);
-  const [result, setResult] = useState<ManifestApplied>();
+  const [result, setResult] = useState<Proposed>();
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   // A new manifest from the proxy (first load, or the demo was reset) replaces the draft.
   if (applied !== base) {
@@ -52,7 +53,9 @@ export function ManifestEditor({ applied, roles, openapi, onApply }: { applied: 
   const apply = async () => {
     setBusy(true);
     try {
-      setResult(await onApply(draft));
+      const r = await onPropose(draft, note);
+      setResult(r);
+      if (r.ok) setNote('');
     } finally {
       setBusy(false);
     }
@@ -177,7 +180,8 @@ export function ManifestEditor({ applied, roles, openapi, onApply }: { applied: 
           </CardHeader>
           <CardContent className="grid gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={!parsed.ok || changes.length === 0 || busy} onClick={() => void apply()} data-testid="manifest-apply">Apply to the proxy</Button>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Why (for the reviewer)" aria-label="Why this change" className="h-8 w-56 text-xs" data-testid="manifest-note" />
+              <Button size="sm" disabled={!parsed.ok || changes.length === 0 || busy} onClick={() => void apply()} data-testid="manifest-apply">Propose as {proposer}</Button>
               <Button size="sm" variant="outline" disabled={draft === applied} onClick={() => { setDraft(applied); setResult(undefined); }} data-testid="manifest-discard">Discard changes</Button>
               {parsed.ok
                 ? <Badge variant={changes.length === 0 ? 'mono' : 'approval'} data-testid="manifest-status">{changes.length === 0 ? 'no changes' : `${String(changes.length)} change${changes.length === 1 ? '' : 's'}`}</Badge>
@@ -205,7 +209,7 @@ export function ManifestEditor({ applied, roles, openapi, onApply }: { applied: 
               </div>
             )}
             {result !== undefined && (result.ok
-              ? <p className="text-allow text-xs" data-testid="manifest-result">Applied as version {result.hash.slice(0, 12)}. The next render and action use it, and each tenant&apos;s audit log records the change.</p>
+              ? <p className="text-approval text-xs" data-testid="manifest-result">Proposed. Nothing changes until a second admin approves it under Change requests.</p>
               : <p className="text-deny text-xs" data-testid="manifest-result">The proxy refused it: {result.problems.join('; ')}</p>)}
             <textarea value={draft} onChange={(e) => { setResult(undefined); setDraft(e.target.value); }} spellCheck={false} aria-label="Manifest YAML" data-testid="manifest-yaml"
               className={cn('bg-muted min-h-[640px] w-full resize-y rounded-md border p-3 font-mono text-xs leading-5 outline-none focus-visible:ring-2', !parsed.ok && 'border-deny')} />
