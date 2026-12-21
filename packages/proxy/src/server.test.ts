@@ -133,6 +133,23 @@ describe('change feed', () => {
     expect(await version('kai@kestrel')).toBe(k1);
   });
 
+  it('takes a change from the IdP hook only with its secret, and only when the hook is turned on', async () => {
+    const secret = 'hook-secret-for-tests-only-0123456789';
+    const hooked = await buildProxy({ engine, demo, changesHookSecret: secret });
+    const post = (auth: string | undefined, payload: unknown) => hooked.inject({ method: 'POST', url: '/v1/changes', headers: auth === undefined ? {} : { authorization: `Bearer ${auth}` }, payload: payload as Record<string, unknown> });
+    const o0 = await version('sam@orbitly');
+    expect((await post(undefined, { reason: 'policy', tenant: 'orbitly' })).statusCode).toBe(401);
+    expect((await post('wrong-secret-wrong-secret-wrong-secret', { reason: 'policy', tenant: 'orbitly' })).statusCode).toBe(401);
+    expect((await post(secret, { reason: 'manifest' })).statusCode).toBe(400);
+    expect(await version('sam@orbitly')).toBe(o0);
+    expect((await post(secret, { reason: 'policy', tenant: 'orbitly' })).statusCode).toBe(202);
+    expect(await version('sam@orbitly')).toBe(o0 + 1);
+    // Without the secret configured, the route is not there.
+    expect((await app.inject({ method: 'POST', url: '/v1/changes', payload: { reason: 'policy' } })).statusCode).toBe(404);
+    await expect(buildProxy({ engine, changesHookSecret: 'short' })).rejects.toThrow(/32 characters/);
+    await hooked.close();
+  });
+
   it('needs the person\'s token', async () => {
     expect((await app.inject({ method: 'GET', url: '/v1/changes' })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/v1/changes/stream' })).statusCode).toBe(401);

@@ -50,3 +50,26 @@ per permission, `data.cordon.allow` (input `user`, `permission`, `resource`), wh
 `{ allow, reason }`. If OPA does not answer, the user gets no roles and every check is denied.
 `config/opa/cordon.rego` is an example policy with the demo company's roles. With OPA in place,
 `FACET_OIDC_PERMISSIONS` is not needed.
+
+## Open screens follow changes, on every proxy instance
+
+A screen that is already open re-renders by itself when something it depends on changes: the MCP
+widget app and the console listen on `/v1/changes/stream` with the person's own token. Flag changes
+reach Cordon from OpenFeature. A manifest edit comes from Cordon itself.
+
+Roles and policy change outside Cordon, so tell it. Set a shared secret of at least 32 characters and
+have your IdP's event hook (Okta event hooks, Auth0 actions, an Entra webhook) or your policy pipeline
+call the hook:
+
+```bash
+FACET_CHANGES_HOOK_SECRET=…     # turns the hook on; without it the route does not exist
+
+curl -X POST https://cordon.internal/v1/changes \
+  -H "authorization: Bearer $FACET_CHANGES_HOOK_SECRET" -H 'content-type: application/json' \
+  -d '{"reason":"policy","tenant":"orbitly"}'   # tenant optional: all tenants
+```
+
+With `FACET_STORE=postgres`, every proxy instance on the same database shares the change through
+Postgres LISTEN/NOTIFY, so it does not matter which instance gets the hook or which one a screen is
+connected to. A manifest edited on one instance is loaded by the others from the snapshot that the
+edit wrote to the audit log, and they check its hash before using it.

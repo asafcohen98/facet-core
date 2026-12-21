@@ -11,7 +11,7 @@ import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, c
 import { createEngine, createMemoryStore, signingKeysFromFile } from '@facet/engine';
 import { loadManifest } from '@facet/manifest';
 import pg from 'pg';
-import { createPostgresStore, fromPgPool } from '@facet/store-postgres';
+import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
 import { oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
 import { buildProxy } from './server';
 import { createDemoStack, flagdFileWriter } from './demo';
@@ -34,17 +34,22 @@ async function build() {
     const flags = await createOpenFeatureFlags(new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile }));
     const identity = await createOidcAuth(oidcOptionsFromEnv(process.env));
     const policy = policyFromEnv(process.env);
+    const onError = (err: unknown) => process.stderr.write(`cordon: ${err instanceof Error ? err.message : String(err)}\n`);
+    // With Postgres, every proxy instance on the database shares one change bus (LISTEN/NOTIFY).
+    const pool = storeKindFromEnv(process.env) === 'postgres' ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined;
+    const db = pool === undefined ? undefined : fromPgPool(pool);
     const engine = createEngine({
       manifest: loadManifest(manifestText),
       auth: policy === undefined ? identity : withPolicy(identity, policy),
       flags,
       backend,
       keys: await signingKeysFromFile(env('FACET_SIGNING_KEY', join(root, '.facet/signing')), { create: true }),
-      store: storeKindFromEnv(process.env) === 'postgres'
-        ? await createPostgresStore(fromPgPool(new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 })))
-        : createMemoryStore(),
+      store: db === undefined ? createMemoryStore() : await createPostgresStore(db),
+      ...(pool === undefined || db === undefined ? {} : { changes: await createPostgresChangeBus(db, pgPoolListener(pool, { onError }), { onError }) }),
+      onError,
     });
-    return buildProxy({ engine, allowedOrigins, logger: true });
+    const hook = process.env.FACET_CHANGES_HOOK_SECRET;
+    return buildProxy({ engine, allowedOrigins, logger: true, ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));

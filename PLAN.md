@@ -13,6 +13,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P13 Several proxy instances: a change bus in the engine (`ChangeBus`, local by default), Postgres LISTEN/NOTIFY bus in `@facet/store-postgres` (malformed events dropped, a manifest edited elsewhere loaded from its snapshot after a hash check), `POST /v1/changes` hook for IdP and policy events behind a shared secret | done | tested with two engines on one embedded Postgres |
 | P12 Live revocation: a change feed (flags via OpenFeature's configuration-changed event, policy, manifest), `/v1/changes` and `/v1/changes/stream` with the person's token; the MCP widget app watches it and renders again; the console can push changes too (off by default so the stale-button refusal still shows) | done | |
 | P11 Durable store: `@facet/store-postgres` (append-only audit table with a trigger, per-tenant advisory lock on the chain, snapshots, used capabilities, approvals compare-and-set), `FACET_STORE=postgres`; tested on embedded Postgres (PGlite), engine end to end | done | the demo itself stays in memory (Reset / Tamper) |
 | P10 Live policy engine: OPA adapter (roles and decisions per call, fail closed), `withPolicy(identity, policy)`, `FACET_POLICY=opa`, example Rego | done | a role taken away applies to the next call with a real IdP too |
@@ -23,7 +24,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 
 ## Later (not in the POC)
 live policy-engine adapter (Permit / OPA / Cerbos) ·
-Redis for used capabilities at scale · LISTEN/NOTIFY for the live audit feed across proxies · embedded SDK mode ·
+Redis for used capabilities at scale · embedded SDK mode ·
 manifest editor behind real admin auth, with review and rollback · second widget.
 
 ## The three wow moments

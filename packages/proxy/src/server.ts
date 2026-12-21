@@ -2,6 +2,7 @@
 // company's IdP) and expose only the two gates and approvals. There is no route that forwards an
 // arbitrary backend operation: the only way to an action is a capability minted by the Render Gate.
 // The /demo/* routes drive the live harness and exist only when a Demo is passed in.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Engine, AuditEntry } from '@facet/engine';
@@ -12,7 +13,15 @@ export interface ProxyOptions {
   readonly demo?: Demo;
   readonly allowedOrigins?: readonly string[];
   readonly logger?: boolean;
+  /**
+   * A shared secret for POST /v1/changes, the hook an IdP or policy pipeline calls when roles or policy
+   * change outside Cordon. Absent: the route does not exist. At least 32 characters.
+   */
+  readonly changesHookSecret?: string;
 }
+
+const digest = (s: string) => createHash('sha256').update(s).digest();
+const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected));
 
 const bearer = (req: FastifyRequest): string | undefined => /^Bearer ([\x21-\x7e]{1,4096})$/.exec(req.headers.authorization ?? '')?.[1];
 const surfaceOf = (req: FastifyRequest): string => {
@@ -79,6 +88,19 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     const r = await o.engine.changeVersion(token);
     return r.ok ? { version: r.version } : unauthorized(reply);
   });
+  if (o.changesHookSecret !== undefined) {
+    if (o.changesHookSecret.length < 32) throw new Error('changesHookSecret must be at least 32 characters');
+    const secret = o.changesHookSecret;
+    // Roles changed in the IdP, or a new policy bundle: every instance re-renders that tenant's screens.
+    app.post<{ Body: { reason: 'policy' | 'flags'; tenant?: string } }>('/v1/changes', {
+      schema: { body: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { enum: ['policy', 'flags'] }, tenant: { type: 'string', pattern: '^[A-Za-z0-9._:@-]{1,128}$' } } } },
+    }, async (req, reply) => {
+      const given = bearer(req);
+      if (given === undefined || !sameSecret(given, secret)) return reply.code(401).send({ error: 'unauthorized' });
+      o.engine.notifyChange(req.body.reason, req.body.tenant);
+      return reply.code(202).send({ accepted: true });
+    });
+  }
   app.get('/v1/changes/stream', async (req, reply) => {
     const token = bearer(req);
     if (token === undefined) return unauthorized(reply);

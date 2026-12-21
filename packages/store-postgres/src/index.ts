@@ -125,3 +125,4 @@ export function fromPgPool(pool: { query: Queryable['query']; connect(): Promise
     },
   };
 }
+export * from './changes';

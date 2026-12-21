@@ -3,13 +3,14 @@
 import { randomUUID } from 'node:crypto';
 import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
 import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
-import { allHold, diffManifests, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { allHold, diffManifests, loadManifest, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
 import type { Json } from './canonical';
 import { CapabilityError, issueCapability, verifyCapability } from './capability';
 import type { SigningKeys } from './keys';
 import type { Store } from './store';
+import { createLocalChangeBus, type ChangeBus, type ChangeEvent, type ChangeReason } from './changes';
 
 export interface EngineDeps {
   readonly manifest: Manifest;
@@ -19,6 +20,10 @@ export interface EngineDeps {
   readonly keys: SigningKeys;
   readonly store: Store;
   readonly clock?: () => number;
+  /** Carries changes to every proxy instance. Default: this instance only. */
+  readonly changes?: ChangeBus;
+  /** Called when a change could not be published or applied. */
+  readonly onError?: (err: unknown) => void;
 }
 
 export interface Timing {
@@ -83,12 +88,6 @@ export interface Engine {
   onChange(listener: (e: ChangeEvent) => void): () => void;
 }
 
-export type ChangeReason = 'flags' | 'policy' | 'manifest';
-export interface ChangeEvent {
-  readonly reason: ChangeReason;
-  /** Absent: every tenant. */
-  readonly tenantId?: string;
-}
 
 export interface ManifestUpdate {
   /** The new manifest's source text: hashed and kept as the audit snapshot. */
@@ -107,13 +106,41 @@ export function createEngine(d: EngineDeps): Engine {
   let globalVersion = 0;
   const tenantVersion = new Map<string, number>();
   const changeListeners = new Set<(e: ChangeEvent) => void>();
-  const notifyChange = (reason: ChangeReason, tenantId?: string) => {
-    if (tenantId === undefined) globalVersion += 1;
-    else tenantVersion.set(tenantId, (tenantVersion.get(tenantId) ?? 0) + 1);
-    const e: ChangeEvent = tenantId === undefined ? { reason } : { reason, tenantId };
+  const bus = d.changes ?? createLocalChangeBus();
+  const reportError = d.onError ?? (() => undefined);
+  const apply = (e: ChangeEvent) => {
+    if (e.tenantId === undefined) globalVersion += 1;
+    else tenantVersion.set(e.tenantId, (tenantVersion.get(e.tenantId) ?? 0) + 1);
     for (const l of changeListeners) l(e);
   };
-  d.flags.onChange?.(() => notifyChange('flags'));
+  // Events from the bus, this instance's own included. A manifest edited on another instance is loaded
+  // from the snapshot it wrote, so every instance enforces the same one.
+  // Manifest loads run one after another, so the last edit published is the one that stays.
+  let manifestLoads: Promise<void> = Promise.resolve();
+  bus.subscribe((e) => {
+    if (e.reason !== 'manifest' || e.manifestHash === undefined || e.manifestHash === manifestHash) {
+      apply(e);
+      return;
+    }
+    const wanted = e.manifestHash;
+    manifestLoads = manifestLoads.then(() => d.store.getSnapshot(wanted)).then((snap) => {
+      const text = (snap as { manifest?: unknown } | undefined)?.manifest;
+      if (typeof text !== 'string' || sha256({ manifest: text }) !== wanted) throw new Error(`manifest snapshot ${wanted.slice(0, 12)} is missing or does not match its hash`);
+      manifest = loadManifest(text);
+      manifestHash = wanted;
+      apply(e);
+    }).catch(reportError);
+  });
+  const notifyChange = (reason: ChangeReason, tenantId?: string, manifestHashNow?: string) => {
+    const e: ChangeEvent = { reason, ...(tenantId === undefined ? {} : { tenantId }), ...(manifestHashNow === undefined ? {} : { manifestHash: manifestHashNow }) };
+    bus.publish(e).catch((err: unknown) => {
+      // The bus is down: this instance still re-renders its own screens.
+      reportError(err);
+      apply(e);
+    });
+  };
+  // Every instance reads the flag source itself, so flag changes stay local.
+  d.flags.onChange?.(() => apply({ reason: 'flags' }));
   const iso = () => new Date(now()).toISOString();
 
   const principalOf = async (token: string): Promise<Principal | undefined> => {
@@ -483,7 +510,7 @@ export function createEngine(d: EngineDeps): Engine {
     verify: async (tenantId) => verifyChain(await d.store.listAudit(tenantId), tenantId),
     snapshot: (hash) => d.store.getSnapshot(hash),
     updateManifest,
-    notifyChange,
+    notifyChange: (reason, tenantId) => notifyChange(reason, tenantId),
     async changeVersion(token) {
       const p = await principalOf(token);
       if (p === undefined) return { ok: false, status: 401 };
@@ -502,7 +529,7 @@ export function createEngine(d: EngineDeps): Engine {
     const previous = manifestHash;
     manifest = next;
     manifestHash = hash;
-    notifyChange('manifest');
+    notifyChange('manifest', undefined, hash);
     for (const tenantId of u.tenants) {
       await audit({
         tenantId,
