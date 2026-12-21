@@ -147,10 +147,10 @@ test('a flag change shows progress until the proxy reads it, then the Refund but
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
-test('a tampered entry is marked as altered, and the guided tour walks the five moments', async ({ page }) => {
+test('a tampered entry is marked as tampered, not denied, and the guided tour walks the five moments', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
   await page.getByTestId('tamper').click();
-  await expect(page.getByTestId('tampered-entry')).toHaveText('altered');
+  await expect(page.getByTestId('tampered-entry')).toHaveText('tampered');
 
   await page.getByTestId('tour-start').click();
   await expect(page.getByTestId('tour-step')).toHaveText('1 / 5');

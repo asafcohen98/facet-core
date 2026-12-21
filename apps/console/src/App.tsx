@@ -344,18 +344,20 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
       <CardContent className="grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={onVerify} data-testid="verify">Verify chain</Button>
-          <Button size="sm" variant="destructive" disabled={entries.length === 0} onClick={() => onTamper(Math.max(1, entries.length - 1))} data-testid="tamper">Tamper with an entry</Button>
+          <Button size="sm" variant="outline" className="border-approval/60 text-approval" disabled={entries.length === 0} onClick={() => onTamper(Math.max(1, entries.length - 1))} data-testid="tamper"
+            title="Demo only: edits one stored entry in place, as an attacker with database access would. Nothing is deleted.">Simulate tampering</Button>
           {v !== undefined && (v.ok
             ? <Badge variant="allow" data-testid="chain-status"><ShieldCheck /> verified · {v.count} entries</Badge>
             : <Badge variant="deny" data-testid="chain-status"><ShieldAlert /> tampered · #{v.brokenAt}</Badge>)}
         </div>
+        <p className="text-muted-foreground text-xs">Simulate tampering edits one stored entry in place, the way someone with database access could. Nothing is deleted; Verify chain shows where the chain no longer matches.</p>
         <ol className="grid max-h-[560px] gap-1.5 overflow-auto" data-testid="audit">
           {[...entries].reverse().map((e) => (
             <li key={e.seq} className="rounded-md border p-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">#{e.seq} {e.kind}{e.action === undefined ? '' : ` · ${e.action}`}</span>
                 {v !== undefined && !v.ok && e.seq === v.brokenAt
-                  ? <Badge variant="deny" data-testid="tampered-entry">altered</Badge>
+                  ? <Badge variant="outline" className="border-approval text-approval uppercase tracking-wide" data-testid="tampered-entry">tampered</Badge>
                   : <Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge>}
               </div>
               <div className="text-muted-foreground">{e.actor.userId} ({e.actor.roles.join(', ')}) · {e.surface}</div>
@@ -413,7 +415,7 @@ const TOUR: { title: string; body: string; setup: (c: TourControls) => void }[] 
   },
   {
     title: 'What they saw, provably',
-    body: 'Every render and action is in a hash chain with the exact payload that was sent. Press Verify chain, then Tamper with an entry: Verify shows the entry that no longer matches.',
+    body: 'Every render and action is in a hash chain with the exact payload that was sent. Press Verify chain, then Simulate tampering (it edits a stored entry, nothing is deleted): Verify shows the entry that no longer matches.',
     setup: (c) => { c.setPage('harness'); show('audit-panel'); },
   },
 ];
