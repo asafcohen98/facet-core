@@ -236,7 +236,7 @@ describe('admin console reads', () => {
 
   it('checks each part of the stack, and lists the rules in force by role', async () => {
     const h = (await get('fiona@orbitly', '/v1/admin/health')).json() as { components: { id: string; status: string; detail: string }[] };
-    expect(h.components.map((c) => c.id)).toEqual(['identity', 'policy', 'flags', 'backend', 'audit', 'keys']);
+    expect(h.components.map((c) => c.id)).toEqual(['identity', 'policy', 'flags', 'backend', 'audit', 'single-use', 'keys']);
     expect(h.components.find((c) => c.id === 'keys')!.status).toBe('ok');
     expect(h.components.every((c) => c.detail.length > 0)).toBe(true);
     const p = (await get('fiona@orbitly', '/v1/admin/policy')).json() as { roles: string[]; widgets: { id: string; fields: { key: string; roles?: string[] }[]; actions: { id: string; rules: { decision: string }[] }[] }[] };

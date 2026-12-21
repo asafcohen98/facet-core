@@ -27,6 +27,8 @@ export interface HealthChecksOptions {
   readonly flags: { readonly kind: string; readonly url?: string };
   readonly backendUrl: string;
   readonly store: { readonly kind: string; readonly store: Store };
+  /** Where single use of capabilities is checked: the store, or Redis (shared by every instance). */
+  readonly capabilities?: 'store' | 'redis';
   readonly engine: Engine;
   readonly fetchImpl?: typeof fetch;
 }
@@ -49,6 +51,15 @@ export function healthChecks(o: HealthChecksOptions): HealthCheck[] {
         return o.store.kind === 'In memory'
           ? { status: 'warn', detail: 'Kept in memory, so the log is lost when Cordon restarts. Set FACET_STORE=postgres for a pilot.' }
           : { status: 'ok', detail: `Readable; the rules history (${String(v.count)} entries) verifies.` };
+      },
+    },
+    {
+      // Single use and approvals must be shared by every Cordon instance, or a capability could run once per instance.
+      id: 'single-use', name: 'Single-use actions', kind: o.capabilities === 'redis' ? 'Redis' : o.store.kind,
+      async check() {
+        return o.capabilities !== 'redis' && o.store.kind === 'In memory'
+          ? { status: 'warn', detail: 'Checked inside this Cordon server only: safe while one server runs. Set FACET_STORE=postgres (or Redis) before running more than one.' }
+          : { status: 'ok', detail: 'Checked in a store every Cordon server shares.' };
       },
     },
     {

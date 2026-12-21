@@ -23,6 +23,10 @@ session, plus anyone who can read or write Cordon's own storage.
 | Tokens or personal data in logs | Log lines carry only the method, route and status; authorization, cookies and signatures are redacted, no query strings, bodies or client addresses. |
 | Malicious MCP client registers itself and rides on a person's company sign-in | Cordon's own consent screen names the client before the company IdP; redirect URIs must be https or loopback (optionally an allowlist); PKCE S256 required; codes single-use, 60 s. |
 | MCP client's token replayed against the proxy, or a stolen refresh token | Tokens are audience-bound (MCP server only); the server exchanges, never forwards; refresh tokens rotate and a replay ends the sign-in. |
+| Agent acting as the person does something the person can do but never meant (prompt injection) | An agent gets less than its person. Tokens that carry a delegation (`act`, which the OAuth broker sets on every MCP token) mark the principal as an agent: the model never sees capabilities, actions are buttons the person clicks, each action can be `agents: approval` (a person approves anything the rules allow) or `agents: never` (not offered, and blocked if tried), an agent cannot decide approvals, and the policy webhook receives `subject.agent` to narrow further. |
+| Capability carried between the person's app and an agent | A capability rendered for an agent names that agent and works only for it; one rendered in the person's app never works through an agent. |
+| Agent hides behind the person's app in the log | The log's actor names the agent, and the surface comes from the token, not the `x-facet-surface` header. |
+| Single use or approvals split across instances | With `FACET_STORE=postgres` (or Redis for capabilities) every instance shares them. In memory, Integrations shows a warning: safe with one instance only. |
 | Forged policy webhook or flag answer | Calls to company services are signed (HMAC `x-cordon-signature`) or carry a bearer token; answers must be 200, JSON and under 64 KB, and redirects are refused. |
 
 Not covered yet: rate limits shared across instances (each instance counts on its own, so the

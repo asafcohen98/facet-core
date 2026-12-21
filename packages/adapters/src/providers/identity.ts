@@ -36,6 +36,20 @@ export interface OidcIdentityOptions {
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? v.split(' ').filter(Boolean) : []);
 
+/**
+ * A delegated token (RFC 8693) names who acts for the person in `act`. Cordon's OAuth broker sets it on
+ * every token it exchanges for an MCP client, with the client's id in `client_id`. Any other IdP that
+ * issues `act` is read the same way. No `act`: the person themselves.
+ */
+export function agentOf(payload: Readonly<Record<string, unknown>>): string | undefined {
+  const act = payload.act;
+  if (typeof act !== 'object' || act === null) return undefined;
+  const actor = (act as { sub?: unknown }).sub;
+  const client = payload.client_id;
+  const name = typeof client === 'string' && client !== '' ? client : typeof actor === 'string' && actor !== '' ? actor : 'agent';
+  return name.slice(0, 200);
+}
+
 /** OIDC / JWT: the signature against the IdP's JWKS, then issuer, audience and expiry. Anything else is refused. */
 export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
   const jwks = createRemoteJWKSet(new URL(o.jwksUrl), { cooldownDuration: 30_000, timeoutDuration: 2000 });
@@ -63,7 +77,11 @@ export function createOidcIdentity(o: OidcIdentityOptions): IdentityProvider {
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') claims[name] = String(v);
       }
       const named = o.userClaim === undefined ? undefined : readClaim(payload, o.userClaim);
-      const id: VerifiedIdentity = { sub: typeof named === 'string' && named !== '' ? named : String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims, ...(typeof email === 'string' ? { email } : {}) };
+      const agent = agentOf(payload);
+      const id: VerifiedIdentity = {
+        sub: typeof named === 'string' && named !== '' ? named : String(payload.sub), tenantId: tenant, roles: list(readClaim(payload, o.rolesClaim ?? 'roles')).slice(0, 50), claims,
+        ...(typeof email === 'string' ? { email } : {}), ...(agent === undefined ? {} : { agent }),
+      };
       return id;
     },
   };

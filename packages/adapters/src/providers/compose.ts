@@ -49,19 +49,19 @@ export function fromProviders(o: ComposeOptions): { auth: AuthAdapter; flags: Fl
       const id = await o.identity.verify(token).catch((e: unknown) => {
         throw e instanceof AuthError ? e : new AuthError('the identity provider could not verify the token');
       });
-      const p: Principal = { tenantId: id.tenantId, userId: id.sub, roles: [...id.roles], attributes: { ...id.claims, ...(id.email === undefined ? {} : { email: id.email }) } };
+      const p: Principal = { tenantId: id.tenantId, userId: id.sub, roles: [...id.roles], attributes: { ...id.claims, ...(id.email === undefined ? {} : { email: id.email }) }, ...(id.agent === undefined ? {} : { agent: id.agent }) };
       return p;
     },
     async check(p, permission, resource, opts) {
       const live = opts?.bypassCache === true;
-      const k = key(p.tenantId, p.userId, p.roles.join(' '), permission, resource?.type ?? '', resource?.id ?? '');
+      const k = key(p.tenantId, p.userId, p.agent ?? '', p.roles.join(' '), permission, resource?.type ?? '', resource?.id ?? '');
       if (!live) {
         const hit = decisions.get(k);
         if (hit !== undefined) return hit;
       }
       const { email, ...claims } = p.attributes;
       const d = await o.policy.authorize({
-        subject: { id: p.userId, roles: p.roles, ...(email === undefined ? {} : { email }), claims },
+        subject: { id: p.userId, roles: p.roles, ...(email === undefined ? {} : { email }), claims, ...(p.agent === undefined ? {} : { agent: p.agent }) },
         tenantId: p.tenantId,
         action: permission,
         ...(resource === undefined ? {} : { resource }),

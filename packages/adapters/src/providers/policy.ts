@@ -81,7 +81,7 @@ export function createOpaPolicyProvider(o: OpaPolicyOptions): PolicyProvider {
 }
 
 const body = (req: PolicyRequest) => ({
-  subject: { id: req.subject.id, roles: [...req.subject.roles], ...(req.subject.email === undefined ? {} : { email: req.subject.email }), claims: { ...req.subject.claims } },
+  subject: { id: req.subject.id, roles: [...req.subject.roles], ...(req.subject.email === undefined ? {} : { email: req.subject.email }), claims: { ...req.subject.claims }, ...(req.subject.agent === undefined ? {} : { agent: req.subject.agent }) },
   tenantId: req.tenantId,
   action: req.action,
   resource: req.resource ?? null,

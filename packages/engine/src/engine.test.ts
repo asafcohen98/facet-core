@@ -233,3 +233,50 @@ describe('Manifest updates', () => {
     expect((await engine.audit('kestrel')).some((e) => e.kind === 'manifest.update')).toBe(true);
   });
 });
+
+describe('An AI agent gets less than its person', () => {
+  // The same people, but each token marked as delegated to an MCP client (what the OAuth broker issues).
+  let agentEngine: Engine;
+  const AGENT = 'mcp-client-claude';
+  beforeEach(async () => {
+    const now = () => clock;
+    const viaAgent = {
+      verify: async (t: string) => (t.startsWith('agent:') ? { ...(await auth.verify(t.slice(6))), agent: AGENT } : auth.verify(t)),
+      check: auth.check.bind(auth),
+    };
+    const { privatePem, publicPem } = generatePem();
+    agentEngine = createEngine({ manifest, auth: viaAgent, flags, backend: createMockBilling({ clock: now }), keys: await loadSigningKeys(privatePem, publicPem), store, clock: now });
+  });
+  const agentToken = async (user: string) => `agent:${await as(user)}`;
+  const renderFor = async (token: string) => {
+    const r = await agentEngine.render({ token, widget: 'invoices', params: { customer: 'ACME-114' }, surface: 'web' });
+    if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a rendered view');
+    return r.payload;
+  };
+
+  it('a refund the person could run directly waits for a finance manager when an agent asks', async () => {
+    const tok = await agentToken('sam@orbitly');
+    const r = await agentEngine.act({ token: tok, capability: refundOf(await renderFor(tok), 'ORB-1002').capability, input: { amount: 120 }, surface: 'web' });
+    expect(r).toMatchObject({ outcome: 'pending_approval', rule: 'manifest:invoices.refund#agents' });
+  });
+
+  it('a capability works only where it was rendered: the agent cannot use the person\'s, nor the person the agent\'s', async () => {
+    const personCap = refundOf(await renderFor(await as('sam@orbitly')), 'ORB-1002').capability;
+    expect(await agentEngine.act({ token: await agentToken('sam@orbitly'), capability: personCap, input: { amount: 10 }, surface: 'mcp' })).toMatchObject({ outcome: 'blocked', rule: 'capability:other-agent' });
+    const agentCap = refundOf(await renderFor(await agentToken('sam@orbitly')), 'ORB-1002').capability;
+    expect(await agentEngine.act({ token: await as('sam@orbitly'), capability: agentCap, input: { amount: 10 }, surface: 'web' })).toMatchObject({ outcome: 'blocked', rule: 'capability:other-agent' });
+  });
+
+  it('an agent cannot decide an approval, even for a finance manager', async () => {
+    const r = await agentEngine.act({ token: await as('sam@orbitly'), capability: refundOf(await renderFor(await as('sam@orbitly')), 'ORB-1001').capability, input: { amount: 740 }, surface: 'web' });
+    expect(await agentEngine.decide(await agentToken('fiona@orbitly'), r.approvalId!, 'approve', 'web')).toMatchObject({ outcome: 'blocked', rule: 'approval:agent' });
+    expect(await agentEngine.decide(await as('fiona@orbitly'), r.approvalId!, 'approve', 'web')).toMatchObject({ outcome: 'executed' });
+  });
+
+  it('the log names the agent, and a header cannot make it look like the person\'s own app', async () => {
+    await renderFor(await agentToken('sam@orbitly'));
+    const last = (await store.listAudit('orbitly')).at(-1)!;
+    expect(last.actor).toMatchObject({ userId: 'sam@orbitly', agent: AGENT });
+    expect(last.surface).toBe('agent');
+  });
+});

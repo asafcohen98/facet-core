@@ -11,6 +11,8 @@ export interface VerifiedIdentity {
   readonly email?: string;
   /** Claims the company chose to expose to manifest conditions and policy (department, region…). */
   readonly claims: Readonly<Record<string, string>>;
+  /** An AI agent acting for this person (the token carries an `act` claim, RFC 8693): the client it names. */
+  readonly agent?: string;
 }
 
 export interface IdentityProvider {
@@ -36,7 +38,7 @@ export interface FlagProvider {
 }
 
 export interface PolicyRequest {
-  readonly subject: { readonly id: string; readonly roles: readonly string[]; readonly email?: string; readonly claims: Readonly<Record<string, string>> };
+  readonly subject: { readonly id: string; readonly roles: readonly string[]; readonly email?: string; readonly claims: Readonly<Record<string, string>>; readonly agent?: string };
   readonly tenantId: string;
   /** The permission asked for, e.g. `refunds:create`. */
   readonly action: string;

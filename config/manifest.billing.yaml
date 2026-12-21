@@ -53,6 +53,9 @@ widgets:
             delegate: { op: checkRefundVelocity }
             approvers: [finance_manager]
         default: allow
+        # Through an AI assistant, every refund also waits for a finance manager.
+        agents: approval
+        approvers: [finance_manager]
 
   credits:
     title: Account credits

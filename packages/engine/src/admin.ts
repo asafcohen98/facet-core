@@ -231,6 +231,9 @@ export function createAdminReads(d: AdminReadsDeps): AdminReads {
               ? { id: r.id, decision: 'backend' as const, reason: `The backend's ${r.delegate.op} decides.`, ...(r.approvers === undefined ? {} : { approvers: r.approvers }) }
               : { id: r.id, decision: r.decision, reason: r.reason, ...(approvers === undefined ? {} : { approvers }) };
           });
+          // What an AI agent acting for the person is held to, shown as one more rule.
+          if (act.agents === 'never') rules.unshift({ id: 'agents', decision: 'block', reason: 'Never through an AI assistant.' });
+          if (act.agents === 'approval') rules.unshift({ id: 'agents', decision: 'approval', reason: 'Through an AI assistant, a person approves it first.', ...(act.approvers === undefined ? {} : { approvers: act.approvers }) });
           return {
             id: aid, label: act.label, rules, otherwise: act.default,
             requires: { ...(act.requires.permission === undefined ? {} : { permission: act.requires.permission }), ...(act.requires.flag === undefined ? {} : { flag: act.requires.flag }), ...(act.requires.roles === undefined ? {} : { roles: act.requires.roles }) },

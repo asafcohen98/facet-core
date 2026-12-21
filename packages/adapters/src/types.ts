@@ -8,6 +8,11 @@ export interface Principal {
   readonly roles: readonly string[];
   /** ABAC attributes (department, region…). Opaque to Facet except where a manifest condition reads them. */
   readonly attributes: Readonly<Record<string, string>>;
+  /**
+   * Set when an AI agent acts for this person: the client named by the token's delegation (`act`, RFC
+   * 8693), e.g. the MCP client an employee connected. Cordon gives an agent less than its person.
+   */
+  readonly agent?: string;
 }
 
 export class AuthError extends Error {}

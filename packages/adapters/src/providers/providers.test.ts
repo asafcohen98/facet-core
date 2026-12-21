@@ -178,3 +178,13 @@ describe('cache: Render Gate may use it, Action Gate never does', () => {
     expect(flagCalls).toBe(1);
   });
 });
+
+describe('agentOf: a delegated token names the agent acting for the person', () => {
+  it('reads the client from a token exchanged by the OAuth broker, the act subject otherwise, and nothing without act', async () => {
+    const { agentOf } = await import('./identity');
+    expect(agentOf({ sub: 'sam', act: { sub: 'cordon-mcp' }, client_id: 'claude-desktop' })).toBe('claude-desktop');
+    expect(agentOf({ sub: 'sam', act: { sub: 'cordon-mcp' } })).toBe('cordon-mcp');
+    expect(agentOf({ sub: 'sam', act: {} })).toBe('agent');
+    expect(agentOf({ sub: 'sam', client_id: 'claude-desktop' })).toBeUndefined();
+  });
+});

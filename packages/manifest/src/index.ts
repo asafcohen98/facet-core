@@ -92,6 +92,12 @@ export const ActionSpec = z.strictObject({
   rules: z.array(Rule).max(20).default([]),
   default: z.enum(['allow', 'approval', 'block']).default('block'),
   approvers: roles.optional(),
+  /**
+   * When an AI agent acts for the person (an MCP client, or any delegated token). An agent never gets
+   * more than its person: `allow` runs the person's own rules, `approval` adds a human approval to
+   * anything the rules would allow, `never` keeps the action off agents entirely.
+   */
+  agents: z.enum(['allow', 'approval', 'never']).default('allow'),
 });
 export type ActionSpec = z.infer<typeof ActionSpec>;
 
@@ -160,6 +166,7 @@ export function loadManifest(yamlText: string): Manifest {
       const where = `widgets.${wid}.actions.${aid}`;
       if (w.lookup === undefined) problems.push(`${where}: the widget needs a lookup op so actions can re-read the record`);
       if (a.default === 'approval' && a.approvers === undefined) problems.push(`${where}: default approval needs approvers`);
+      if (a.agents === 'approval' && a.approvers === undefined) problems.push(`${where}: agents: approval needs approvers`);
       for (const r of a.rules) {
         if (isDelegate(r)) {
           if (r.approvers === undefined) problems.push(`${where}.rules.${r.id}: a delegate rule needs approvers (the backend may answer approval)`);

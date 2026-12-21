@@ -119,7 +119,7 @@ async function build() {
         policy: { kind: { demo: 'Roles from the sign-in provider', webhook: 'Policy webhook', opa: 'Open Policy Agent' }[kinds.policy], ...(policyUrl === undefined ? {} : { url: policyUrl }) },
         flags: { kind: { demo: 'OpenFeature (flagd)', openfeature: 'OpenFeature', http: 'HTTP flag service' }[kinds.flags], ...(e.CORDON_FLAGS_HTTP_URL === undefined ? {} : { url: e.CORDON_FLAGS_HTTP_URL }) },
         backendUrl: e.CORDON_BACKEND_URL ?? billingUrl,
-        store: { kind: pool === undefined ? 'In memory' : 'Postgres', store }, engine,
+        store: { kind: pool === undefined ? 'In memory' : 'Postgres', store }, engine, capabilities: caps === 'store' ? 'store' : 'redis',
       }),
     });
     return buildProxy({ engine, governance, adminReads, latency, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });

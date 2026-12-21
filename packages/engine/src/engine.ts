@@ -67,6 +67,10 @@ interface Ctx {
   readonly live: boolean;
 }
 
+/** Who the log names: the person, and the AI agent when one acted for them. */
+const actorOf = (p: Principal) => ({ userId: p.userId, roles: [...p.roles], ...(p.agent === undefined ? {} : { agent: p.agent }) });
+/** The surface is the token's word when an agent acts: a header cannot make an agent look like the person's own app. */
+const surfaceFor = (p: Principal, claimed: string) => (p.agent === undefined ? claimed : claimed === 'mcp' ? 'mcp' : 'agent');
 const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
 
 const isValue = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);
@@ -227,7 +231,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (principal === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
     const ctx = await contextOf(principal, false);
     const renderId = randomUUID();
-    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const actor = actorOf(principal);
     const w: WidgetSpec | undefined = Object.hasOwn(manifest.widgets, req.widget) ? manifest.widgets[req.widget] : undefined;
 
     const finish = async (payload: UiPayload, outcome: 'rendered' | 'unavailable', rule: string, extra: Record<string, Json>, reason?: string): Promise<RenderResult> => {
@@ -235,7 +239,7 @@ export function createEngine(d: EngineDeps): Engine {
       const hash = sha256(snapshot);
       await d.store.putSnapshot(hash, snapshot);
       const entry = await audit({
-        tenantId: principal.tenantId, actor, kind: 'render', widget: req.widget, renderId, outcome, rule, surface: req.surface,
+        tenantId: principal.tenantId, actor, kind: 'render', widget: req.widget, renderId, outcome, rule, surface: surfaceFor(principal, req.surface),
         context: contextJson(ctx, extra), snapshot: hash, ...(reason === undefined ? {} : { reason }),
       });
       return { ok: true, payload, auditSeq: entry.seq, timing: { totalMs: performance.now() - t0, backendMs } };
@@ -296,6 +300,10 @@ export function createEngine(d: EngineDeps): Engine {
       }
       const actions: UiAction[] = [];
       for (const [aid, a] of usable) {
+        if (principal.agent !== undefined && a.agents === 'never') {
+          offered[aid] = { offered: false, rule: ruleRef(req.widget, aid, 'agents') };
+          continue;
+        }
         const scope = scopeOf(ctx, rec);
         const blockedNow = a.rules.find((r) => !isDelegate(r) && r.decision === 'block' && !r.when.some(usesInput) && allHold(r.when, scope));
         if (blockedNow !== undefined) continue;
@@ -311,7 +319,7 @@ export function createEngine(d: EngineDeps): Engine {
             ...(s.maxLength === undefined ? {} : { maxLength: s.maxLength }),
           };
         });
-        const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId }, now());
+        const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId, ...(principal.agent === undefined ? {} : { agent: principal.agent }) }, now());
         capabilityIds.set(token, capability.jti);
         actions.push({ id: aid, label: a.label, capability: token, expiresAt: new Date(capability.expiresAt * 1000).toISOString(), inputs, notes });
         offered[aid] = { offered: true };
@@ -387,10 +395,10 @@ export function createEngine(d: EngineDeps): Engine {
     const timing = { backendMs: 0 };
     const principal = await principalOf(req.token);
     if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
-    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const actor = actorOf(principal);
     const ctx = await contextOf(principal, true); // live: never from a cache on the action path
     const record = async (e: Omit<AuditEvent, 'at' | 'tenantId' | 'actor' | 'kind' | 'surface' | 'context'> & { context?: Record<string, Json> }) =>
-      audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: req.surface, ...e, context: contextJson(ctx, e.context ?? {}) });
+      audit({ tenantId: principal.tenantId, actor, kind: 'action', surface: surfaceFor(principal, req.surface), ...e, context: contextJson(ctx, e.context ?? {}) });
     const deny = async (widget: string, rule: string, reason: string, extra: Partial<AuditEvent> = {}, status = 403): Promise<ActResult> => {
       await record({ widget, outcome: 'blocked', rule, reason, ...extra });
       return { ...blocked(rule, reason, status), timing: { totalMs: performance.now() - t0, backendMs: timing.backendMs } };
@@ -408,6 +416,10 @@ export function createEngine(d: EngineDeps): Engine {
     const bound = { action: cap.action, recordId: cap.recordId, renderId: cap.renderId };
     if (cap.tenantId !== principal.tenantId) return deny(cap.widget, 'capability:other-tenant', 'This action was issued to another organisation.', bound);
     if (cap.userId !== principal.userId) return deny(cap.widget, 'capability:other-user', 'This action was issued to someone else.', bound);
+    // A capability works only where it was rendered: the person's own app, or the one agent it was for.
+    if ((cap.agent ?? '') !== (principal.agent ?? '')) {
+      return deny(cap.widget, 'capability:other-agent', principal.agent === undefined ? 'This action was issued to an AI assistant, not to you directly.' : 'This action was not issued to this AI assistant.', bound);
+    }
     let firstUse: boolean;
     try {
       firstUse = await d.store.consumeCapability(cap.jti, cap.expiresAt);
@@ -421,6 +433,9 @@ export function createEngine(d: EngineDeps): Engine {
     const a = w?.actions[cap.action];
     if (w === undefined || a === undefined || w.lookup === undefined) return deny(cap.widget, 'manifest:unknown-action', 'This action no longer exists.', bound);
 
+    if (principal.agent !== undefined && a.agents === 'never') {
+      return deny(cap.widget, ruleRef(cap.widget, cap.action, 'agents'), 'The company does not allow this action through an AI assistant. Use the company app.', bound);
+    }
     const v = validateInput(a, req.input);
     if (!v.ok) return deny(cap.widget, v.rule, v.reason, bound, 422);
 
@@ -437,7 +452,11 @@ export function createEngine(d: EngineDeps): Engine {
     } finally {
       timing.backendMs += performance.now() - tb;
     }
-    const verdict = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
+    const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
+    // An agent never gets more than its person: what the rules allow, agents: approval sends to a human.
+    const verdict: Verdict = principal.agent !== undefined && a.agents === 'approval' && ruled.decision === 'allow'
+      ? { decision: 'approval', rule: ruleRef(cap.widget, cap.action, 'agents'), reason: 'Done through an AI assistant, so a person approves it first.', approvers: a.approvers ?? [] }
+      : ruled;
     const ctxExtra = { input: v.input as Record<string, Json> };
     if (verdict.decision === 'block') return deny(cap.widget, verdict.rule, verdict.reason, { ...bound, context: ctxExtra } as Partial<AuditEvent>);
 
@@ -476,16 +495,17 @@ export function createEngine(d: EngineDeps): Engine {
   async function decide(token: string, approvalId: string, verdict: 'approve' | 'reject', surface: string): Promise<ActResult> {
     const principal = await principalOf(token);
     if (principal === undefined) return blocked('auth:invalid', 'Sign in again.', 401);
-    const actor = { userId: principal.userId, roles: [...principal.roles] };
+    const actor = actorOf(principal);
     const ctx = await contextOf(principal, true);
     const a = await d.store.getApproval(principal.tenantId, approvalId);
     const kind = `approval.${verdict}`;
     if (a === undefined) return blocked('approval:not-found', 'No such approval request.', 404);
-    const base = { tenantId: principal.tenantId, actor, kind, surface, widget: a.widget, action: a.action, recordId: a.recordId, renderId: a.renderId };
+    const base = { tenantId: principal.tenantId, actor, kind, surface: surfaceFor(principal, surface), widget: a.widget, action: a.action, recordId: a.recordId, renderId: a.renderId };
     const refuse = async (rule: string, reason: string, status = 403): Promise<ActResult> => {
       await audit({ ...base, outcome: 'refused', rule, reason, context: contextJson(ctx, { approvalId: a.id }) });
       return blocked(rule, reason, status);
     };
+    if (principal.agent !== undefined) return refuse('approval:agent', 'Approvals are decided by a person, not through an AI assistant.');
     const check = canDecide(a, { ...principal }, now());
     if (!check.ok) return refuse(check.rule, check.reason, check.rule === 'approval:not-pending' ? 409 : 403);
 

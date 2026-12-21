@@ -18,6 +18,8 @@ export interface Capability {
   readonly action: string;
   readonly recordId: string;
   readonly renderId: string;
+  /** The AI agent the render was for, if any: the capability then only works for that same agent. */
+  readonly agent?: string;
   readonly expiresAt: number;
 }
 
@@ -31,7 +33,7 @@ export async function issueCapability(keys: SigningKeys, c: Omit<Capability, 'jt
   const iat = Math.floor(now / 1000);
   const exp = iat + CAPABILITY_TTL_SECONDS;
   const jti = randomUUID();
-  const token = await new SignJWT({ tid: c.tenantId, wid: c.widget, act: c.action, rec: c.recordId, rid: c.renderId })
+  const token = await new SignJWT({ tid: c.tenantId, wid: c.widget, act: c.action, rec: c.recordId, rid: c.renderId, ...(c.agent === undefined ? {} : { agt: c.agent }) })
     .setProtectedHeader({ alg: SIGNING_ALG, kid: keys.kid, typ: TYP })
     .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject(c.userId).setJti(jti).setIssuedAt(iat).setExpirationTime(exp)
     .sign(keys.privateKey);
@@ -51,9 +53,10 @@ export async function verifyCapability(keys: SigningKeys, token: string, now: nu
       algorithms: [SIGNING_ALG], issuer: ISSUER, audience: AUDIENCE, typ: TYP,
       requiredClaims: ['sub', 'jti', 'iat', 'exp'], currentDate: new Date(now), clockTolerance: 2, maxTokenAge: CAPABILITY_TTL_SECONDS + 2,
     });
-    const { tid, wid, act, rec, rid, sub, jti, exp } = payload;
+    const { tid, wid, act, rec, rid, sub, jti, exp, agt } = payload;
     if (!str(tid) || !str(wid) || !str(act) || !str(rec) || !str(rid) || !str(sub) || !str(jti) || typeof exp !== 'number') throw new CapabilityError('invalid', 'Malformed capability.');
-    return { jti, tenantId: tid, userId: sub, widget: wid, action: act, recordId: rec, renderId: rid, expiresAt: exp };
+    if (agt !== undefined && !str(agt)) throw new CapabilityError('invalid', 'Malformed capability.');
+    return { jti, tenantId: tid, userId: sub, widget: wid, action: act, recordId: rec, renderId: rid, ...(agt === undefined ? {} : { agent: agt }), expiresAt: exp };
   } catch (e) {
     if (e instanceof CapabilityError) throw e;
     if (e instanceof errors.JWTExpired) throw new CapabilityError('expired', 'This action expired; render the widget again.');
