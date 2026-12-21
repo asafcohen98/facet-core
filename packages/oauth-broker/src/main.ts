@@ -5,12 +5,13 @@
 //   CORDON_BROKER_TENANT_CLAIM, _ROLES_CLAIM, _EMAIL_CLAIM, _NAME_CLAIM, _FIXED_TENANT: how to read the IdP's ID token
 //   CORDON_BROKER_EXCHANGE_CLIENT_ID, _SECRET, _AUDIENCE: the MCP server's client for token exchange, and the proxy's audience
 //   CORDON_BROKER_SIGNING_KEY     path (without .pem) of its Ed25519 key; created when unset
+//   CORDON_BROKER_SIGNING_PRIVATE_KEY_PEM, _PUBLIC_KEY_PEM  the same key as PEM text (hosts without a disk)
 //   CORDON_BROKER_REDIRECT_HOSTS  optional allowlist of client redirect hosts (e.g. claude.ai,chatgpt.com)
 //   CORDON_BROKER_STORE           memory (one instance) or postgres (DATABASE_URL; any number of instances)
 //   CORDON_BROKER_HOST, CORDON_BROKER_PORT (default 127.0.0.1:4400)
 import pg from 'pg';
 import { buildBroker } from './broker';
-import { brokerKeyFromFile } from './keys';
+import { brokerKeyFromFile, brokerKeyFromPem } from './keys';
 import { createPostgresBrokerStore } from './store-postgres';
 
 const env = process.env;
@@ -46,10 +47,12 @@ const app = await buildBroker({
     ...optional('CORDON_BROKER_FIXED_TENANT', 'fixedTenant'),
   },
   exchange: [{ clientId: need('CORDON_BROKER_EXCHANGE_CLIENT_ID'), clientSecret: need('CORDON_BROKER_EXCHANGE_SECRET'), audience: need('CORDON_BROKER_EXCHANGE_AUDIENCE') }],
-  key: await brokerKeyFromFile(opt('CORDON_BROKER_SIGNING_KEY') ?? '.facet/broker-signing', { create: opt('CORDON_BROKER_SIGNING_KEY') === undefined }),
+  key: opt('CORDON_BROKER_SIGNING_PRIVATE_KEY_PEM') !== undefined
+    ? await brokerKeyFromPem(need('CORDON_BROKER_SIGNING_PRIVATE_KEY_PEM'), need('CORDON_BROKER_SIGNING_PUBLIC_KEY_PEM'))
+    : await brokerKeyFromFile(opt('CORDON_BROKER_SIGNING_KEY') ?? '.facet/broker-signing', { create: opt('CORDON_BROKER_SIGNING_KEY') === undefined }),
   redirectHosts: list('CORDON_BROKER_REDIRECT_HOSTS'),
   logger: true,
 });
 if (list('CORDON_BROKER_RESOURCES').length === 0) throw new Error('CORDON_BROKER_RESOURCES is required');
 if (need('CORDON_BROKER_EXCHANGE_SECRET').length < 32) throw new Error('CORDON_BROKER_EXCHANGE_SECRET must be at least 32 characters');
-await app.listen({ host: opt('CORDON_BROKER_HOST') ?? '127.0.0.1', port: Number(opt('CORDON_BROKER_PORT') ?? 4400) });
+await app.listen({ host: opt('CORDON_BROKER_HOST') ?? '127.0.0.1', port: Number(opt('CORDON_BROKER_PORT') ?? opt('PORT') ?? 4400) });

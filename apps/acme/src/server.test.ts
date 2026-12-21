@@ -104,4 +104,19 @@ describe("Acme's answers to Cordon", () => {
     const sig = `sha256=${createHmac('sha256', 'ps').update(body).digest('hex')}`;
     expect((await app.inject({ method: 'POST', url: '/cordon/policy', headers: { 'content-type': 'application/json', 'x-cordon-signature': sig }, payload: body })).json()).toMatchObject({ allow: false });
   });
+
+  it("signs people in for Cordon's broker, a confidential client that must present its secret", async () => {
+    const app = await buildAcme({ publicUrl: URL_, cordonUrl: 'https://cordon.test', password: 'pw-123', billingKey: 'bk', policySecret: 'ps', flagsToken: 'ft', broker: { url: 'https://auth.cordon.test', secret: 's'.repeat(32) } });
+    const verifier = 'v'.repeat(43);
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const redirect = 'https://auth.cordon.test/callback';
+    const ok = await app.inject({ method: 'POST', url: '/idp/authorize', ...form({ client_id: 'cordon-broker', redirect_uri: redirect, code_challenge: challenge, state: 's', email: 'sam@northwind.example', password: 'pw-123' }) });
+    expect(ok.statusCode).toBe(302);
+    const code = new URL(String(ok.headers.location)).searchParams.get('code') ?? '';
+    const ask = (secret: string) => app.inject({ method: 'POST', url: '/idp/token', ...form({ grant_type: 'authorization_code', client_id: 'cordon-broker', client_secret: secret, code, redirect_uri: redirect, code_verifier: verifier }) });
+    expect((await ask('wrong')).statusCode).toBe(401);
+    const t = await ask('s'.repeat(32));
+    expect(t.statusCode).toBe(200);
+    expect(t.json()).toHaveProperty('id_token');
+  });
 });

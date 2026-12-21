@@ -34,6 +34,8 @@ export interface IdpClient {
   readonly redirects: readonly string[];
   /** A test client that may exchange a password directly (never the portal or the console). */
   readonly passwordGrant?: boolean;
+  /** A confidential client (Cordon's OAuth broker): the token endpoint then requires this secret too. */
+  readonly secret?: string;
 }
 
 export interface IdpOptions {
@@ -106,13 +108,13 @@ details{margin-top:20px;border-top:1px solid #eee;padding-top:12px}summary{curso
 ul{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}li button{width:100%;text-align:left;background:#faf8f4;border:1px solid #ebe5da;border-radius:6px;padding:8px 10px;cursor:pointer;font:inherit}
 li small{display:block;color:#7a7368;font-size:12px}.brand{display:flex;gap:8px;align-items:center;font-weight:700;margin-bottom:18px}.mark{width:26px;height:26px;border-radius:6px;background:#1f3d2b;color:#fff;display:grid;place-items:center}
 </style>
-<main><div class="brand"><span class="mark">A</span>Acme Corp</div><h1>Sign in</h1><p>Use your Acme work account.</p>
+<main><div class="brand"><span class="mark">A</span>Acme Billing</div><h1>Sign in</h1><p>Use your work account.</p>
 ${error === undefined ? '' : `<div class="err" role="alert">${esc(error)}</div>`}
 <form method="post" action="${esc(base)}/authorize">${hidden}
 <label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="username" required value="${esc(q.email ?? '')}">
 <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
 <button class="go" type="submit">Sign in</button></form>
-<details><summary>Demo accounts (this Acme is fictional)</summary><ul>${list}</ul></details></main>
+<details><summary>Demo accounts (Acme, Northwind and Globex are fictional)</summary><ul>${list}</ul></details></main>
 <script>document.querySelectorAll('[data-email]').forEach(b=>b.addEventListener('click',()=>{document.getElementById('email').value=b.dataset.email;document.getElementById('password').focus()}))</script></html>`;
   };
 
@@ -147,7 +149,7 @@ ${error === undefined ? '' : `<div class="err" role="alert">${esc(error)}</div>`
     }
     const person = people.find((p) => p.email === (f.email ?? '').trim().toLowerCase());
     if (person === undefined || !sameText(f.password ?? '', o.password)) {
-      return reply.code(401).header('x-frame-options', 'DENY').type('text/html; charset=utf-8').send(page(f, 'That email and password do not match an Acme account.'));
+      return reply.code(401).header('x-frame-options', 'DENY').type('text/html; charset=utf-8').send(page(f, 'That email and password do not match an account.'));
     }
     const code = await new SignJWT({ typ: 'code', cid: client.clientId, ru: f.redirect_uri, ch: f.code_challenge, ...(f.nonce === undefined || f.nonce === '' ? {} : { nonce: f.nonce }) })
       .setProtectedHeader({ alg: 'RS256', kid }).setIssuer(issuer).setSubject(person.id).setAudience(CODE_AUDIENCE).setIssuedAt(iat()).setExpirationTime(iat() + 60).sign(privateKey);
@@ -167,6 +169,11 @@ ${error === undefined ? '' : `<div class="err" role="alert">${esc(error)}</div>`
     const f = req.body ?? {};
     const client = clientOf(f.client_id);
     if (client === undefined) return reply.code(401).send({ error: 'invalid_client' });
+    if (client.secret !== undefined) {
+      const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? '');
+      const given = basic === null ? f.client_secret : decodeURIComponent(Buffer.from(basic[1] ?? '', 'base64').toString('utf8').split(':').slice(1).join(':'));
+      if (given === undefined || !sameText(given, client.secret)) return reply.code(401).send({ error: 'invalid_client' });
+    }
     if (f.grant_type === 'password') {
       const person = people.find((p) => p.email === (f.username ?? '').trim().toLowerCase());
       if (client.passwordGrant !== true || person === undefined || !sameText(f.password ?? '', o.password)) return reply.code(400).send({ error: 'invalid_grant' });

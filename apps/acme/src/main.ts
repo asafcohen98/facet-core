@@ -13,6 +13,8 @@
 //   ACME_FLAGS_TOKEN         what Cordon presents when it asks for a flag
 //   ACME_FLAGS_OFF           flags Acme has switched off, comma-separated
 //   ACME_PORTAL_DIR          the built portal (default: dist/ next to this app)
+//   ACME_BROKER_URL, ACME_BROKER_SECRET  Cordon's OAuth broker and its client secret at Acme's sign-in, for
+//                            people who use Cordon from Claude or another MCP client
 //   ACME_CORDON_CHANGES_SECRET  Cordon's change hook secret (its FACET_CHANGES_HOOK_SECRET): Acme tells Cordon
 //                            when its staff switch a flag or a grant, and open screens follow
 import { fileURLToPath } from 'node:url';
@@ -48,6 +50,7 @@ const app = await buildAcme({
   flagsToken: need('ACME_FLAGS_TOKEN'),
   flagsOff: (process.env.ACME_FLAGS_OFF ?? '').split(',').map((f) => f.trim()).filter(Boolean),
   portalDir: process.env.ACME_PORTAL_DIR ?? fileURLToPath(new URL('../dist', import.meta.url)),
+  ...(process.env.ACME_BROKER_URL?.trim() && process.env.ACME_BROKER_SECRET?.trim() ? { broker: { url: process.env.ACME_BROKER_URL.trim(), secret: process.env.ACME_BROKER_SECRET.trim() } } : {}),
   ...(process.env.ACME_CORDON_CHANGES_SECRET?.trim() ? { changesSecret: process.env.ACME_CORDON_CHANGES_SECRET.trim() } : {}),
   logger: true,
 });

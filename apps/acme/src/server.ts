@@ -48,6 +48,8 @@ export interface AcmeOptions {
   readonly flagsOff?: readonly string[];
   /** The built portal (dist/). */
   readonly portalDir?: string;
+  /** Cordon's OAuth broker, as a confidential client of Acme's sign-in (for people who use Cordon from Claude). */
+  readonly broker?: { readonly url: string; readonly secret: string };
   /** Cordon's change hook secret: when Acme's staff flip a switch, Acme tells Cordon, and open screens follow. */
   readonly changesSecret?: string;
   /** Sends the change notice (tests replace it). */
@@ -86,6 +88,7 @@ export async function buildAcme(o: AcmeOptions): Promise<FastifyInstance> {
     { clientId: 'acme-portal', redirects: [`${publicUrl}/`] },
     ...(o.cordonConsoleUrl === undefined ? [] : [{ clientId: 'cordon-console', redirects: [`${o.cordonConsoleUrl.replace(/\/$/, '')}/`] }]),
     { clientId: 'acme-agent', redirects: [], passwordGrant: true },
+    ...(o.broker === undefined ? [] : [{ clientId: 'cordon-broker', redirects: [`${o.broker.url.replace(/\/$/, '')}/callback`], secret: o.broker.secret }]),
   ];
   const issuer = `${publicUrl}/idp`;
   const { jwks } = await registerIdp(app, { issuer, password: o.password, clients, ...(o.idpPrivateJwk === undefined ? {} : { privateJwk: o.idpPrivateJwk }) });

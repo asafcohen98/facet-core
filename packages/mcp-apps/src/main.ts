@@ -42,4 +42,4 @@ const app = buildServer({ logger: true }, {
   allowedOrigins: env('FACET_MCP_ALLOWED_ORIGINS', 'http://127.0.0.1:5177,http://localhost:5177').split(','),
   ...(oauth === undefined ? {} : { oauth }),
 });
-await app.listen({ host: env('MCP_HOST', '127.0.0.1'), port: Number(env('MCP_PORT', '4100')) });
+await app.listen({ host: env('MCP_HOST', '127.0.0.1'), port: Number(process.env.MCP_PORT ?? process.env.PORT ?? '4100') });
