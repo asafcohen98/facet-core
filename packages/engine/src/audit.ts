@@ -7,14 +7,14 @@ import { canonicalJson, type Json } from './canonical';
 
 export const GENESIS_HASH = '0'.repeat(64);
 
-export type AuditOutcome = 'rendered' | 'unavailable' | 'executed' | 'pending_approval' | 'blocked' | 'failed' | 'approved' | 'rejected' | 'refused' | 'updated';
+export type AuditOutcome = 'rendered' | 'unavailable' | 'executed' | 'pending_approval' | 'blocked' | 'failed' | 'approved' | 'rejected' | 'refused' | 'updated' | 'viewed';
 
 export interface AuditEvent {
   readonly tenantId: string;
   /** ISO 8601, from the proxy clock. */
   readonly at: string;
   readonly actor: { readonly userId: string; readonly roles: readonly string[] };
-  /** render | action | approval.approve | approval.reject | manifest.update */
+  /** render | action | approval.approve | approval.reject | manifest.* | audit.snapshot.view */
   readonly kind: string;
   readonly widget: string;
   readonly action?: string;

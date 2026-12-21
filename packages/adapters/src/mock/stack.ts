@@ -21,7 +21,8 @@ export const DEMO_USERS: readonly MockUser[] = [
 export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   viewer: ['invoices:read'],
   support: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
-  finance_manager: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
+  // A finance manager may also read their own tenant's "what they saw" log in the admin console.
+  finance_manager: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue', 'cordon:audit.read'],
 };
 
 /**
@@ -33,7 +34,7 @@ export const DEMO_OPERATORS: readonly MockUser[] = [
   { id: 'lin@cordon-ops', name: 'Lin (Security admin)', tenantId: 'cordon-ops', roles: ['manifest_admin'] },
 ];
 export const DEMO_OPERATOR_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
-  manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve'],
+  manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:audit.read.all'],
 };
 
 export const DEMO_FLAGS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { SignJWT, exportJWK, generateKeyPair, type CryptoKey, type JWK } from 'jose';
 import { DEMO_FLAGS, DEMO_PERMISSIONS, createMockBilling, createMockFlags, createOidcAuth } from '@facet/adapters';
 import type { UiView } from '@facet/contract';
-import { createEngine, createMemoryStore, generatePem, loadSigningKeys } from '@facet/engine';
+import { createAdminReads, createEngine, createMemoryStore, generatePem, loadSigningKeys } from '@facet/engine';
 import { loadManifest } from '@facet/manifest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capabilitiesFromEnv, oidcOptionsFromEnv, parsePermissions, policyFromEnv, storeKindFromEnv } from './config';
@@ -29,15 +29,17 @@ beforeAll(async () => {
   await new Promise<void>((r) => idp.listen(0, '127.0.0.1', r));
   issuer = `http://127.0.0.1:${String((idp.address() as AddressInfo).port)}`;
   const { privatePem, publicPem } = generatePem();
+  const auth = await createOidcAuth({ issuer, audience: AUD, allowInsecure: true, claims: { tenant: 'org_id', roles: 'groups' }, permissions: DEMO_PERMISSIONS });
+  const store = createMemoryStore();
   const engine = createEngine({
     manifest,
-    auth: await createOidcAuth({ issuer, audience: AUD, allowInsecure: true, claims: { tenant: 'org_id', roles: 'groups' }, permissions: DEMO_PERMISSIONS }),
+    auth,
     flags: createMockFlags(DEMO_FLAGS),
     backend: createMockBilling(),
     keys: await loadSigningKeys(privatePem, publicPem),
-    store: createMemoryStore(),
+    store,
   });
-  app = await buildProxy({ engine });
+  app = await buildProxy({ engine, adminReads: createAdminReads({ auth, store }) });
 });
 afterAll(() => new Promise<void>((r) => idp.close(() => r())));
 
@@ -61,6 +63,21 @@ describe('proxy with the company’s OIDC IdP', () => {
   it('refuses a token from another issuer, and has no demo routes', async () => {
     expect((await render(await tokenFor('00u-x', 'orbitly', ['support'], 'https://evil.example'))).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@orbitly' } })).statusCode).toBe(404);
+  });
+});
+
+describe('admin console with the company’s IdP', () => {
+  it('lets a finance manager read their own tenant’s log with their IdP token, and nothing more', async () => {
+    await render(await tokenFor('00u-support', 'orbitly', ['support']));
+    const fm = await tokenFor('00u-finance', 'orbitly', ['finance_manager']);
+    const get = (t: string, url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${t}` } });
+    expect((await get(fm, '/v1/admin/me')).json()).toMatchObject({ userId: '00u-finance', tenantId: 'orbitly', can: { readAudit: true, readAllTenants: false } });
+    const page = (await get(fm, '/v1/admin/audit')).json() as { entries: { actor: { userId: string } }[]; verify: { ok: boolean } };
+    expect(page.verify.ok).toBe(true);
+    expect(page.entries.some((e) => e.actor.userId === '00u-support')).toBe(true);
+    expect((await get(fm, '/v1/admin/audit?tenant=kestrel')).statusCode).toBe(403);
+    expect((await get(await tokenFor('00u-support', 'orbitly', ['support']), '/v1/admin/audit')).statusCode).toBe(403);
+    expect((await get(await tokenFor('00u-finance', 'orbitly', ['finance_manager'], 'https://evil.example'), '/v1/admin/me')).statusCode).toBe(401);
   });
 });
 

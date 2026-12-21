@@ -7,7 +7,7 @@
 //   CORDON_RENDER_CACHE_TTL_MS (default 15000; the Action Gate never uses the cache)
 import {
   createDemoFlagProvider, createDemoIdentity, createDemoPolicyProvider, createHttpFlagProvider, createMockAuth, createMockFlags,
-  createOidcIdentity, createOpaPolicyProvider, createOpenFeatureFlagProvider, createWebhookPolicyProvider, DEMO_FLAGS, DEMO_PERMISSIONS, DEMO_USERS,
+  createOidcIdentity, createOpaPolicyProvider, createOpenFeatureFlagProvider, createWebhookPolicyProvider, DEMO_FLAGS, DEMO_OPERATOR_PERMISSIONS, DEMO_PERMISSIONS, DEMO_USERS,
   fromProviders, type AuthAdapter, type FlagProvider, type FlagsAdapter, type IdentityProvider, type PolicyProvider,
 } from '@facet/adapters';
 import { OpenFeature, type Provider } from '@openfeature/server-sdk';
@@ -84,7 +84,7 @@ export async function providersFromEnv(env: Env, deps: ProviderDeps = {}): Promi
 
   // With a real IdP and the demo policy, the demo's role → permission map decides from the token's roles.
   const roleMap: Pick<AuthAdapter, 'check'> = {
-    check: async (p, permission) => (p.roles.some((r) => DEMO_PERMISSIONS[r]?.includes(permission) === true) ? { allow: true } : { allow: false, reason: `None of your roles grants ${permission}.` }),
+    check: async (p, permission) => (p.roles.some((r) => ({ ...DEMO_PERMISSIONS, ...DEMO_OPERATOR_PERMISSIONS })[r]?.includes(permission) === true) ? { allow: true } : { allow: false, reason: `None of your roles grants ${permission}.` }),
   };
   const policy: PolicyProvider = kinds.policy === 'demo'
     ? createDemoPolicyProvider(kinds.identity === 'demo' ? mockAuth : roleMap)

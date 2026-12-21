@@ -230,3 +230,15 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await expect(page.getByTestId('attack-outcome')).toContainText('Approved and executed');
   await expect(page.getByRole('cell', { name: '$590.00' })).toBeVisible();
 });
+
+test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
+  await signIn(page, 'sam@orbitly');
+  await page.getByRole('tab', { name: 'Admin console' }).click();
+  await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');
+  await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
+  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).first()).toBeVisible();
+  await page.getByTestId('demo-admin').selectOption('ada@cordon-ops');
+  await expect(page.getByTestId('admin-tenant')).toBeVisible();
+  await page.getByTestId('demo-admin').selectOption('sam@orbitly');
+  await expect(page.getByTestId('admin-error')).toContainText('no Cordon admin permissions');
+});

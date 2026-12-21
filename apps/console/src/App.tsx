@@ -9,7 +9,9 @@ import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
   CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView,
 } from '@facet/ui';
+import { AdminConsole } from './AdminConsole';
 import { ChangeRequests } from './ChangeRequests';
+import { outcomeLabel, outcomeVariant } from './outcomes';
 import { ManifestEditor } from './ManifestEditor';
 import { DESK, MCP_HOST, api, subscribeAudit, subscribeChanges, type Approval, type AuditEntry, type DemoState, type Verify } from './api';
 
@@ -172,6 +174,7 @@ export function App() {
         <TabsList>
           <TabsTrigger value="harness">Harness</TabsTrigger>
           <TabsTrigger value="manifest">Manifest</TabsTrigger>
+          <TabsTrigger value="admin">Admin console</TabsTrigger>
         </TabsList>
         <TabsContent value="harness" className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
           {/* ---------- who asks ---------- */}
@@ -299,6 +302,7 @@ export function App() {
             </div>
           </div>
         </TabsContent>
+        <TabsContent value="admin"><DemoAdmin /></TabsContent>
         <TabsContent value="manifest">
           <div className="grid gap-4">
             <ChangeRequests operators={operators} version={proposals} onApplied={() => {
@@ -329,8 +333,6 @@ export function App() {
   );
 }
 
-const outcomeVariant = (o: string) => (o === 'updated' ? 'approval' : o === 'executed' || o === 'rendered' || o === 'approved' ? 'allow' : o === 'pending_approval' ? 'approval' : o === 'blocked' || o === 'refused' || o === 'failed' || o === 'unavailable' ? 'deny' : 'mono');
-const outcomeLabel: Record<string, string> = { executed: 'allow', approved: 'approved', rendered: 'rendered', pending_approval: 'pending approval', blocked: 'denied', refused: 'denied', failed: 'failed', unavailable: 'denied', rejected: 'rejected', updated: 'manifest changed' };
 
 function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: string; audit: { entries: AuditEntry[]; verify: Verify } | undefined; onOpen: (e: AuditEntry) => void; onTamper: (seq: number) => void; onVerify: () => void }) {
   const entries = audit?.entries ?? [];
@@ -444,6 +446,33 @@ function GuidedTour({ step, onStep }: { step: number | undefined; onStep: (i: nu
         </span>
       </div>
       <p className="text-muted-foreground text-sm">{s.body}</p>
+    </div>
+  );
+}
+
+/**
+ * The admin console as the company's admins see it, signed in here with demo tokens. In a company
+ * deployment the same screens sit behind the company's IdP (VITE_CORDON_OIDC_ISSUER).
+ */
+const DEMO_ADMINS = [
+  { id: 'fiona@orbitly', label: 'Fiona, finance manager at Orbitly (her tenant only)' },
+  { id: 'ada@cordon-ops', label: 'Ada, platform admin (every tenant, manifest changes)' },
+  { id: 'lin@cordon-ops', label: 'Lin, security admin (every tenant, manifest changes)' },
+  { id: 'sam@orbitly', label: 'Sam, support at Orbitly (no admin access)' },
+] as const;
+
+function DemoAdmin() {
+  const [who, setWho] = useState<string>(DEMO_ADMINS[0].id);
+  const token = useCallback(() => api.token(who), [who]);
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">Signed in through the company's IdP as</span>
+        <select className="bg-background rounded-md border px-2 py-1 text-sm" aria-label="Admin" value={who} onChange={(e) => setWho(e.target.value)} data-testid="demo-admin">
+          {DEMO_ADMINS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+        </select>
+      </div>
+      <AdminConsole key={who} token={token} />
     </div>
   );
 }

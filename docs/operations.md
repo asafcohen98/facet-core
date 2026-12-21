@@ -96,3 +96,33 @@ Roll the proxy one pod at a time (the chart's Deployment does this). Several pro
 through Postgres and Redis, and a manifest change on one reaches the others through Postgres
 LISTEN/NOTIFY. Run `pnpm manifest:check` against the new manifest and your OpenAPI file in your
 own CI before a manifest change ships.
+
+## Admin console and sign-in
+
+Build the console image with your IdP and it becomes the admin console only (no demo harness):
+
+```bash
+docker build --target console -t ghcr.io/your-org/cordon-console:0.1.0 \
+  --build-arg VITE_FACET_PROXY_URL=https://cordon.internal.example \
+  --build-arg VITE_CORDON_OIDC_ISSUER=https://acme.okta.com/oauth2/default \
+  --build-arg VITE_CORDON_OIDC_CLIENT_ID=0oa-cordon-console \
+  --build-arg VITE_CORDON_OIDC_SCOPE="openid profile email api://cordon/admin" .
+```
+
+Register the console in your IdP as a single-page app (authorization code with PKCE, no client
+secret) with the console's address as the redirect and sign-out URI. The console sends the access
+token to the proxy (set `VITE_CORDON_OIDC_TOKEN=id_token` if your IdP only gives the proxy's audience
+in the ID token), so its audience must be the one in `CORDON_OIDC_AUDIENCE`. Add the console's address
+to `FACET_ALLOWED_ORIGINS` on the proxy.
+
+Who can do what comes from your roles, through the policy provider:
+
+| Permission | Lets an admin |
+|---|---|
+| `cordon:audit.read` | read their own tenant's log, verify it, and open what a person saw |
+| `cordon:audit.read.all` | do the same for every tenant and read the log of manifest changes |
+| `cordon:manifest.propose` | propose a manifest change |
+| `cordon:manifest.approve` | approve or reject someone else's change, and restore an earlier version |
+
+Opening what a person saw is written to that tenant's log with the admin's name, so viewing customer
+data is itself audited.

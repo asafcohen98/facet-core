@@ -60,6 +60,36 @@ export interface Version { hash: string; at: string; by: string; via: 'initial' 
 export interface Governance { current: string; proposals: Proposal[]; versions: Version[] }
 export type Decided = { ok: true } | { ok: false; error: string };
 
+export interface AdminMe {
+  userId: string;
+  tenantId: string;
+  roles: string[];
+  can: { propose: boolean; approve: boolean; readAudit: boolean; readAllTenants: boolean };
+  tenants: string[];
+}
+export interface AuditPage { tenant: string; entries: AuditEntry[]; total: number; nextBefore?: number; verify: Verify }
+export interface OpenedSnapshot { entry: AuditEntry; payload: unknown; purged: boolean }
+export type Got<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+const got = async <T>(res: Response): Promise<Got<T>> => {
+  if (res.ok) return { ok: true, value: (await res.json()) as T };
+  const b = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
+  return { ok: false, status: res.status, error: b.error ?? b.reason ?? `The proxy answered ${String(res.status)}.` };
+};
+const getAs = (path: string, token: string) => fetch(new URL(path, PROXY), { headers: { authorization: `Bearer ${token}`, 'x-facet-surface': 'admin' } });
+
+/** The admin console's reads, with the admin's own token from the company's IdP (or a demo token). */
+export const adminApi = {
+  me: async (token: string) => got<AdminMe>(await getAs('/v1/admin/me', token)),
+  audit: async (token: string, tenant: string, before?: number) =>
+    got<AuditPage>(await getAs(`/v1/admin/audit?tenant=${encodeURIComponent(tenant)}&limit=50${before === undefined ? '' : `&before=${String(before)}`}`, token)),
+  snapshot: async (token: string, tenant: string, seq: number) => got<OpenedSnapshot>(await getAs(`/v1/admin/audit/${String(seq)}/snapshot?tenant=${encodeURIComponent(tenant)}`, token)),
+  manifestText: async (token: string, hash: string) => {
+    const res = await getAs(`/v1/admin/manifest/versions/${hash}`, token);
+    return res.ok ? res.text() : undefined;
+  },
+};
+
 export type ActResponse = ActionOutcome & { timing?: { totalMs: number; backendMs: number } };
 
 const json = async <T>(res: Response): Promise<T> => (await res.json()) as T;

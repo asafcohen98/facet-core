@@ -9,12 +9,12 @@ import { buildProxy, createDemoStack } from './index';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo, governance } = await createDemoStack({
+const { engine, demo, governance, adminReads } = await createDemoStack({
   manifestText,
   backend: createMockBilling(),
   flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
 });
-const app = await buildProxy({ engine, demo, governance });
+const app = await buildProxy({ engine, demo, governance, adminReads });
 
 const token = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
 const render = async (userId: string) => {
@@ -173,5 +173,46 @@ describe('change feed', () => {
   it('needs the person\'s token', async () => {
     expect((await app.inject({ method: 'GET', url: '/v1/changes' })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/v1/changes/stream' })).statusCode).toBe(401);
+  });
+});
+
+describe('admin console reads', () => {
+  const get = async (userId: string, url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${await token(userId)}` } });
+
+  it('tells the console who signed in and what they may do', async () => {
+    expect((await get('fiona@orbitly', '/v1/admin/me')).json()).toMatchObject({ tenantId: 'orbitly', can: { readAudit: true, readAllTenants: false, propose: false }, tenants: ['orbitly'] });
+    const ada = (await get('ada@cordon-ops', '/v1/admin/me')).json() as { can: { readAllTenants: boolean; propose: boolean }; tenants: string[] };
+    expect(ada.can).toMatchObject({ readAllTenants: true, propose: true });
+    expect(ada.tenants).toEqual(expect.arrayContaining(['orbitly', 'kestrel', '_cordon']));
+    expect((await get('vera@orbitly', '/v1/admin/me')).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/v1/admin/me' })).statusCode).toBe(401);
+  });
+
+  it('reads a tenant\'s own log, newest first and verified, and nobody else\'s', async () => {
+    for (let i = 0; i < 3; i += 1) await render('sam@orbitly');
+    const page = (await get('fiona@orbitly', '/v1/admin/audit?limit=2')).json() as { tenant: string; entries: { seq: number }[]; total: number; verify: { ok: boolean }; nextBefore?: number };
+    expect(page.tenant).toBe('orbitly');
+    expect(page.entries).toHaveLength(2);
+    expect(page.entries[0]!.seq).toBeGreaterThan(page.entries[1]!.seq);
+    expect(page.verify.ok).toBe(true);
+    expect(page.nextBefore).toBe(page.entries[1]!.seq);
+    const older = (await get('fiona@orbitly', `/v1/admin/audit?limit=2&before=${String(page.nextBefore)}`)).json() as { entries: { seq: number }[] };
+    expect(older.entries[0]!.seq).toBeLessThan(page.nextBefore!);
+    expect((await get('fiona@orbitly', '/v1/admin/audit?tenant=kestrel')).statusCode).toBe(403);
+    expect((await get('sam@orbitly', '/v1/admin/audit')).statusCode).toBe(403);
+    expect((await get('ada@cordon-ops', '/v1/admin/audit?tenant=kestrel')).statusCode).toBe(200);
+    expect((await get('ada@cordon-ops', '/v1/admin/audit?tenant=bad%20tenant')).statusCode).toBe(400);
+  });
+
+  it('shows what a person saw, and writes that it was opened', async () => {
+    await render('sam@orbitly');
+    const page = (await get('fiona@orbitly', '/v1/admin/audit')).json() as { entries: { seq: number; kind: string; snapshot?: string }[] };
+    const shown = page.entries.find((e) => e.kind === 'render')!;
+    const res = (await get('fiona@orbitly', `/v1/admin/audit/${String(shown.seq)}/snapshot`)).json() as { entry: { seq: number }; payload: { widget: string }; purged: boolean };
+    expect(res).toMatchObject({ entry: { seq: shown.seq }, payload: { widget: 'invoices' }, purged: false });
+    const after = (await get('fiona@orbitly', '/v1/admin/audit?limit=1')).json() as { entries: { kind: string; outcome: string; actor: { userId: string }; context: { seq: number } }[] };
+    expect(after.entries[0]).toMatchObject({ kind: 'audit.snapshot.view', outcome: 'viewed', actor: { userId: 'fiona@orbitly' }, context: { seq: shown.seq } });
+    expect((await get('fiona@orbitly', '/v1/admin/audit/999999/snapshot')).statusCode).toBe(404);
+    expect((await get('kate@kestrel', `/v1/admin/audit/${String(shown.seq)}/snapshot?tenant=orbitly`)).statusCode).toBe(403);
   });
 });

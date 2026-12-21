@@ -1,0 +1,17 @@
+{
+  "name": "@facet-app/test-idp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A tiny OpenID Connect provider for tests and local demos of admin sign-in (a fictional company, Acme)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "tsx": "4.23.16"
+  }
+}

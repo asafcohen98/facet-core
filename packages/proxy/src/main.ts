@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
-import { createEngine, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
+import { createAdminReads, createEngine, createManifestGovernance, createMemoryStore, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
@@ -102,7 +102,8 @@ async function build() {
     });
     await governance.init();
     const hook = process.env.FACET_CHANGES_HOOK_SECRET;
-    return buildProxy({ engine, governance, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    const adminReads = createAdminReads({ auth, store, tenants: () => tenants });
+    return buildProxy({ engine, governance, adminReads, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -114,8 +115,8 @@ async function build() {
   });
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
-  const { engine, demo, governance } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
-  return buildProxy({ engine, governance, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
+  const { engine, demo, governance, adminReads } = await createDemoStack({ manifestText, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
+  return buildProxy({ engine, governance, adminReads, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
 }
 
 const app = await build();
