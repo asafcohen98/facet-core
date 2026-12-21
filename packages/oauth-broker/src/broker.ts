@@ -149,8 +149,10 @@ export async function buildBroker(o: BrokerOptions): Promise<FastifyInstance> {
     reply.header('referrer-policy', 'no-referrer');
   });
   const oauthError = (reply: FastifyReply, status: number, error: string, description: string) => reply.code(status).send({ error, error_description: description });
-  const page = (reply: FastifyReply, status: number, title: string, body: string) =>
-    reply.code(status).header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'").type('text/html; charset=utf-8')
+  // Browsers apply form-action to the redirects a form submission follows, so a form whose answer
+  // redirects elsewhere (the company IdP, or the client's redirect URI) must list those origins too.
+  const page = (reply: FastifyReply, status: number, title: string, body: string, formTargets: readonly string[] = []) =>
+    reply.code(status).header('content-security-policy', `default-src 'none'; style-src 'unsafe-inline'; form-action ${["'self'", ...formTargets].join(' ')}; frame-ancestors 'none'`).type('text/html; charset=utf-8')
       .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <style>body{font:15px system-ui;background:#141414;color:#ece9e2;display:grid;place-items:center;min-height:100vh;margin:0}main{max-width:420px;padding:24px;border:1px solid #333;border-radius:10px}
 h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #555;background:#ece9e2;color:#141414;font-weight:600;cursor:pointer}button.secondary{background:transparent;color:#ece9e2}code{color:#bbb}</style>
@@ -227,7 +229,7 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
       ...(q.state === undefined ? {} : { state: q.state }), expiresAt: now() + 10 * 60_000,
     });
     reply.header('set-cookie', `cordon_consent=${csrf}; Path=/authorize; HttpOnly; SameSite=Lax; Max-Age=600${issuer.startsWith('https:') ? '; Secure' : ''}`);
-    return page(reply, 200, 'Allow access to Cordon', consentHtml(client.name, new URL(redirect).host, id, csrf));
+    return page(reply, 200, 'Allow access to Cordon', consentHtml(client.name, new URL(redirect).host, id, csrf), [new URL(o.upstream.issuer).origin, new URL(redirect).origin]);
   });
 
   app.post<{ Body: Record<string, string | undefined> }>('/authorize/consent', async (req, reply) => {

@@ -94,6 +94,10 @@ function memoryProvider(redirect: string, method: 'none' | 'client_secret_post' 
 async function signInInBrowser(authorizationUrl: URL, person: string, decision: 'allow' | 'deny' = 'allow'): Promise<URL> {
   const consent = await fetch(authorizationUrl, { redirect: 'manual' });
   expect(consent.status).toBe(200);
+  // The consent form's answer redirects to the company IdP (or back to the client), so the page's
+  // form-action must allow both, or the browser blocks the redirect.
+  const formAction = /form-action ([^;]+)/.exec(consent.headers.get('content-security-policy') ?? '')?.[1] ?? '';
+  expect(formAction.split(' ')).toEqual(expect.arrayContaining(["'self'", new URL(IDP).origin, new URL(authorizationUrl.searchParams.get('redirect_uri')!).origin]));
   const html = await consent.text();
   expect(html).toContain('Test MCP client');
   const cookie = (consent.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
