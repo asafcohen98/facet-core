@@ -91,3 +91,36 @@ A view is already a Svelte store: `{#if $alerts.status === 'ready'} … {/if}`.
   `<CordonApprovals>` where approvers work, or list `client.approvals()` in your own component.
 - Acme Billing in this repo does exactly this: its invoice table is Acme's own
   (`apps/acme/src/portal/AcmeInvoices.tsx`), and its credits panel is Cordon's ready-made widget.
+
+## Your component inside AI agents
+
+The same component can show inside Claude or any other MCP host that supports MCP Apps. You build it once
+more, as one self-contained HTML page, and connect it to Cordon through the host instead of over HTTP:
+
+```tsx
+import { App } from '@modelcontextprotocol/ext-apps';
+import { createMcpAppClient } from '@facet/embed';
+import { InvoicesTable } from './InvoicesTable'; // the component your own app already uses
+
+const app = new App({ name: 'my-invoices', version: '1.0.0' }, {}, { autoResize: true });
+const cordon = createMcpAppClient(app);
+app.ontoolresult = (result) => cordon.receive(result.structuredContent);
+createRoot(document.getElementById('root')!).render(<InvoicesTable client={cordon} />);
+void app.connect();
+```
+
+Bundle it with its script and styles inline (Acme's build is `apps/acme/scripts/build-cordon-app.ts`), host
+the file anywhere over https, and tell Cordon's MCP server which widget it replaces:
+
+```
+CORDON_WIDGET_APPS=invoices=https://app.example.com/cordon/invoices.html
+```
+
+What stays the same:
+
+- The assistant still calls the widget tool, and still gets only the fields marked `toModel`.
+- Your page gets the same redacted rows and buttons as on your own site, and every action goes through the
+  Action Gate.
+- The page has no network inside the host (its CSP allows none), so it can reach Cordon only through the
+  host's bridge.
+- If your page can't be fetched, people see Cordon's ready-made widget, or the last copy that loaded.

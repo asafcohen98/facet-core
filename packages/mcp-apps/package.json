@@ -31,6 +31,7 @@
   "devDependencies": {
     "@facet-app/test-idp": "workspace:*",
     "@facet/adapters": "workspace:*",
+    "@facet/embed": "workspace:*",
     "@facet/engine": "workspace:*",
     "@facet/oauth-broker": "workspace:*",
     "@facet/proxy": "workspace:*",

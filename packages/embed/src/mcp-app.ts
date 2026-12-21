@@ -1,0 +1,78 @@
+// The company's own component inside an AI assistant. An MCP host (Claude and others) shows a Cordon
+// tool's result as an MCP App: a sandboxed page with no network that talks only to Cordon's MCP server,
+// through the host. This client gives that page the same CordonClient the company's app uses, so the same
+// component (the same AlertsTable, the same useCordonView) runs in both places. Every render and action
+// still goes through Cordon's Render and Action Gates with the person's own sign-in.
+import type { ActionOutcome, UiPayload } from '@facet/contract';
+import type { CordonClient, RenderOutcome } from './client';
+
+/** Tool names of Cordon's MCP server that only widget apps may call. */
+export const MCP_APP_TOOLS = { payload: 'facet_payload', refresh: 'facet_refresh', act: 'facet_act', version: 'facet_version' } as const;
+
+/** The part of the MCP Apps bridge (`App` from @modelcontextprotocol/ext-apps) this client uses. */
+export interface McpAppBridge {
+  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<{ isError?: boolean | undefined; structuredContent?: unknown }>;
+}
+
+export interface McpAppClient extends CordonClient {
+  /** Hand it every tool result the host delivers: `app.ontoolresult = (r) => cordon.receive(r.structuredContent)`. */
+  receive(structuredContent: unknown): void;
+}
+
+export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: number } = {}): McpAppClient {
+  let renderId: string | undefined;
+  let delivered = false;
+  let waiters: ((id: string) => void)[] = [];
+  const changed = new Set<(reason: string) => void>();
+  const current = () => (renderId === undefined ? new Promise<string>((resolve) => waiters.push(resolve)) : Promise.resolve(renderId));
+  const payloadOf = (r: { isError?: boolean | undefined; structuredContent?: unknown } | undefined) => (r === undefined || r.isError === true ? undefined : (r.structuredContent as { payload?: UiPayload } | undefined)?.payload);
+
+  return {
+    receive(structuredContent) {
+      const id = (structuredContent as { renderId?: unknown } | undefined)?.renderId;
+      if (typeof id !== 'string' || id === '') return;
+      const fresh = renderId !== undefined && id !== renderId;
+      renderId = id;
+      delivered = false;
+      for (const w of waiters) w(id);
+      waiters = [];
+      if (fresh) for (const fn of [...changed]) fn('result');
+    },
+    // The tool call the assistant made decides the widget and its filters; the page only asks for the
+    // screen that call rendered, then renders that same request again after an action or a change.
+    async render(): Promise<RenderOutcome> {
+      const id = await current();
+      const first = !delivered;
+      delivered = true;
+      const r = await bridge.callServerTool({ name: first ? MCP_APP_TOOLS.payload : MCP_APP_TOOLS.refresh, arguments: { renderId: id } }).catch(() => undefined);
+      const p = payloadOf(r);
+      if (p === undefined) return { ok: false, status: 410, reason: 'This view expired. Ask again.' };
+      renderId = p.renderId;
+      return { ok: true, payload: p };
+    },
+    async act(capability, input) {
+      const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.act, arguments: { capability, input } }).catch(() => undefined);
+      const out = (r?.structuredContent as { outcome?: ActionOutcome } | undefined)?.outcome;
+      return out ?? { outcome: 'failed', reason: 'No answer from Cordon.', rule: 'mcp:no-answer' };
+    },
+    watch(onChange, wopts = {}) {
+      changed.add(onChange);
+      let seen: number | undefined;
+      let stopped = false;
+      const tick = async () => {
+        const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.version, arguments: {} }).catch(() => undefined);
+        const v = (r?.structuredContent as { version?: unknown } | undefined)?.version;
+        if (stopped || typeof v !== 'number') return;
+        if (seen !== undefined && v !== seen) onChange('change');
+        seen = v;
+      };
+      void tick();
+      const t = setInterval(() => void tick(), wopts.retryMs ?? opts.watchMs ?? 3000);
+      return () => {
+        stopped = true;
+        clearInterval(t);
+        changed.delete(onChange);
+      };
+    },
+  };
+}

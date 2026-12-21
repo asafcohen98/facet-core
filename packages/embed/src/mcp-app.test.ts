@@ -1,0 +1,58 @@
+// The company's own component inside an MCP host: the same headless view, fed through the host bridge.
+import { describe, expect, it, vi } from 'vitest';
+import type { UiPayload } from '@facet/contract';
+import { createCordonView, createMcpAppClient, MCP_APP_TOOLS, type McpAppBridge } from './index';
+
+const payload = (renderId: string, paid: number): UiPayload => ({
+  version: 1, renderId, widget: 'invoices', kind: 'table', title: 'Invoices',
+  fields: [{ key: 'number', label: 'Invoice', treatment: 'clear', format: 'text', toModel: true }, { key: 'refundable', label: 'Refundable', treatment: 'clear', format: 'currency', toModel: false }],
+  rows: [{ id: 'inv_1', values: { number: 'NW-1002', refundable: paid }, actions: [{ id: 'refund', label: 'Refund', capability: `cap-${renderId}`, expiresAt: '2026-12-22T00:00:00Z', inputs: [], notes: [] }] }],
+  notices: [],
+});
+
+function host() {
+  let version = 1;
+  const calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  const bridge: McpAppBridge = {
+    callServerTool: vi.fn(async (req: { name: string; arguments: Record<string, unknown> }) => {
+      calls.push(req);
+      if (req.name === MCP_APP_TOOLS.payload) return { structuredContent: { payload: payload(String(req.arguments.renderId), 120) } };
+      if (req.name === MCP_APP_TOOLS.refresh) return { structuredContent: { payload: payload('r2', 100) } };
+      if (req.name === MCP_APP_TOOLS.act) return { structuredContent: { outcome: { outcome: 'executed', reason: 'Done.', rule: 'allow' } } };
+      return { structuredContent: { version } };
+    }),
+  };
+  return { bridge, calls, bump: () => { version += 1; } };
+}
+
+describe('createMcpAppClient', () => {
+  it('waits for the tool result, shows that render, acts through the host and renders again', async () => {
+    const { bridge, calls } = host();
+    const cordon = createMcpAppClient(bridge, { watchMs: 10 });
+    const view = createCordonView(cordon, 'invoices', {}, { live: false });
+    const stop = view.subscribe(() => undefined);
+    expect(view.get().status).toBe('loading');
+    cordon.receive({ renderId: 'r1', widget: 'invoices' });
+    await vi.waitFor(() => expect(view.get().status).toBe('ready'));
+    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r1' } });
+    expect(await view.act('inv_1', 'refund', { amount: 20 })).toMatchObject({ outcome: 'executed' });
+    expect(calls.find((c) => c.name === MCP_APP_TOOLS.act)).toEqual({ name: MCP_APP_TOOLS.act, arguments: { capability: 'cap-r1', input: { amount: 20 } } });
+    const after = view.get();
+    expect(after.status === 'ready' && after.rows[0]?.values.refundable).toBe(100);
+    expect(calls.at(-1)).toEqual({ name: MCP_APP_TOOLS.refresh, arguments: { renderId: 'r1' } });
+    stop();
+  });
+
+  it('renders again when the company\'s flags or policy change', async () => {
+    const { bridge, calls, bump } = host();
+    const cordon = createMcpAppClient(bridge, { watchMs: 10 });
+    cordon.receive({ renderId: 'r1' });
+    const view = createCordonView(cordon, 'invoices');
+    const stop = view.subscribe(() => undefined);
+    await vi.waitFor(() => expect(view.get().status).toBe('ready'));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.version)).toBe(true));
+    bump();
+    await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.refresh)).toBe(true));
+    stop();
+  });
+});

@@ -10,14 +10,16 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
-    "build": "vite build",
-    "typecheck": "tsc -p tsconfig.json"
+    "build": "vite build && tsx scripts/build-cordon-app.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "build:cordon-app": "tsx scripts/build-cordon-app.ts"
   },
   "dependencies": {
     "@facet-app/billing-api": "workspace:*",
     "@facet/adapters": "workspace:*",
     "@facet/embed": "workspace:*",
     "@facet/ui": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "fastify": "5.12.10",
     "jose": "6.3.1",
     "oidc-client-ts": "3.5.0",

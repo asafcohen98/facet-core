@@ -1,0 +1,11 @@
+@import "@facet/ui/styles.css";
+@source "./";
+@source "../portal";
+@source "../../../../packages/embed/src";
+
+/* The same brand as Acme Billing itself. */
+:root {
+  --primary: #1f3d2b;
+  --primary-foreground: #ffffff;
+}
+html, body { background: transparent; }

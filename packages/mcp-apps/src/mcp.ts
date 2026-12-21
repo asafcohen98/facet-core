@@ -74,7 +74,8 @@ export interface FacetMcpDeps {
   readonly manifest: Manifest;
   readonly proxy: ProxyClient;
   readonly cache: PayloadCache;
-  readonly appHtml: (widget: string) => string;
+  /** The page for a widget: Cordon's generic app, or the company's own (see company-apps). */
+  readonly appHtml: (widget: string) => string | Promise<string>;
 }
 
 const text = (t: string): CallToolResult['content'] => [{ type: 'text', text: t }];
@@ -111,7 +112,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       };
     });
     registerAppResource(server, `${w.title} widget`, uri, { description: `The ${w.title} widget`, mimeType: RESOURCE_MIME_TYPE, _meta: { ui: APP_UI_META } }, async () => ({
-      contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: deps.appHtml(id), _meta: { ui: APP_UI_META } }],
+      contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: await deps.appHtml(id), _meta: { ui: APP_UI_META } }],
     }));
   }
 

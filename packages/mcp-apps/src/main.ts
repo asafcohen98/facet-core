@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadManifest } from '@facet/manifest';
+import { companyAppHtml, parseCompanyApps } from './company-apps';
 import { PayloadCache, httpProxyClient } from './mcp';
 import { createMcpOAuth } from './oauth';
 import { buildServer } from './server';
@@ -14,7 +15,10 @@ if (!existsSync(appFile)) throw new Error('run `pnpm --filter @facet/mcp-apps bu
 const template = readFileSync(appFile, 'utf8');
 const CONFIG_SLOT = '<!--facet-widget-config-->';
 // The widget id is from the manifest (a validated key), so it is safe inside the JSON script element.
-const appHtml = (widget: string) => template.replace(CONFIG_SLOT, () => `<script type="application/json" id="facet-widget-config">${JSON.stringify({ widget })}</script>`);
+const genericApp = (widget: string) => template.replace(CONFIG_SLOT, () => `<script type="application/json" id="facet-widget-config">${JSON.stringify({ widget })}</script>`);
+// CORDON_WIDGET_APPS (`invoices=https://app.example.com/cordon/invoices.html,...`) shows the company's own
+// component for those widgets instead of the generic one. Data and actions still come through Cordon.
+const appHtml = companyAppHtml(parseCompanyApps(process.env.CORDON_WIDGET_APPS, Object.keys(manifest.widgets)), genericApp);
 
 // CORDON_MCP_RESOURCE (this endpoint's public URL) turns on per-employee sign-in through Cordon's OAuth
 // broker (CORDON_MCP_AUTH_ISSUER), with this server's exchange client (CORDON_MCP_CLIENT_ID / _SECRET) and
