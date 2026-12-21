@@ -1,20 +1,23 @@
-// The investor demo, end to end in the console, chapter by chapter: See (redaction per person), Act (the
-// Action Gate and approvals), Try to break it (attacks), Prove it (the log with Verify and Tamper) and Govern.
+// The investor demo, end to end in the console: preview as a person (redaction per role), the Action Gate,
+// approvals, attack tests, the activity log with Verify and Tamper, rules, integrations and the guided demo.
 import { expect, test, type Page } from '@playwright/test';
 
+type PageId = 'overview' | 'preview' | 'approvals' | 'attacks' | 'activity' | 'rules' | 'admin' | 'integrations';
+const nav = async (page: Page, id: PageId) => {
+  await page.getByTestId(`nav-${id}`).click();
+  await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
+};
+/** Picks who is acting, on the current page if it has the people strip, otherwise on Preview. */
 const signIn = async (page: Page, user: string) => {
+  if (!(await page.getByTestId('persona-strip').isVisible())) await nav(page, 'preview');
   await page.getByTestId(`user-${user}`).click();
   await expect(page.getByTestId(`user-${user}`)).toHaveAttribute('aria-checked', 'true');
 };
-const chapter = async (page: Page, id: 'see' | 'act' | 'attack' | 'prove' | 'govern') => {
-  await page.getByTestId(`chapter-${id}`).click();
-  await expect(page.getByTestId(`chapter-${id}`)).toHaveAttribute('aria-current', 'step');
-};
-/** The company's own setup (people, roles, flags, live updates) sits in one dialog. */
-const setup = async (page: Page, f: () => Promise<unknown>) => {
-  await page.getByTestId('company-setup').click();
+/** Roles, flags and live updates live on Integrations; Preview stays mounted underneath, so open screens keep running. */
+const setup = async (page: Page, f: () => Promise<unknown>, back: PageId = 'preview') => {
+  await nav(page, 'integrations');
   await f();
-  await closeDialog(page);
+  await nav(page, back);
 };
 const row = (page: Page, attack: string) => page.getByRole('listitem').filter({ hasText: attack }).getByRole('button', { name: 'Try it' });
 const closeDialog = async (page: Page) => {
@@ -33,7 +36,7 @@ test.beforeEach(async ({ page, request }) => {
   await expect.poll(async () => JSON.stringify(await (await request.get('http://127.0.0.1:4000/demo/flags/effective?tenant=orbitly')).json()), { timeout: 20_000 })
     .toBe(JSON.stringify({ credits_panel: true, refunds_v2: true }));
   await page.goto('/');
-  await expect(page.getByTestId('chapter-see')).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByTestId('nav-overview')).toHaveAttribute('aria-current', 'page');
 });
 
 test('the same request renders differently per role, and the Action Gate re-checks every click', async ({ page }) => {
@@ -46,8 +49,7 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await expect(page.getByTestId('why')).toContainText('Masked for this role');
 
   // Support: a small refund runs, a big one goes to approval.
-  await chapter(page, 'act');
-  await expect(page.getByTestId('user-sam@orbitly')).toHaveAttribute('aria-checked', 'true');
+  await signIn(page, 'sam@orbitly');
   await expect(page.getByText('dana@acme-corp.example').first()).toBeVisible();
   await refund(page, 'ORB-1002', '20');
   await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
@@ -57,12 +59,12 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await closeDialog(page);
 
   // A prompt-injected agent replays the last action and raises an amount.
-  await chapter(page, 'attack');
+  await nav(page, 'attacks');
   await row(page, 'Replay the last action').click();
   await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
   await row(page, 'Raise the amount').click();
   await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
-  await chapter(page, 'act');
+  await nav(page, 'preview');
 
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
@@ -72,16 +74,17 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await page.getByTestId('role-support').click();
 
   // The Finance Manager approves Support's $740.
+  await nav(page, 'approvals');
   await signIn(page, 'fiona@orbitly');
   await page.getByTestId('approve').first().click();
-  await expect(page.getByTestId('act-outcome')).toContainText('Approved and executed');
+  await expect(page.getByTestId('approval-outcome')).toContainText('Approved and executed');
+  await expect(page.getByTestId('nav-approvals')).not.toContainText('1');
 
 });
 
 test('the audit log verifies, and shows where it breaks after tampering', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
-  await setup(page, async () => page.getByTestId('render').click());
-  await chapter(page, 'prove');
+  await setup(page, async () => page.getByTestId('render').click(), 'activity');
   await page.getByTestId('verify').click();
   await expect(page.getByTestId('chain-status')).toContainText('verified');
   await page.getByTestId('tamper').click();
@@ -99,7 +102,7 @@ test('a manifest change is proposed by one admin, refused to its author, applied
   await signIn(page, 'sam@orbitly');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 
-  await chapter(page, 'govern');
+  await nav(page, 'rules');
   await page.getByTestId('cell-invoices-card_last4-support').click();
   await expect(page.getByTestId('manifest-status')).toHaveText('1 change');
   await expect(page.getByTestId('manifest-changes')).toContainText('widgets.invoices.fields.card_last4.show.roles');
@@ -113,21 +116,21 @@ test('a manifest change is proposed by one admin, refused to its author, applied
   await page.getByTestId('approve-as-lin').click();
   await expect(page.getByTestId('governance-result')).toContainText('Approved by Lin');
 
-  await chapter(page, 'act');
+  await nav(page, 'preview');
   await expect(page.getByText('Hidden for your role: Internal note.')).toBeVisible();
   await expect(page.getByRole('cell', { name: '4242' }).first()).toBeVisible();
-  await chapter(page, 'prove');
+  await nav(page, 'activity');
   await expect(page.getByTestId('audit')).toContainText('manifest.update');
 
-  await chapter(page, 'govern');
+  await nav(page, 'rules');
   await page.getByTestId('restore-1').click();
   await expect(page.getByTestId('governance-result')).toContainText('restored by Lin');
-  await chapter(page, 'act');
+  await nav(page, 'preview');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 });
 
 test('the manifest editor refuses an invalid manifest before it reaches the proxy', async ({ page }) => {
-  await chapter(page, 'govern');
+  await nav(page, 'rules');
   const yaml = page.getByTestId('manifest-yaml');
   await yaml.fill((await yaml.inputValue()).replace('otherwise: mask', 'otherwise: blur'));
   await expect(page.getByTestId('manifest-status')).toHaveText('invalid');
@@ -147,7 +150,8 @@ test('the MCP host tab renders the widget app inside the console, on the widget 
 });
 
 test('a direct backend call is refused cleanly, and the next attack gets a fresh capability', async ({ page }) => {
-  await chapter(page, 'attack');
+  await nav(page, 'attacks');
+  await signIn(page, 'sam@orbitly');
   await row(page, 'Call the backend directly').click();
   await expect(page.getByTestId('attack-outcome')).toContainText('capability:missing');
   await row(page, 'Raise the amount').click();
@@ -168,22 +172,28 @@ test('a flag change shows progress until the proxy reads it, then the Refund but
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
-test('a tampered entry is marked as tampered, not denied, and Next walks the five chapters in order', async ({ page }) => {
+test('a tampered entry is marked as tampered, not denied, and the guided demo opens each page as the right person', async ({ page }) => {
+  await page.getByTestId('demo-start').click();
+  await expect(page.getByTestId('demo-step')).toContainText('step 1 of 6');
+  await expect(page.getByTestId('nav-preview')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
-  const leads = ['Actions are checked again', 'What a prompt-injected AI agent would try', 'A tamper-evident record', 'Admins change the rules'];
-  for (const lead of leads) {
-    await page.getByTestId('chapter-next').click();
-    await expect(page.getByTestId('chapter-intro')).toContainText(lead);
+  const pages = ['preview', 'approvals', 'attacks', 'activity', 'rules'];
+  for (const [i, id] of pages.entries()) {
+    await page.getByTestId('demo-next').click();
+    await expect(page.getByTestId('demo-step')).toContainText(`step ${String(i + 2)} of 6`);
+    await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
   }
-  await expect(page.getByTestId('chapter-next')).toHaveCount(0);
+  await expect(page.getByTestId('demo-next')).toHaveCount(0);
+  await page.getByTestId('demo-done').click();
+  await expect(page.getByTestId('demo')).toHaveCount(0);
 
-  await chapter(page, 'prove');
+  await nav(page, 'activity');
   await page.getByTestId('tamper').click();
   await expect(page.getByTestId('tampered-entry')).toHaveText('tampered');
 });
 
 test('the manifest editor shows the backend contract, and what would fail CI', async ({ page }) => {
-  await chapter(page, 'govern');
+  await nav(page, 'rules');
   await expect(page.getByTestId('manifest-contract')).toContainText('in sync');
   const yaml = page.getByTestId('manifest-yaml');
   await yaml.fill((await yaml.inputValue()).replace('    withheld: [refunded]\n', ''));
@@ -194,7 +204,6 @@ test('with changes pushed, a role taken away removes the Refund button from the 
   await signIn(page, 'sam@orbitly');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
   await setup(page, async () => page.getByTestId('live-switch').click());
-  await chapter(page, 'act');
   await page.getByTestId('role-viewer').click();
   await expect(page.getByTestId('live-note')).toContainText('policy');
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
@@ -226,7 +235,7 @@ test('the same widget embedded in the company\'s own app, through the SDK, follo
 });
 
 test('the credits widget has its own action: Support issues a small credit, a big one waits for the Finance Manager', async ({ page }) => {
-  await chapter(page, 'act');
+  await signIn(page, 'sam@orbitly');
   await page.getByRole('button', { name: 'Account credits' }).click();
   await expect(page.getByRole('cell', { name: '$300.00' })).toBeVisible();
   const issue = async (amount: string, reason: string) => {
@@ -244,17 +253,17 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await expect(page.getByRole('dialog')).toContainText("Credits over $100 need a finance manager's approval.");
   await closeDialog(page);
 
+  await nav(page, 'approvals');
   await signIn(page, 'fiona@orbitly');
-  await page.getByRole('button', { name: 'Account credits' }).click();
   await page.getByTestId('approve').first().click();
-  await expect(page.getByTestId('act-outcome')).toContainText('Approved and executed');
+  await expect(page.getByTestId('approval-outcome')).toContainText('Approved and executed');
+  await nav(page, 'preview');
   await expect(page.getByRole('cell', { name: '$590.00' })).toBeVisible();
 });
 
 test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
-  await chapter(page, 'govern');
-  await page.getByRole('tab', { name: 'Admin console' }).click();
+  await nav(page, 'admin');
   await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
   await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@orbitly' }).first()).toBeVisible();

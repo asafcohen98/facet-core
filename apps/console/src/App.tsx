@@ -1,12 +1,15 @@
-// The live demo, told as five chapters a newcomer can follow in order: what a person sees (and why), acting
-// on it, an AI agent trying to break the rules, proof of what was shown, and how admins govern it. Who is
-// asking stays in one strip at the top; the company's own setup (roles and flags) sits behind one button.
+// The Cordon console, laid out as the product a security or platform team would use: a sidebar of pages
+// (overview, preview as a person, approvals, attack tests, the activity log, rules, the admin console and
+// integrations) that you move between freely. A guided demo can walk a newcomer through them in order.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Bot, Building2, Check, EyeOff, LoaderCircle, Lock, RefreshCw, RotateCcw, Settings2, ShieldAlert, ShieldCheck, Swords } from 'lucide-react';
+import {
+  ArrowLeft, ArrowRight, Bot, Building2, Check, EyeOff, Eye, FileCog, Inbox, LayoutDashboard, LoaderCircle, Lock, Play, Plug, RefreshCw,
+  RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Swords, UserCog, X,
+} from 'lucide-react';
 import { modelView, type ActionOutcome, type UiPayload } from '@facet/contract';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  CordonWordmark, OutcomeLine, Switch, Tabs, TabsContent, TabsList, TabsTrigger, WidgetView, cn,
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
+  CordonWordmark, OutcomeLine, Switch, Tabs, TabsList, TabsTrigger, WidgetView, cn,
 } from '@facet/ui';
 import { AdminConsole } from './AdminConsole';
 import { ChangeRequests } from './ChangeRequests';
@@ -18,31 +21,26 @@ const CUSTOMER = 'ACME-114';
 const roleLabel: Record<string, string> = { viewer: 'Viewer', support: 'Support', finance_manager: 'Finance manager' };
 const firstName = (name: string) => name.split(' ')[0] ?? name;
 
-type ChapterId = 'see' | 'act' | 'attack' | 'prove' | 'govern';
-const CHAPTERS: { id: ChapterId; title: string; lead: string; notice: string; persona?: string }[] = [
-  {
-    id: 'see', title: 'See', lead: 'One request, a different screen for each person',
-    notice: 'Switch between Vera, Sam and Fiona. The data comes from the same backend; Cordon decides what each person and the AI model receive.',
-    persona: 'vera',
-  },
-  {
-    id: 'act', title: 'Act', lead: 'Actions are checked again when someone clicks',
-    notice: 'As Sam, refund $20 on ORB-1002 (it runs) and $740 on ORB-1001 (over $500, so it waits for a finance manager). Then switch to Fiona and approve it.',
-    persona: 'sam',
-  },
-  {
-    id: 'attack', title: 'Try to break it', lead: 'What a prompt-injected AI agent would try',
-    notice: 'Each attempt goes to the server and is refused with the rule that stopped it. Nothing here depends on the agent behaving.',
-    persona: 'sam',
-  },
-  {
-    id: 'prove', title: 'Prove it', lead: 'A tamper-evident record of what each person saw',
-    notice: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then simulate tampering and verify again.',
-  },
-  {
-    id: 'govern', title: 'Govern', lead: 'Admins change the rules, with a second admin approving',
-    notice: 'Rules live in one manifest. A change needs a second admin, and admins sign in with the company account.',
-  },
+type PageId = 'overview' | 'preview' | 'approvals' | 'attacks' | 'activity' | 'rules' | 'admin' | 'integrations';
+const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'preview', label: 'Preview as a person', icon: Eye },
+  { id: 'approvals', label: 'Approvals', icon: Inbox },
+  { id: 'attacks', label: 'Attack tests', icon: Swords },
+  { id: 'activity', label: 'Activity log', icon: ScrollText },
+  { id: 'rules', label: 'Rules', icon: FileCog },
+  { id: 'admin', label: 'Admin console', icon: UserCog },
+  { id: 'integrations', label: 'Integrations', icon: Plug },
+];
+
+/** The guided demo: each step opens a page as one person and says what to notice there. */
+const DEMO: { page: PageId; as?: string; title: string; body: string }[] = [
+  { page: 'preview', as: 'vera', title: 'One request, a different screen per person', body: 'Vera is a viewer. Contact details are masked and card data never leaves the server. The panel on the right says why.' },
+  { page: 'preview', as: 'sam', title: 'Every click is checked again', body: 'Sam is in support. Refund $20 on ORB-1002 and it runs. Refund $740 on ORB-1001 and it waits, because refunds over $500 need a finance manager.' },
+  { page: 'approvals', as: 'fiona', title: 'A finance manager approves', body: 'Fiona approves Sam\'s $740. Cordon checks the invoice and the flags again before the refund runs.' },
+  { page: 'attacks', as: 'sam', title: 'An AI agent tries to break the rules', body: 'Each button sends what a prompt-injected agent could send. The server refuses it and names the rule.' },
+  { page: 'activity', title: 'Proof of what each person saw', body: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then simulate tampering and verify again.' },
+  { page: 'rules', title: 'Admins change the rules together', body: 'Change who sees which field. Nothing changes until a second admin approves it.' },
 ];
 
 export function App() {
@@ -55,13 +53,14 @@ export function App() {
   const [timing, setTiming] = useState<{ totalMs: number; backendMs: number }>();
   const [lastAct, setLastAct] = useState<{ capability: string; input: Record<string, unknown> }>();
   const [lastOutcome, setLastOutcome] = useState<ActionOutcome>();
+  const [approvalOutcome, setApprovalOutcome] = useState<ActionOutcome>();
   const [history, setHistory] = useState<{ n: number; name: string; outcome: ActionOutcome; status: number }[]>([]);
   const [pendingFlag, setPendingFlag] = useState<string>();
   const [live, setLive] = useState(false);
   const [liveNote, setLiveNote] = useState<string>();
-  const [chapter, setChapter] = useState<ChapterId>('see');
+  const [page, setPage] = useState<PageId>('overview');
   const [surface, setSurface] = useState('ui');
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [demoStep, setDemoStep] = useState<number>();
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [audit, setAudit] = useState<{ entries: AuditEntry[]; verify: Verify }>();
   const [snapshot, setSnapshot] = useState<{ entry: AuditEntry; body: unknown }>();
@@ -186,6 +185,7 @@ export function App() {
     setHistory([]);
     setLastAct(undefined);
     setLastOutcome(undefined);
+    setApprovalOutcome(undefined);
     void render();
     void api.manifest().then(setManifest);
   });
@@ -193,184 +193,182 @@ export function App() {
   if (state === undefined) return <p className="text-muted-foreground p-8">Connecting to the Cordon proxy…</p>;
   // The people who run Cordon (not a tenant's users): they propose and approve manifest changes.
   const operators = state.users.filter((u) => !state.tenants.some((t) => t.id === u.tenantId));
-  const index = CHAPTERS.findIndex((c) => c.id === chapter);
-  const current = CHAPTERS[Math.max(0, index)] as (typeof CHAPTERS)[number];
-  const go = (id: ChapterId) => {
-    if (id === chapter) return;
-    setChapter(id);
-    const c = CHAPTERS.find((x) => x.id === id);
-    const who = c?.persona === undefined ? undefined : users.find((u) => u.id.startsWith(`${c.persona}@`)) ?? users.find((u) => u.roles.includes(c.persona === 'vera' ? 'viewer' : 'support'));
+  const pending = approvals.filter((a) => a.status === 'pending').length;
+  const asPerson = (prefix: string | undefined) => {
+    if (prefix === undefined) return;
+    const who = users.find((u) => u.id.startsWith(`${prefix}@`));
     if (who !== undefined) setUserId(who.id);
-    if (id === 'see') setSurface('ui');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  const personaStrip = chapter === 'see' || chapter === 'act' || chapter === 'attack';
+  const go = (id: PageId) => {
+    setPage(id);
+    window.scrollTo({ top: 0 });
+  };
+  const showStep = (i: number) => {
+    const s = DEMO[i];
+    if (s === undefined) return;
+    setDemoStep(i);
+    asPerson(s.as);
+    if (s.page === 'preview') setSurface('ui');
+    go(s.page);
+  };
+  const persona = (
+    <PersonaStrip users={users} userId={userId} onUser={setUserId} liveNote={liveNote} />
+  );
 
   return (
-    <div className="mx-auto grid max-w-[1480px] gap-5 px-5 py-4">
-      {/* ---------- top bar: the story, and the two global controls ---------- */}
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div className="min-h-screen md:grid md:grid-cols-[236px_minmax(0,1fr)]">
+      {/* ---------- sidebar ---------- */}
+      <aside className="bg-card/40 flex flex-col gap-4 border-b p-3 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 md:p-4">
+        <div className="flex items-center justify-between gap-2 px-1">
           <CordonWordmark />
-          <span className="text-muted-foreground hidden text-sm md:inline">Live demo</span>
         </div>
-        <nav aria-label="Demo chapters" className="flex flex-wrap items-center gap-1" data-testid="chapters">
-          {CHAPTERS.map((c, i) => (
-            <button key={c.id} type="button" onClick={() => go(c.id)} aria-current={c.id === chapter ? 'step' : undefined} data-testid={`chapter-${c.id}`}
-              className={cn('flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
-                c.id === chapter ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground hover:bg-accent')}>
-              <span className={cn('flex size-5 items-center justify-center rounded-full border text-[11px] tabular-nums', c.id === chapter ? 'border-background/40' : 'border-foreground/25', i < index && 'border-allow/60 text-allow')}>
-                {i < index ? <Check className="size-3" /> : i + 1}
-              </span>
-              {c.title}
+        <label className="grid gap-1 px-1 text-xs">
+          <span className="text-muted-foreground">Company</span>
+          <span className="relative flex items-center">
+            <Building2 className="text-muted-foreground pointer-events-none absolute left-2 size-4" aria-hidden />
+            <select className="bg-background w-full rounded-md border py-1.5 pr-2 pl-8 text-sm" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="tenant">
+              {state.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </span>
+        </label>
+        <nav aria-label="Console" className="flex gap-1 overflow-x-auto md:grid md:overflow-visible" data-testid="nav">
+          {PAGES.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" onClick={() => go(id)} aria-current={id === page ? 'page' : undefined} data-testid={`nav-${id}`}
+              className={cn('flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
+                id === page ? 'bg-accent text-foreground font-medium' : 'text-muted-foreground hover:text-foreground hover:bg-accent/60')}>
+              <Icon className="size-4 shrink-0" />
+              <span className="whitespace-nowrap">{label}</span>
+              {id === 'approvals' && pending > 0 && <Badge variant="approval" className="ml-auto">{pending}</Badge>}
+              {id === 'activity' && audit?.verify.ok === false && <Badge variant="deny" className="ml-auto">broken</Badge>}
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setSetupOpen(true)} data-testid="company-setup"><Settings2 /> Company setup</Button>
-          <Button variant="ghost" size="sm" onClick={reset} data-testid="reset"><RotateCcw /> Reset</Button>
+        <div className="mt-auto hidden gap-1 border-t pt-3 md:grid">
+          <Button variant="outline" size="sm" className="justify-start" onClick={() => showStep(0)} data-testid="demo-start"><Play /> Guided demo</Button>
+          <Button variant="ghost" size="sm" className="text-muted-foreground justify-start" onClick={reset} data-testid="reset"><RotateCcw /> Reset demo data</Button>
         </div>
-      </header>
+      </aside>
 
-      {/* ---------- what this chapter shows ---------- */}
-      <section className="grid gap-1" data-testid="chapter-intro">
-        <h1 className="text-2xl font-semibold tracking-tight">{current.lead}</h1>
-        <p className="text-muted-foreground max-w-[80ch] text-sm">{current.notice}</p>
-      </section>
+      {/* ---------- pages ---------- */}
+      <main className="mx-auto grid w-full max-w-[1280px] content-start gap-5 px-5 py-6 md:px-8">
+        {page === 'overview' && (
+          <Overview tenantName={tenantName} audit={audit} pending={pending} onGo={go} onDemo={() => showStep(0)} />
+        )}
 
-      {personaStrip && (
-        <PersonaStrip tenant={tenant} tenants={state.tenants} onTenant={setTenant} users={users} userId={userId} onUser={setUserId} liveNote={liveNote} />
-      )}
-
-      {chapter === 'see' && (
-        <TwoColumn
-          main={(
-            <div className="grid gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <WidgetPicker widget={widget} onWidget={setWidget} />
-                <Tabs value={surface} onValueChange={setSurface}>
-                  <TabsList aria-label="Where it is shown" className="max-w-full justify-start overflow-x-auto">
-                    <TabsTrigger value="ui">Cordon preview</TabsTrigger>
-                    <TabsTrigger value="mcp">In Claude (MCP)</TabsTrigger>
-                    <TabsTrigger value="desk">In the company's own app</TabsTrigger>
-                    <TabsTrigger value="model">What the AI model receives</TabsTrigger>
-                  </TabsList>
-                </Tabs>
+        {/* Kept mounted while other pages are open, so an embedded screen keeps running and can show a change arrive. */}
+        <div hidden={page !== 'preview'}>
+          <div className="grid gap-5">
+            <PageHeader title="Preview as a person" description="Send the same request as anyone at the company and see what Cordon returns to each place it runs." />
+            {page === 'preview' && persona}
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="grid min-w-0 content-start gap-3 overflow-x-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <WidgetPicker widget={widget} onWidget={setWidget} />
+                  <Tabs value={surface} onValueChange={setSurface}>
+                    <TabsList aria-label="Where it is shown" className="max-w-full justify-start overflow-x-auto">
+                      <TabsTrigger value="ui">Cordon preview</TabsTrigger>
+                      <TabsTrigger value="mcp">In Claude (MCP)</TabsTrigger>
+                      <TabsTrigger value="desk">In the company's own app</TabsTrigger>
+                      <TabsTrigger value="model">What the AI model receives</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </div>
+                {surface === 'ui' && payload !== undefined && <WidgetView payload={payload} onAct={act} onChanged={() => void render()} />}
+                {surface === 'model' && (
+                  <Card>
+                    <CardHeader><CardTitle className="flex items-center gap-2"><Bot className="size-4" /> What the AI model receives</CardTitle><CardDescription>Only fields marked for the model. No contact details, no action tokens.</CardDescription></CardHeader>
+                    <CardContent><pre className="bg-muted max-h-[460px] overflow-auto rounded-md p-3 text-xs" data-testid="model-view">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</pre></CardContent>
+                  </Card>
+                )}
+                {surface === 'mcp' && <iframe title="Reference MCP Apps host" key={`${userId}-${widget}`} src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}&tool=${widget}`} className="h-[600px] w-full rounded-md border" />}
+                {surface === 'desk' && <iframe title="The company's own support desk" key={`desk-${userId}`} src={`${DESK}/?as=${encodeURIComponent(userId)}`} className="h-[600px] w-full rounded-md border bg-white" />}
               </div>
-              {surface === 'ui' && payload !== undefined && <WidgetView payload={payload} onAct={act} onChanged={() => void render()} />}
-              {surface === 'model' && (
+              <aside className="grid min-w-0 content-start gap-4">
+                <WhyPanel payload={payload} personName={user?.name} timing={timing} />
                 <Card>
-                  <CardHeader><CardTitle className="flex items-center gap-2"><Bot className="size-4" /> What the AI model receives</CardTitle><CardDescription>Only fields marked for the model. No contact details, no action tokens.</CardDescription></CardHeader>
-                  <CardContent><pre className="bg-muted max-h-[460px] overflow-auto rounded-md p-3 text-xs" data-testid="model-view">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</pre></CardContent>
+                  <CardHeader><CardTitle>Last action</CardTitle><CardDescription>Checked on the server against the fresh record, the rules and the flags.</CardDescription></CardHeader>
+                  <CardContent data-testid="act-outcome"><Decision outcome={lastOutcome} empty="Nothing yet. Use a Refund button on the left." /></CardContent>
                 </Card>
-              )}
-              {surface === 'mcp' && <iframe title="Reference MCP Apps host" key={`${userId}-${widget}`} src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}&tool=${widget}`} className="h-[600px] w-full rounded-md border" />}
-              {surface === 'desk' && <iframe title="The company's own support desk" key={`desk-${userId}`} src={`${DESK}/?as=${encodeURIComponent(userId)}`} className="h-[600px] w-full rounded-md border bg-white" />}
+                <RoleChange user={user} roles={state.roles} onRole={(r) => user !== undefined && void api.setRoles(user.id, [r]).then(setState)} />
+              </aside>
             </div>
-          )}
-          rail={<WhyPanel payload={payload} personName={user?.name} timing={timing} />}
-        />
-      )}
+          </div>
+        </div>
 
-      {chapter === 'act' && (
-        <TwoColumn
-          main={(
-            <div className="grid gap-3">
-              <WidgetPicker widget={widget} onWidget={setWidget} />
-              {payload !== undefined && <WidgetView payload={payload} onAct={act} onChanged={() => void render()} />}
+        {page === 'approvals' && (
+          <>
+            <PageHeader title="Approvals" description="Actions over a limit wait here. Only a finance manager can approve, and never a request they made themselves." />
+            {persona}
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <ApprovalsCard approvals={approvals} onApprove={(id) => token !== undefined && void api.decide(token, id, 'approve').then((o) => { setApprovalOutcome(o); refreshApprovals(); void render(); })} />
+              <Card className="content-start">
+                <CardHeader><CardTitle>Last decision</CardTitle></CardHeader>
+                <CardContent data-testid="approval-outcome"><Decision outcome={approvalOutcome} empty="Nothing approved yet." /></CardContent>
+              </Card>
             </div>
-          )}
-          rail={(
-            <div className="grid content-start gap-4">
-              <Card>
-                <CardHeader><CardTitle>Last action</CardTitle><CardDescription>Checked on the server against the fresh record, the rules and the flags.</CardDescription></CardHeader>
-                <CardContent data-testid="act-outcome">{lastOutcome === undefined
-                  ? <p className="text-muted-foreground text-sm">Nothing yet. Use a Refund button on the left.</p>
-                  : <div className="grid gap-1 text-sm"><Badge className="w-fit" variant={outcomeVariant(lastOutcome.outcome)}>{outcomeLabel[lastOutcome.outcome] ?? lastOutcome.outcome}</Badge><span className="text-muted-foreground">{lastOutcome.reason}</span><code className="text-muted-foreground text-xs">{lastOutcome.rule}</code></div>}
+          </>
+        )}
+
+        {page === 'attacks' && (
+          <>
+            <PageHeader title="Attack tests" description="What a prompt-injected AI agent would try. Each attempt goes to the server and is refused with the rule that stopped it." />
+            {persona}
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+              <Card id="attacks" className="min-w-0">
+                <CardContent className="grid gap-2 pt-2">
+                  {firstAction === undefined && <p className="text-approval text-sm">Some tests need an action on screen. Pick Sam or Fiona above.</p>}
+                  <ul className="grid divide-y">
+                    {attacks.map((a) => {
+                      const last = history.find((h) => h.name === a.name);
+                      const disabled = (a.needs === 'capability' && firstAction === undefined) || (a.needs === 'last' && lastAct === undefined);
+                      return (
+                        <li key={a.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium">{a.name}</div>
+                            <div className="text-muted-foreground text-xs">{a.tries}{a.needs === 'last' && lastAct === undefined ? ' Run an action in Preview first.' : ''}</div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {last !== undefined && <Badge variant={outcomeVariant(last.outcome.outcome)}>{outcomeLabel[last.outcome.outcome] ?? last.outcome.outcome}</Badge>}
+                            <Button size="sm" variant="outline" disabled={disabled} onClick={() => void a.go()}>Try it</Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </CardContent>
               </Card>
-              <ApprovalsCard approvals={approvals} onApprove={(id) => token !== undefined && void api.decide(token, id, 'approve').then((o) => { setLastOutcome(o); refreshApprovals(); void render(); })} />
-              <RoleChange user={user} roles={state.roles} onRole={(r) => user !== undefined && void api.setRoles(user.id, [r]).then(setState)} />
+              <Card className="content-start">
+                <CardHeader><CardTitle>What the server decided</CardTitle><CardDescription>Newest first, with the rule that decided.</CardDescription></CardHeader>
+                <CardContent className="grid gap-3">
+                  {history.length === 0 && <p className="text-muted-foreground text-sm">Run a test on the left.</p>}
+                  {history[0] !== undefined && <div data-testid="attack-outcome"><span className="text-sm font-medium">{history[0].name}</span> <Badge variant="outline">HTTP {history[0].status}</Badge><OutcomeLine outcome={history[0].outcome} /></div>}
+                  {history.length > 1 && (
+                    <ol className="grid gap-1 border-t pt-2 text-xs" data-testid="attack-history">
+                      {history.slice(1).map((h) => (
+                        <li key={h.n} className="flex items-center justify-between gap-2">
+                          <span className="truncate">{h.name}: <code>{h.outcome.rule}</code></span>
+                          <Badge variant={outcomeVariant(h.outcome.outcome)}>{outcomeLabel[h.outcome.outcome] ?? h.outcome.outcome}</Badge>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </CardContent>
+              </Card>
             </div>
-          )}
-        />
-      )}
+          </>
+        )}
 
-      {chapter === 'attack' && (
-        <TwoColumn
-          main={(
-            <Card id="attacks">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Swords className="size-4" /> Attacks to try as {user === undefined ? 'this person' : firstName(user.name)}</CardTitle>
-                <CardDescription>The buttons send what an agent could send. The Action Gate decides.</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-2">
-                {firstAction === undefined && <p className="text-approval text-sm">Some attacks need an action on screen. Pick Sam or Fiona above.</p>}
-                <ul className="grid divide-y">
-                  {attacks.map((a) => {
-                    const last = history.find((h) => h.name === a.name);
-                    const disabled = (a.needs === 'capability' && firstAction === undefined) || (a.needs === 'last' && lastAct === undefined);
-                    return (
-                      <li key={a.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium">{a.name}</div>
-                          <div className="text-muted-foreground text-xs">{a.tries}{a.needs === 'last' && lastAct === undefined ? ' Run an action in Act first.' : ''}</div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {last !== undefined && <Badge variant={outcomeVariant(last.outcome.outcome)}>{outcomeLabel[last.outcome.outcome] ?? last.outcome.outcome}</Badge>}
-                          <Button size="sm" variant="outline" disabled={disabled} onClick={() => void a.go()}>Try it</Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </CardContent>
-            </Card>
-          )}
-          rail={(
-            <Card>
-              <CardHeader><CardTitle>What the server decided</CardTitle><CardDescription>Newest first, with the rule that decided.</CardDescription></CardHeader>
-              <CardContent className="grid gap-3">
-                {history.length === 0 && <p className="text-muted-foreground text-sm">Try an attack on the left.</p>}
-                {history[0] !== undefined && <div data-testid="attack-outcome"><span className="text-sm font-medium">{history[0].name}</span> <Badge variant="outline">HTTP {history[0].status}</Badge><OutcomeLine outcome={history[0].outcome} /></div>}
-                {history.length > 1 && (
-                  <ol className="grid gap-1 border-t pt-2 text-xs" data-testid="attack-history">
-                    {history.slice(1).map((h) => (
-                      <li key={h.n} className="flex items-center justify-between gap-2">
-                        <span className="truncate">{h.name}: <code>{h.outcome.rule}</code></span>
-                        <Badge variant={outcomeVariant(h.outcome.outcome)}>{outcomeLabel[h.outcome.outcome] ?? h.outcome.outcome}</Badge>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </CardContent>
-            </Card>
-          )}
-        />
-      )}
+        {page === 'activity' && (
+          <>
+            <PageHeader title="Activity log" description={`Every screen and click at ${tenantName}, in a hash chain. Each screen's exact payload is kept, so you can show what a person saw.`} />
+            <AuditPanel tenant={tenantName} audit={audit} onOpen={(e) => e.snapshot !== undefined && void api.snapshot(e.snapshot).then((body) => setSnapshot({ entry: e, body }))}
+              onTamper={(seq) => void api.tamper(tenant, seq).then(() => refreshAudit())} onVerify={refreshAudit} />
+          </>
+        )}
 
-      {chapter === 'prove' && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <AuditPanel tenant={tenantName} audit={audit} onOpen={(e) => e.snapshot !== undefined && void api.snapshot(e.snapshot).then((body) => setSnapshot({ entry: e, body }))}
-            onTamper={(seq) => void api.tamper(tenant, seq).then(() => refreshAudit())} onVerify={refreshAudit} />
-          <Card className="content-start">
-            <CardHeader><CardTitle>How the proof works</CardTitle></CardHeader>
-            <CardContent className="grid gap-3 text-sm">
-              <p>Each entry stores the hash of the entry before it, so changing one breaks every link after it.</p>
-              <p>Each screen's exact payload is kept by its hash. It can be deleted after a retention period, or encrypted, and the chain still checks.</p>
-              <p className="text-muted-foreground">Showing: {tenantName}. Switch company in Company setup.</p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {chapter === 'govern' && (
-        <Tabs defaultValue="rules">
-          <TabsList>
-            <TabsTrigger value="rules">Change the rules</TabsTrigger>
-            <TabsTrigger value="admin">Admin console</TabsTrigger>
-          </TabsList>
-          <TabsContent value="rules">
+        {page === 'rules' && (
+          <>
+            <PageHeader title="Rules" description="Who sees which field, and which actions need approval. A change needs a second admin, and every version can be restored." />
             <div className="grid min-w-0 gap-4 overflow-x-auto">
               <ChangeRequests operators={operators} version={proposals} onApplied={() => {
                 void api.manifest().then(setManifest);
@@ -386,22 +384,25 @@ export function App() {
                 return r;
               }} />
             </div>
-          </TabsContent>
-          <TabsContent value="admin"><DemoAdmin /></TabsContent>
-        </Tabs>
+          </>
+        )}
+
+        {page === 'admin' && (
+          <>
+            <PageHeader title="Admin console" description="What an admin sees after signing in with the company account. Here you pick who is signed in." />
+            <DemoAdmin />
+          </>
+        )}
+
+        {page === 'integrations' && (
+          <Integrations state={state} tenantName={tenantName} users={users} flags={flags} pendingFlag={pendingFlag} onFlag={(k, v) => void toggleFlag(k, v)}
+            onRole={(id, r) => void api.setRoles(id, [r]).then(setState)} live={live} onLive={setLive} timing={timing} onRender={() => void render()} />
+        )}
+      </main>
+
+      {demoStep !== undefined && (
+        <GuidedDemo step={demoStep} onStep={showStep} onExit={() => setDemoStep(undefined)} />
       )}
-
-      {/* ---------- next / back ---------- */}
-      <footer className="flex items-center justify-between border-t pt-4">
-        <Button variant="ghost" disabled={index === 0} onClick={() => go(CHAPTERS[index - 1]?.id ?? 'see')}><ArrowLeft /> Back</Button>
-        {index < CHAPTERS.length - 1
-          ? <Button onClick={() => go(CHAPTERS[index + 1]?.id ?? 'govern')} data-testid="chapter-next">Next: {CHAPTERS[index + 1]?.title} <ArrowRight /></Button>
-          : <span className="text-muted-foreground text-sm">That is the whole flow. Change anything above and try again.</span>}
-      </footer>
-
-      <CompanySetup open={setupOpen} onOpen={setSetupOpen} state={state} tenant={tenant} onTenant={setTenant} users={users} flags={flags}
-        pendingFlag={pendingFlag} onFlag={(k, v) => void toggleFlag(k, v)} onRole={(id, r) => void api.setRoles(id, [r]).then(setState)}
-        live={live} onLive={setLive} timing={timing} onRender={() => void render()} />
 
       {snapshot !== undefined && (
         <Dialog open onOpenChange={(o) => !o && setSnapshot(undefined)}>
@@ -417,21 +418,120 @@ export function App() {
 
 interface Attack { name: string; tries: string; needs: 'capability' | 'last' | 'none'; go: () => Promise<void> }
 
-function TwoColumn({ main, rail }: { main: React.ReactNode; rail: React.ReactNode }) {
+function PageHeader({ title, description }: { title: string; description: string }) {
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <div className="min-w-0 overflow-x-auto">{main}</div>
-      <aside className="min-w-0">{rail}</aside>
+    <header className="grid gap-1" data-testid="page-header">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-muted-foreground max-w-[80ch] text-sm">{description}</p>
+    </header>
+  );
+}
+
+function Decision({ outcome, empty }: { outcome: ActionOutcome | undefined; empty: string }) {
+  if (outcome === undefined) return <p className="text-muted-foreground text-sm">{empty}</p>;
+  return (
+    <div className="grid gap-1 text-sm">
+      <Badge className="w-fit" variant={outcomeVariant(outcome.outcome)}>{outcomeLabel[outcome.outcome] ?? outcome.outcome}</Badge>
+      <span className="text-muted-foreground">{outcome.reason}</span>
+      <code className="text-muted-foreground text-xs">{outcome.rule}</code>
     </div>
   );
 }
 
-function PersonaStrip({ tenant, tenants, onTenant, users, userId, onUser, liveNote }: {
-  tenant: string; tenants: DemoState['tenants']; onTenant: (t: string) => void; users: DemoState['users']; userId: string; onUser: (u: string) => void; liveNote?: string | undefined;
+/** The first page: what Cordon decided for this company, and where to go next. */
+function Overview({ tenantName, audit, pending, onGo, onDemo }: {
+  tenantName: string; audit: { entries: AuditEntry[]; verify: Verify } | undefined; pending: number; onGo: (p: PageId) => void; onDemo: () => void;
+}) {
+  const entries = audit?.entries ?? [];
+  const count = (f: (e: AuditEntry) => boolean) => entries.filter(f).length;
+  const stats = [
+    { label: 'Screens shown', value: count((e) => e.kind === 'render' && e.outcome === 'rendered') },
+    { label: 'Actions run', value: count((e) => e.kind === 'action' && e.outcome === 'executed') },
+    { label: 'Actions blocked', value: count((e) => e.outcome === 'blocked' || e.outcome === 'refused') },
+    { label: 'Waiting for approval', value: pending },
+  ];
+  const recent = [...entries].reverse().slice(0, 8);
+  return (
+    <div className="grid gap-6" data-testid="overview">
+      <PageHeader title={`Overview of ${tenantName}`} description="Cordon sits between the company's AI agents and its systems. It decides what each person's screen shows and checks every click again on the server." />
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
+        {stats.map((s) => (
+          <div key={s.label} className="rounded-lg border p-4">
+            <div className="text-3xl font-semibold tabular-nums">{s.value}</div>
+            <div className="text-muted-foreground text-sm">{s.label}</div>
+          </div>
+        ))}
+      </section>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Card className="min-w-0">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardTitle>Recent decisions</CardTitle>
+            {audit !== undefined && (audit.verify.ok
+              ? <Badge variant="allow"><ShieldCheck /> log verified</Badge>
+              : <Badge variant="deny"><ShieldAlert /> log broken at #{audit.verify.brokenAt}</Badge>)}
+          </CardHeader>
+          <CardContent>
+            {recent.length === 0
+              ? <p className="text-muted-foreground text-sm">Nothing yet. Open Preview as a person to send the first request.</p>
+              : (
+                <ul className="grid divide-y text-sm">
+                  {recent.map((e) => (
+                    <li key={e.seq} className="flex items-center justify-between gap-3 py-2">
+                      <span className="min-w-0 truncate"><span className="font-medium">{e.actor.userId}</span> <span className="text-muted-foreground">{e.kind === 'render' ? `opened ${e.widget}` : e.kind === 'action' ? (e.action ?? 'action') : e.kind}</span></span>
+                      <Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            <Button variant="link" className="mt-2 h-auto p-0" onClick={() => onGo('activity')}>Open the activity log <ArrowRight /></Button>
+          </CardContent>
+        </Card>
+        <Card className="content-start">
+          <CardHeader><CardTitle>Start here</CardTitle><CardDescription>New to Cordon? The guided demo takes about six steps.</CardDescription></CardHeader>
+          <CardContent className="grid gap-2">
+            <Button onClick={onDemo} data-testid="overview-demo"><Play /> Start the guided demo</Button>
+            <Button variant="outline" onClick={() => onGo('preview')}><Eye /> Preview as a person</Button>
+            <Button variant="outline" onClick={() => onGo('attacks')}><Swords /> Run the attack tests</Button>
+            <p className="text-muted-foreground pt-2 text-xs">Cordon serves the same rules to Claude and other MCP hosts, to the company's own app through its SDK, and to any agent through its API.</p>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/** A small card that walks a newcomer through the pages in order, without taking the page over. */
+function GuidedDemo({ step, onStep, onExit }: { step: number; onStep: (i: number) => void; onExit: () => void }) {
+  const s = DEMO[step];
+  if (s === undefined) return null;
+  const last = step === DEMO.length - 1;
+  return (
+    <section role="dialog" aria-label="Guided demo" data-testid="demo"
+      className="bg-popover text-popover-foreground fixed right-4 bottom-4 z-40 grid w-[min(380px,calc(100vw-2rem))] gap-3 rounded-lg border p-4 shadow-lg">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground text-xs tabular-nums" data-testid="demo-step">Guided demo, step {step + 1} of {DEMO.length}</span>
+        <Button size="icon" variant="ghost" className="size-7" onClick={onExit} aria-label="Close the guided demo" data-testid="demo-exit"><X /></Button>
+      </div>
+      <div className="grid gap-1">
+        <h2 className="font-medium" data-testid="demo-title">{s.title}</h2>
+        <p className="text-muted-foreground text-sm">{s.body}</p>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <Button size="sm" variant="ghost" disabled={step === 0} onClick={() => onStep(step - 1)}><ArrowLeft /> Back</Button>
+        {last
+          ? <Button size="sm" onClick={onExit} data-testid="demo-done"><Check /> Done</Button>
+          : <Button size="sm" onClick={() => onStep(step + 1)} data-testid="demo-next">Next <ArrowRight /></Button>}
+      </div>
+    </section>
+  );
+}
+
+function PersonaStrip({ users, userId, onUser, liveNote }: {
+  users: DemoState['users']; userId: string; onUser: (u: string) => void; liveNote?: string | undefined;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border p-2" data-testid="persona-strip">
-      <span className="text-muted-foreground pl-1 text-sm">Signed in as</span>
+      <span className="text-muted-foreground pl-1 text-sm">Acting as</span>
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Person">
         {users.map((u) => (
           <button key={u.id} type="button" role="radio" aria-checked={u.id === userId} onClick={() => onUser(u.id)} data-testid={`user-${u.id}`}
@@ -442,13 +542,7 @@ function PersonaStrip({ tenant, tenants, onTenant, users, userId, onUser, liveNo
           </button>
         ))}
       </div>
-      <span className="text-muted-foreground ml-auto flex items-center gap-2 text-sm">
-        {liveNote !== undefined && <Badge variant="approval" data-testid="live-note">{liveNote}</Badge>}
-        <Building2 className="size-4" aria-hidden />
-        <select className="bg-background rounded-md border px-2 py-1 text-sm text-foreground" aria-label="Company" value={tenant} onChange={(e) => onTenant(e.target.value)} data-testid="tenant">
-          {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-      </span>
+      {liveNote !== undefined && <Badge variant="approval" className="ml-auto" data-testid="live-note">{liveNote}</Badge>}
     </div>
   );
 }
@@ -549,38 +643,32 @@ function RoleChange({ user, roles, onRole }: { user: DemoState['users'][number] 
   );
 }
 
-function CompanySetup({ open, onOpen, state, tenant, onTenant, users, flags, pendingFlag, onFlag, onRole, live, onLive, timing, onRender }: {
-  open: boolean; onOpen: (o: boolean) => void; state: DemoState; tenant: string; onTenant: (t: string) => void; users: DemoState['users'];
-  flags: Record<string, boolean>; pendingFlag: string | undefined; onFlag: (k: string, v: boolean) => void; onRole: (id: string, r: string) => void;
+/** What the company already runs, which Cordon reads live: its people and roles, and its feature flags. */
+function Integrations({ state, tenantName, users, flags, pendingFlag, onFlag, onRole, live, onLive, timing, onRender }: {
+  state: DemoState; tenantName: string; users: DemoState['users']; flags: Record<string, boolean>; pendingFlag: string | undefined;
+  onFlag: (k: string, v: boolean) => void; onRole: (id: string, r: string) => void;
   live: boolean; onLive: (v: boolean) => void; timing: { totalMs: number; backendMs: number } | undefined; onRender: () => void;
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpen}>
-      <DialogContent className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Company setup</DialogTitle>
-          <DialogDescription>What the company already runs: its people and roles (IdP and policy engine) and its feature flags. Cordon reads these live.</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-5 text-sm">
-          <label className="flex items-center justify-between gap-2">
-            <span className="font-medium">Company</span>
-            <select className="bg-background rounded-md border px-2 py-1" value={tenant} onChange={(e) => onTenant(e.target.value)} data-testid="setup-tenant">
-              {state.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </label>
-          <section className="grid gap-2">
-            <h2 className="font-medium">People and roles</h2>
+    <>
+      <PageHeader title="Integrations" description={`Cordon does not keep its own users or flags. It reads them live from what ${tenantName} already runs, so a change there takes effect on the next request.`} />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitle>People and roles</CardTitle><CardDescription>From the company's sign-in provider and policy engine. Here you can change a role to see the effect.</CardDescription></CardHeader>
+          <CardContent className="grid gap-2 text-sm">
             {users.map((u) => (
               <div key={u.id} className="flex items-center justify-between gap-2">
-                <span>{u.name}</span>
+                <span>{u.name} <span className="text-muted-foreground">{u.id}</span></span>
                 <select className="bg-background rounded-md border px-2 py-1" value={u.roles[0] ?? ''} onChange={(e) => onRole(u.id, e.target.value)} aria-label={`${u.name}'s role`} data-testid={`setup-role-${u.id}`}>
                   {state.roles.map((r) => <option key={r} value={r}>{roleLabel[r] ?? r}</option>)}
                 </select>
               </div>
             ))}
-          </section>
-          <section className="grid gap-2">
-            <h2 className="font-medium">Feature flags</h2>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Feature flags</CardTitle><CardDescription>From the company's flag service. Turning one off removes the matching action from every screen.</CardDescription></CardHeader>
+          <CardContent className="grid gap-2 text-sm">
             {Object.entries(flags).map(([k, v]) => (
               <label key={k} className="flex items-center justify-between gap-2">
                 <code>{k}</code>
@@ -590,20 +678,26 @@ function CompanySetup({ open, onOpen, state, tenant, onTenant, users, flags, pen
                 </span>
               </label>
             ))}
-          </section>
-          <section className="grid gap-2 border-t pt-4">
-            <label className="flex items-center justify-between gap-2" title="When on, Cordon pushes flag, policy and rule changes to open screens, so a button that is no longer allowed disappears by itself.">
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Live updates</CardTitle><CardDescription>When on, Cordon pushes a change in roles, flags or rules to screens that are already open, so a button that is no longer allowed disappears by itself.</CardDescription></CardHeader>
+          <CardContent>
+            <label className="flex items-center justify-between gap-2 text-sm">
               <span>Update open screens when something changes</span>
               <Switch checked={live} onCheckedChange={onLive} data-testid="live-switch" />
             </label>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground text-xs">{timing === undefined ? '' : `Last request: Cordon ${(timing.totalMs - timing.backendMs).toFixed(1)} ms, backend ${timing.backendMs.toFixed(1)} ms`}</span>
-              <Button size="sm" variant="outline" onClick={onRender} data-testid="render"><RefreshCw /> Send the request again</Button>
-            </div>
-          </section>
-        </div>
-      </DialogContent>
-    </Dialog>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Speed</CardTitle><CardDescription>How much time Cordon adds to a request, next to the backend's own time.</CardDescription></CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">{timing === undefined ? 'No request yet.' : `Last request: Cordon ${(timing.totalMs - timing.backendMs).toFixed(1)} ms, backend ${timing.backendMs.toFixed(1)} ms`}</span>
+            <Button size="sm" variant="outline" onClick={onRender} data-testid="render"><RefreshCw /> Send the request again</Button>
+          </CardContent>
+        </Card>
+      </div>
+    </>
   );
 }
 
