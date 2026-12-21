@@ -18,7 +18,7 @@ export const ACME_GRANTS: Grants = {
   viewer: ['invoices:read'],
   support: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue'],
   finance_manager: ['invoices:read', 'refunds:create', 'credits:read', 'credits:issue', 'cordon:audit.read'],
-  cordon_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:audit.read', 'cordon:audit.read.all'],
+  cordon_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:usage.read.all'],
 };
 
 export const ACME_FLAGS: Readonly<Record<string, boolean>> = { refunds_v2: true, credits_panel: true };

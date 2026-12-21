@@ -40,6 +40,39 @@ export interface CordonApproval {
 
 export type ApprovalsOutcome = { readonly ok: true; readonly approvals: readonly CordonApproval[] } | { readonly ok: false; readonly status: number; readonly reason: string };
 
+/** One entry of the company's own "what they saw" log, as Cordon lists it for the company's admin. */
+export interface CordonActivityEntry {
+  readonly seq: number;
+  readonly at: string;
+  /** `agent` is set when an AI assistant acted for this person. */
+  readonly actor: { readonly userId: string; readonly roles: readonly string[]; readonly agent?: string };
+  /** render, action, approval.approve, approval.reject, audit.snapshot.view, ... */
+  readonly kind: string;
+  readonly widget: string;
+  readonly action?: string;
+  readonly recordId?: string;
+  readonly outcome: string;
+  readonly rule: string;
+  readonly reason?: string;
+  readonly surface: string;
+  /** Present when the exact screen the person saw was kept. */
+  readonly snapshot?: string;
+}
+export interface CordonActivityPage {
+  readonly tenant: string;
+  /** Newest first. */
+  readonly entries: readonly CordonActivityEntry[];
+  readonly total: number;
+  /** Pass as `before` for the next, older page. */
+  readonly nextBefore?: number;
+  readonly verify: { readonly ok: boolean; readonly count: number; readonly brokenAt?: number };
+}
+export type ActivityOutcome = { readonly ok: true; readonly page: CordonActivityPage } | { readonly ok: false; readonly status: number; readonly reason: string };
+/** The screen behind one entry, exactly as the person saw it. Opening it is itself written to the log. */
+export type SeenOutcome =
+  | { readonly ok: true; readonly entry: CordonActivityEntry; readonly payload: unknown; readonly purged: boolean }
+  | { readonly ok: false; readonly status: number; readonly reason: string };
+
 export interface CordonClient {
   render(widget: string, params?: Record<string, string>): Promise<RenderOutcome>;
   act(capability: string, input: Record<string, unknown>): Promise<ActionOutcome>;
@@ -52,6 +85,10 @@ export interface CordonClient {
   approvals?(): Promise<ApprovalsOutcome>;
   /** Approves or rejects a request. Cordon checks the role, and everything else, again first. */
   decide?(approvalId: string, verdict: 'approve' | 'reject'): Promise<ActionOutcome>;
+  /** The company's own log, for someone allowed to read it (cordon:audit.read). Others get 403. */
+  activity?(opts?: { readonly before?: number; readonly limit?: number }): Promise<ActivityOutcome>;
+  /** What a person saw, for one render entry of the company's log. */
+  seen?(seq: number): Promise<SeenOutcome>;
 }
 
 const SURFACE = /^[a-z][a-z0-9-]{0,19}$/;
@@ -96,6 +133,21 @@ export function createCordonClient(o: CordonClientOptions): CordonClient {
       const body = (await res.json().catch(() => null)) as ActionOutcome | null;
       if (body !== null && typeof body.outcome === 'string') return body;
       return { outcome: 'failed', reason: reasonOf(body, 'Cordon could not record the decision.'), rule: `http:${String(res.status)}` };
+    },
+    async activity(opts = {}) {
+      const url = new URL('/v1/admin/audit', o.url);
+      if (opts.before !== undefined) url.searchParams.set('before', String(opts.before));
+      if (opts.limit !== undefined) url.searchParams.set('limit', String(opts.limit));
+      const res = await doFetch(url, { headers: await headers() });
+      const body = (await res.json().catch(() => null)) as CordonActivityPage | null;
+      if (!res.ok || !Array.isArray(body?.entries)) return { ok: false, status: res.status, reason: reasonOf(body, 'Cordon could not read the activity log.') };
+      return { ok: true, page: body };
+    },
+    async seen(seq) {
+      const res = await doFetch(new URL(`/v1/admin/audit/${String(Math.floor(seq))}/snapshot`, o.url), { headers: await headers() });
+      const body = (await res.json().catch(() => null)) as { entry?: CordonActivityEntry; payload?: unknown; purged?: boolean } | null;
+      if (!res.ok || body?.entry === undefined) return { ok: false, status: res.status, reason: reasonOf(body, 'Cordon could not open that screen.') };
+      return { ok: true, entry: body.entry, payload: body.payload ?? null, purged: body.purged === true };
     },
     watch(onChange, opts = {}) {
       const ctrl = new AbortController();

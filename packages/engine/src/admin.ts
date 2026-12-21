@@ -1,7 +1,8 @@
-// What a company's admins read, with their own sign-in from the company's IdP: the "what they saw" audit
-// log, its verification, and the payload a person was shown. Reading the log is scoped to the admin's
-// own tenant unless they hold the all-tenants permission. Opening what a person saw is itself written
-// to that tenant's log, because it shows customer data to someone new.
+// What admins read, with their own sign-in from the company's IdP. A customer's admin (cordon:audit.read)
+// reads their own company's "what they saw" log, verifies it and opens the payload a person was shown,
+// usually from inside the vendor's app. The vendor's own staff run Cordon as a backoffice: with
+// cordon:usage.read.all they see each customer's counts and health, never the log's entries or payloads.
+// Opening what a person saw is itself written to that tenant's log, because it shows data to someone new.
 import type { AuthAdapter, Principal } from '@facet/adapters';
 import { isDelegate, type Manifest } from '@facet/manifest';
 import { AuthError } from '@facet/adapters';
@@ -13,13 +14,15 @@ import { SIGNING_ALG, type SigningKeys } from './keys';
 
 export const PERMISSION_AUDIT_READ = 'cordon:audit.read';
 export const PERMISSION_AUDIT_READ_ALL = 'cordon:audit.read.all';
+/** Counts per customer (screens, actions, stops, people) and the stack's health, with no entries or payloads. */
+export const PERMISSION_USAGE_READ_ALL = 'cordon:usage.read.all';
 
 export interface AdminIdentity {
   readonly userId: string;
   readonly tenantId: string;
   readonly roles: readonly string[];
-  readonly can: { readonly propose: boolean; readonly approve: boolean; readonly readAudit: boolean; readonly readAllTenants: boolean };
-  /** The tenants this admin may read: their own, or every known one plus the manifest log. */
+  readonly can: { readonly propose: boolean; readonly approve: boolean; readonly readAudit: boolean; readonly readAllTenants: boolean; readonly readUsage: boolean };
+  /** The tenants this admin may read: their own, or every known one (plus the manifest log with cordon:audit.read.all). */
   readonly tenants: readonly string[];
 }
 
@@ -170,17 +173,26 @@ export function createAdminReads(d: AdminReadsDeps): AdminReads {
     return { ok: false, status: 403, reason: tenant === p.tenantId ? `You need ${PERMISSION_AUDIT_READ}.` : `Reading another tenant's log needs ${PERMISSION_AUDIT_READ_ALL}.` };
   };
 
+  /** Which tenant's counts this admin may read: what the log scope allows, or any tenant with cordon:usage.read.all. */
+  const usageScope = async (token: string, wanted: string | undefined): Promise<GovernanceResult<{ p: Principal; tenant: string }>> => {
+    const p = await principal(token);
+    if (p === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
+    const tenant = wanted ?? p.tenantId;
+    if (TENANT.test(tenant) && (await allows(p, PERMISSION_USAGE_READ_ALL))) return { ok: true, value: { p, tenant } };
+    return scope(token, wanted);
+  };
+
   /** Any of the admin permissions: enough to see the stack's health and the rules in force. */
   const anyAdmin = async (token: string): Promise<GovernanceResult<Principal>> => {
     const p = await principal(token);
     if (p === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
-    const rights = await Promise.all([PERMISSION_PROPOSE, PERMISSION_APPROVE, PERMISSION_AUDIT_READ, PERMISSION_AUDIT_READ_ALL].map((perm) => allows(p, perm)));
+    const rights = await Promise.all([PERMISSION_PROPOSE, PERMISSION_APPROVE, PERMISSION_AUDIT_READ, PERMISSION_AUDIT_READ_ALL, PERMISSION_USAGE_READ_ALL].map((perm) => allows(p, perm)));
     return rights.some(Boolean) ? { ok: true, value: p } : { ok: false, status: 403, reason: 'This account has no Cordon admin permissions.' };
   };
 
   return {
     async overview(token, q = {}) {
-      const s = await scope(token, q.tenant);
+      const s = await usageScope(token, q.tenant);
       if (!s.ok) return s;
       const all = await d.store.listAudit(s.value.tenant);
       const people = new Set<string>();
@@ -273,12 +285,17 @@ export function createAdminReads(d: AdminReadsDeps): AdminReads {
     async me(token) {
       const p = await principal(token);
       if (p === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
-      const [propose, approve, readAudit, readAllTenants] = await Promise.all([PERMISSION_PROPOSE, PERMISSION_APPROVE, PERMISSION_AUDIT_READ, PERMISSION_AUDIT_READ_ALL].map((perm) => allows(p, perm)));
-      if (!(propose === true || approve === true || readAudit === true || readAllTenants === true)) return { ok: false, status: 403, reason: 'This account has no Cordon admin permissions.' };
-      const known = readAllTenants === true ? [...new Set([...((await d.tenants?.()) ?? []), p.tenantId, GOVERNANCE_CHAIN])] : readAudit === true ? [p.tenantId] : [];
+      const [propose, approve, readAudit, readAllTenants, usageAll] = await Promise.all([PERMISSION_PROPOSE, PERMISSION_APPROVE, PERMISSION_AUDIT_READ, PERMISSION_AUDIT_READ_ALL, PERMISSION_USAGE_READ_ALL].map((perm) => allows(p, perm)));
+      if (!(propose === true || approve === true || readAudit === true || readAllTenants === true || usageAll === true)) return { ok: false, status: 403, reason: 'This account has no Cordon admin permissions.' };
+      const every = async () => [...new Set([...((await d.tenants?.()) ?? []), p.tenantId])];
+      const known = readAllTenants === true ? [...new Set([...(await every()), GOVERNANCE_CHAIN])] : usageAll === true ? await every() : readAudit === true ? [p.tenantId] : [];
+      const canRead = readAudit === true || readAllTenants === true;
       return {
         ok: true,
-        value: { userId: p.userId, tenantId: p.tenantId, roles: [...p.roles], can: { propose: propose === true, approve: approve === true, readAudit: readAudit === true || readAllTenants === true, readAllTenants: readAllTenants === true }, tenants: known },
+        value: {
+          userId: p.userId, tenantId: p.tenantId, roles: [...p.roles], tenants: known,
+          can: { propose: propose === true, approve: approve === true, readAudit: canRead, readAllTenants: readAllTenants === true, readUsage: canRead || usageAll === true },
+        },
       };
     },
 

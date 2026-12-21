@@ -1,20 +1,19 @@
-// The Cordon console a company runs during a pilot (and after it): its admins sign in with the company's
-// IdP and see, for their own tenant (or every tenant, with the all-tenants permission), how the pilot is
-// going, what waits for approval, the "what they saw" log, who sees what by role, the rules and their
-// history, whether every integration answers, and a report to hand to the people who decide. Everything goes
-// through the proxy's /v1/admin routes with the admin's own token; nothing here is demo-only.
+// The Cordon console: the vendor's backoffice for the smart UI components it ships to its customers. Its
+// staff sign in with the vendor's IdP and see, per customer, how much is used and what was stopped (counts
+// only), who sees what by role, the rules and their history, whether every integration answers, and a
+// report for the people who decide. Customer data stays with the customer: approvals and the "what they
+// saw" log live in the vendor's own app, for the customer's own admin (<CordonApprovals>, <CordonActivity>).
+// Everything goes through the proxy's /v1/admin routes with the admin's own token.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, Inbox, LayoutDashboard, LogOut, Plug, Printer,
-  RefreshCw, ScrollText, ShieldAlert, ShieldCheck, Users, XCircle,
+  CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, LayoutDashboard, LogOut, Plug, Printer,
+  RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle,
 } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark,
   Tabs, TabsList, TabsTrigger, cn,
 } from '@facet/ui';
-import { adminApi, api, type AdminMe, type Approval, type AuditEntry, type AuditPage, type Governance, type Health, type OpenedSnapshot, type PilotOverview, type PolicyView } from './api';
-import { outcomeLabel, outcomeVariant } from './outcomes';
-import { Replay } from './Replay';
+import { adminApi, api, type AdminMe, type Governance, type Health, type PilotOverview, type PolicyView } from './api';
 
 const MANIFEST_LOG = '_cordon';
 const tenantName = (t: string) => (t === MANIFEST_LOG ? 'Rule changes' : t);
@@ -23,16 +22,14 @@ const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso)
 /** The p95 Cordon may add to a screen for the pilot to pass. */
 const LATENCY_TARGET_MS = 50;
 
-type PageId = 'setup' | 'overview' | 'approvals' | 'activity' | 'access' | 'rules' | 'integrations' | 'report';
+type PageId = 'setup' | 'overview' | 'access' | 'rules' | 'integrations' | 'report';
 const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readAudit },
-  { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readAudit },
-  { id: 'approvals', label: 'Approvals', icon: Inbox, allowed: () => true },
-  { id: 'activity', label: 'Activity log', icon: ScrollText, allowed: (me) => me.can.readAudit },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readUsage },
+  { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readUsage },
   { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
   { id: 'rules', label: 'Rules', icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
   { id: 'integrations', label: 'Integrations', icon: Plug, allowed: () => true },
-  { id: 'report', label: 'Pilot report', icon: FileText, allowed: (me) => me.can.readAudit },
+  { id: 'report', label: 'Pilot report', icon: FileText, allowed: (me) => me.can.readUsage },
 ];
 
 export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }: {
@@ -81,17 +78,6 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
     <div className="grid min-w-0 content-start gap-5" data-testid="admin-console">
       {page === 'overview' && <OverviewPage me={me} tenant={tenant} token={token} onGo={setPage} />}
       {page === 'setup' && <SetupPage me={me} tenant={tenant} token={token} onGo={setPage} />}
-      {page === 'approvals' && <ApprovalsPage token={token} />}
-      {page === 'activity' && (
-        <>
-          <PageHeader
-            title="Activity log"
-            description="Every screen, action, approval and rule change, newest first. Opening what a person saw, and exporting the log, are recorded in the same log."
-            action={<ExportLog tenant={tenant} token={token} />}
-          />
-          <AuditLog key={tenant} tenant={tenant} token={token} />
-        </>
-      )}
       {page === 'access' && <AccessPage token={token} />}
       {page === 'rules' && (
         <>
@@ -145,35 +131,6 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
         </div>
       </aside>
       <main className="mx-auto w-full max-w-[1200px] px-5 py-6 md:px-8">{body}</main>
-    </div>
-  );
-}
-
-/** Downloads the tenant's whole log for its records or SIEM; the NDJSON file ends with the chain head signed by Cordon. */
-function ExportLog({ tenant, token }: { tenant: string; token: () => Promise<string> }) {
-  const [busy, setBusy] = useState<'ndjson' | 'csv' | undefined>();
-  const [note, setNote] = useState<string | undefined>();
-  const run = async (format: 'ndjson' | 'csv') => {
-    setBusy(format);
-    setNote(undefined);
-    const r = await adminApi.exportAudit(await token(), tenant, format);
-    setBusy(undefined);
-    if (!r.ok) return setNote(r.error);
-    const url = URL.createObjectURL(r.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = r.name;
-    a.click();
-    URL.revokeObjectURL(url);
-    setNote(`Exported ${String(r.count)} entries. Chain head ${r.head.slice(0, 12)}…`);
-  };
-  return (
-    <div className="grid justify-items-end gap-1">
-      <div className="flex gap-2">
-        <Button size="sm" variant="outline" disabled={busy !== undefined} onClick={() => void run('ndjson')} data-testid="export-ndjson"><Download /> Export JSON</Button>
-        <Button size="sm" variant="outline" disabled={busy !== undefined} onClick={() => void run('csv')} data-testid="export-csv"><Download /> Export CSV</Button>
-      </div>
-      {note !== undefined && <p className="text-muted-foreground text-xs" data-testid="export-note">{note}</p>}
     </div>
   );
 }
@@ -300,7 +257,7 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
                     {v.topBlocks.map((b) => <li key={b.rule} className="flex items-center justify-between gap-3 py-2"><code className="truncate">{b.rule}</code><span className="tabular-nums">{b.count}</span></li>)}
                   </ul>
                 )}
-              <Button variant="link" className="mt-2 h-auto p-0" onClick={() => onGo('activity')}>Open the activity log</Button>
+              <p className="text-muted-foreground mt-2 text-xs">Counts only. Each entry, and what a person saw, is the customer's own: their admin reads it in your app.</p>
             </CardContent>
           </Card>
           <Card>
@@ -391,52 +348,6 @@ function SetupPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; t
 }
 
 const surfaceName = (s: string) => ({ mcp: 'Claude and other MCP hosts', embed: "The company's own app (SDK)", console: 'Cordon console', admin: 'Admin console', api: 'API' } as Record<string, string>)[s] ?? s;
-
-function ApprovalsPage({ token }: { token: () => Promise<string> }) {
-  const [list, setList] = useState<Approval[]>();
-  const [message, setMessage] = useState<{ ok: boolean; text: string }>();
-  const load = useCallback(async () => setList((await api.approvals(await token())).approvals ?? []), [token]);
-  useEffect(() => { void load(); }, [load]);
-  const decide = async (id: string, verdict: 'approve' | 'reject') => {
-    const r = await api.decide(await token(), id, verdict);
-    setMessage({ ok: r.outcome === 'executed', text: r.reason });
-    await load();
-  };
-  const pending = (list ?? []).filter((a) => a.status === 'pending');
-  const done = (list ?? []).filter((a) => a.status !== 'pending');
-  return (
-    <>
-      <PageHeader title="Approvals" description="Actions over a limit wait here for someone with the right role. Nobody can approve a request they made." />
-      {message !== undefined && <p className={message.ok ? 'text-allow text-sm' : 'text-deny text-sm'} data-testid="pov-approval-result">{message.text}</p>}
-      <Card>
-        <CardHeader><CardTitle>Waiting</CardTitle></CardHeader>
-        <CardContent className="grid gap-2">
-          {list === undefined && <p className="text-muted-foreground text-sm">Loading…</p>}
-          {list !== undefined && pending.length === 0 && <p className="text-muted-foreground text-sm">Nothing is waiting for you.</p>}
-          {pending.map((a) => (
-            <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm" data-testid="pov-approval">
-              <div className="min-w-0">
-                <div className="font-medium">{a.label} ${String(a.input.amount)} on {a.recordId}</div>
-                <div className="text-muted-foreground text-xs">Asked by {a.requestedBy.userId}. {a.reason}</div>
-              </div>
-              {a.canDecide
-                ? <div className="flex gap-2"><Button size="sm" onClick={() => void decide(a.id, 'approve')} data-testid="pov-approve">Approve</Button><Button size="sm" variant="outline" onClick={() => void decide(a.id, 'reject')}>Reject</Button></div>
-                : <Badge variant="approval">needs another approver</Badge>}
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-      {done.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle>Decided</CardTitle></CardHeader>
-          <CardContent className="grid gap-1 text-sm">
-            {done.map((a) => <div key={a.id} className="flex items-center justify-between gap-3"><span className="truncate">{a.label} ${String(a.input.amount)} on {a.recordId}, asked by {a.requestedBy.userId}</span><Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge></div>)}
-          </CardContent>
-        </Card>
-      )}
-    </>
-  );
-}
 
 const roleName = (r: string) => r.split('_').map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 const decisionWords: Record<string, string> = { allow: 'runs', approval: 'needs approval', block: 'is blocked', backend: 'the backend decides' };
@@ -589,87 +500,6 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
         )}
       </article>
     </>
-  );
-}
-
-function AuditLog({ tenant, token }: { tenant: string; token: () => Promise<string> }) {
-  const [page, setPage] = useState<AuditPage>();
-  const [older, setOlder] = useState<AuditEntry[]>([]);
-  const [error, setError] = useState<string>();
-  const [opened, setOpened] = useState<OpenedSnapshot>();
-
-  const load = useCallback(async () => {
-    const r = await adminApi.audit(await token(), tenant);
-    setOlder([]);
-    if (r.ok) { setPage(r.value); setError(undefined); } else setError(r.error);
-  }, [token, tenant]);
-  useEffect(() => { void load(); }, [load]);
-
-  const more = async () => {
-    const before = older.at(-1)?.seq ?? page?.nextBefore;
-    if (before === undefined) return;
-    const r = await adminApi.audit(await token(), tenant, before);
-    if (r.ok) setOlder((o) => [...o, ...r.value.entries.filter((e) => e.seq < before)]);
-  };
-  const open = async (e: AuditEntry) => {
-    const r = await adminApi.snapshot(await token(), tenant, e.seq);
-    if (r.ok) { setOpened(r.value); void load(); } else setError(r.error);
-  };
-
-  const entries = [...(page?.entries ?? []), ...older];
-  const lastSeq = entries.at(-1)?.seq ?? 0;
-  const v = page?.verify;
-  return (
-    <Card className="min-w-0">
-      <CardContent className="grid gap-3 pt-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => void load()} data-testid="admin-refresh"><RefreshCw /> Refresh</Button>
-          {v !== undefined && (v.ok
-            ? <Badge variant="allow" data-testid="admin-chain"><ShieldCheck /> chain verified · {v.count} entries</Badge>
-            : <Badge variant="deny" data-testid="admin-chain"><ShieldAlert /> chain broken at #{v.brokenAt}</Badge>)}
-        </div>
-        {error !== undefined && <p className="text-deny text-sm" data-testid="admin-audit-error">{error}</p>}
-        {entries.length === 0 && error === undefined && <p className="text-muted-foreground text-sm">Nothing recorded yet.</p>}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs" data-testid="admin-audit">
-            <thead className="text-muted-foreground text-left">
-              <tr><th className="p-2">#</th><th className="p-2">When</th><th className="p-2">Who</th><th className="p-2">What</th><th className="p-2">Outcome</th><th className="p-2">Rule</th><th className="p-2" /></tr>
-            </thead>
-            <tbody>
-              {entries.map((e) => (
-                <tr key={e.seq} className="border-t align-top" data-testid={`admin-entry-${String(e.seq)}`}>
-                  <td className="p-2 font-mono">{e.seq}</td>
-                  <td className="p-2 whitespace-nowrap">{at(e.at)}</td>
-                  <td className="p-2">{e.actor.userId}<div className="text-muted-foreground">{e.actor.roles.join(', ')} · {e.surface}</div></td>
-                  <td className="p-2">{e.kind}{e.widget === '' ? '' : ` · ${e.widget}`}{e.action === undefined ? '' : ` · ${e.action}`}</td>
-                  <td className="p-2"><Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge></td>
-                  <td className="p-2"><code className="break-all">{e.rule}</code>{e.reason !== undefined && <div className="text-muted-foreground">{e.reason}</div>}</td>
-                  <td className="p-2">
-                    {e.snapshot !== undefined && e.kind === 'render' && (
-                      <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => void open(e)} data-testid={`admin-open-${String(e.seq)}`}>What they saw</Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {page?.nextBefore !== undefined && lastSeq > 1 && <Button size="sm" variant="outline" className="justify-self-start" onClick={() => void more()}>Show older entries</Button>}
-      </CardContent>
-      <Dialog open={opened !== undefined} onOpenChange={(o) => { if (!o) setOpened(undefined); }}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>What {opened?.entry.actor.userId} saw · #{opened?.entry.seq}</DialogTitle>
-            <DialogDescription>
-              {opened?.purged === true
-                ? 'This payload was deleted under the retention policy. The entry and its hash are still in the log.'
-                : 'The screen exactly as the person saw it, from the payload kept in the log. Its hash matches the entry. This viewing is now in the log.'}
-            </DialogDescription>
-          </DialogHeader>
-          {opened !== undefined && !opened.purged && <Replay body={opened.payload} testId="admin-snapshot" />}
-        </DialogContent>
-      </Dialog>
-    </Card>
   );
 }
 

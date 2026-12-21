@@ -6,7 +6,7 @@ import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 import { createCordonClient } from '@facet/embed';
-import { CordonApprovals, CordonWidget } from '@facet/embed/react';
+import { CordonActivity, CordonApprovals, CordonWidget } from '@facet/embed/react';
 import { Button, Switch } from '@facet/ui';
 import './app.css';
 
@@ -51,9 +51,13 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
   const ws = Object.hasOwn(WORKSPACES, tid) ? WORKSPACES[tid] : undefined;
   const customers = ws?.customers ?? [];
   const [customer, setCustomer] = useState<string | undefined>(customers[0]?.id);
+  const [view, setView] = useState<'customer' | 'activity'>('customer');
   const c = customers.find((x) => x.id === customer) ?? customers[0];
   const token = user.access_token;
   const cordon = useMemo(() => createCordonClient({ url: cfg.cordonUrl, getToken: async () => token, surface: 'acme-desk' }), [cfg.cordonUrl, token]);
+  // Whoever may read the company's own log (a finance manager, as Acme grants it) gets an Activity page.
+  const [canReadLog, setCanReadLog] = useState(false);
+  useEffect(() => { void cordon.activity?.({ limit: 1 }).then((r) => setCanReadLog(r.ok)).catch(() => setCanReadLog(false)); }, [cordon]);
   const roles = (user.profile.roles as string[] | undefined) ?? [];
   // Cordon's console is Acme's own tool. Customers' people approve and act here, in Acme Billing.
   const isAdmin = roles.includes('cordon_admin');
@@ -71,13 +75,19 @@ function Desk({ cfg, user, um }: { cfg: Config; user: User; um: UserManager }) {
         <nav aria-label="Customers" className="grid content-start gap-1">
           <p className="text-muted-foreground px-2 pb-1 text-xs font-medium">Customers</p>
           {customers.map((x) => (
-            <button key={x.id} onClick={() => setCustomer(x.id)} aria-current={x.id === customer} className="rounded-md px-2 py-2 text-left text-sm aria-[current=true]:bg-white aria-[current=true]:shadow-sm">
+            <button key={x.id} onClick={() => { setCustomer(x.id); setView('customer'); }} aria-current={view === 'customer' && x.id === customer} className="rounded-md px-2 py-2 text-left text-sm aria-[current=true]:bg-white aria-[current=true]:shadow-sm">
               <span className="block font-medium">{x.name}</span><span className="text-muted-foreground text-xs">{x.id}</span>
             </button>
           ))}
+          {canReadLog && ws !== undefined && (<>
+            <p className="text-muted-foreground px-2 pt-4 pb-1 text-xs font-medium">{ws.company}</p>
+            <button onClick={() => setView('activity')} aria-current={view === 'activity'} data-testid="acme-nav-activity" className="rounded-md px-2 py-2 text-left text-sm aria-[current=true]:bg-white aria-[current=true]:shadow-sm">
+              <span className="block font-medium">Activity</span><span className="text-muted-foreground text-xs">Who saw and did what</span>
+            </button>
+          </>)}
         </nav>
         <main className="grid content-start gap-6">
-          {c === undefined ? <AcmeSettings token={token} /> : (<>
+          {c === undefined ? <AcmeSettings token={token} /> : view === 'activity' && ws !== undefined ? <CordonActivity client={cordon} title={`Activity at ${ws.company}`} /> : (<>
           <CordonApprovals client={cordon} me={typeof user.profile.email === 'string' ? user.profile.email : undefined} />
           <section className="grid gap-1 rounded-xl border bg-white p-5">
             <h1 className="text-2xl font-semibold">{c.name}</h1>

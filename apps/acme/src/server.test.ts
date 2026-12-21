@@ -53,7 +53,10 @@ describe("Acme's answers to Cordon", () => {
   it('grants by role, only for Acme Billing customers and Acme\'s own Cordon admins', () => {
     expect(decide({ subject: { roles: ['support'] }, tenantId: 'northwind', action: 'refunds:create' }).allow).toBe(true);
     expect(decide({ subject: { roles: ['viewer'] }, tenantId: 'globex', action: 'refunds:create' })).toMatchObject({ allow: false, ruleCode: 'acme.no-grant' });
-    expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'acme', action: 'cordon:audit.read.all' }).allow).toBe(true);
+    expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'acme', action: 'cordon:usage.read.all' }).allow).toBe(true);
+    // Acme runs Cordon as a backoffice: its staff see counts per customer, never a customer's log.
+    expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'acme', action: 'cordon:audit.read.all' }).allow).toBe(false);
+    expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'acme', action: 'cordon:audit.read' }).allow).toBe(false);
     expect(decide({ subject: { roles: ['support'] }, tenantId: 'acme', action: 'refunds:create' })).toMatchObject({ allow: false, ruleCode: 'acme.staff' });
     expect(decide({ subject: { roles: ['cordon_admin'] }, tenantId: 'other', action: 'cordon:audit.read' }).allow).toBe(false);
     expect(decide(null).allow).toBe(false);

@@ -180,12 +180,26 @@ describe('admin console reads', () => {
   const get = async (userId: string, url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${await token(userId)}` } });
 
   it('tells the console who signed in and what they may do', async () => {
-    expect((await get('fiona@northwind', '/v1/admin/me')).json()).toMatchObject({ tenantId: 'northwind', can: { readAudit: true, readAllTenants: false, propose: false }, tenants: ['northwind'] });
-    const ada = (await get('ada@acme', '/v1/admin/me')).json() as { can: { readAllTenants: boolean; propose: boolean }; tenants: string[] };
-    expect(ada.can).toMatchObject({ readAllTenants: true, propose: true });
-    expect(ada.tenants).toEqual(expect.arrayContaining(['northwind', 'globex', '_cordon']));
+    expect((await get('fiona@northwind', '/v1/admin/me')).json()).toMatchObject({ tenantId: 'northwind', can: { readAudit: true, readAllTenants: false, readUsage: true, propose: false }, tenants: ['northwind'] });
+    const ada = (await get('ada@acme', '/v1/admin/me')).json() as { can: Record<string, boolean>; tenants: string[] };
+    expect(ada.can).toMatchObject({ readAudit: false, readAllTenants: false, readUsage: true, propose: true });
+    expect(ada.tenants).toEqual(expect.arrayContaining(['northwind', 'globex']));
+    expect(ada.tenants).not.toContain('_cordon');
     expect((await get('vera@northwind', '/v1/admin/me')).statusCode).toBe(403);
     expect((await app.inject({ method: 'GET', url: '/v1/admin/me' })).statusCode).toBe(401);
+  });
+
+  it('shows the vendor\'s staff each customer\'s counts, never its entries, payloads or export', async () => {
+    const o = await get('ada@acme', '/v1/admin/overview?tenant=northwind');
+    expect(o.statusCode).toBe(200);
+    expect(o.json()).toMatchObject({ tenant: 'northwind', totals: expect.any(Object) as unknown });
+    expect((await get('ada@acme', '/v1/admin/health')).statusCode).toBe(200);
+    expect((await get('ada@acme', '/v1/admin/audit?tenant=northwind')).statusCode).toBe(403);
+    expect((await get('ada@acme', '/v1/admin/audit/1/snapshot?tenant=northwind')).statusCode).toBe(403);
+    expect((await get('ada@acme', '/v1/admin/audit/export?tenant=northwind&format=csv')).statusCode).toBe(403);
+    // The customer's own finance manager reads it, for their company only.
+    expect((await get('fiona@northwind', '/v1/admin/audit')).statusCode).toBe(200);
+    expect((await get('fiona@northwind', '/v1/admin/audit?tenant=globex')).statusCode).toBe(403);
   });
 
   it('exports a tenant\'s whole log as NDJSON ending in a signed chain head, or CSV, and logs the export', async () => {
@@ -218,8 +232,8 @@ describe('admin console reads', () => {
     expect(older.entries[0]!.seq).toBeLessThan(page.nextBefore!);
     expect((await get('fiona@northwind', '/v1/admin/audit?tenant=globex')).statusCode).toBe(403);
     expect((await get('sam@northwind', '/v1/admin/audit')).statusCode).toBe(403);
-    expect((await get('ada@acme', '/v1/admin/audit?tenant=globex')).statusCode).toBe(200);
-    expect((await get('ada@acme', '/v1/admin/audit?tenant=bad%20tenant')).statusCode).toBe(400);
+    expect((await get('ada@acme', '/v1/admin/audit?tenant=globex')).statusCode).toBe(403);
+    expect((await get('fiona@northwind', '/v1/admin/audit?tenant=bad%20tenant')).statusCode).toBe(400);
   });
 
   it('shows what a person saw, and writes that it was opened', async () => {

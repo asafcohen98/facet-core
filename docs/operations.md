@@ -125,13 +125,17 @@ Who can do what comes from your roles, through the policy provider:
 
 | Permission | Lets an admin |
 |---|---|
-| `cordon:audit.read` | read their own tenant's log, verify it, and open what a person saw |
-| `cordon:audit.read.all` | do the same for every tenant and read the log of manifest changes |
+| `cordon:audit.read` | read their own tenant's log, verify it, and open what a person saw (a customer's own admin) |
+| `cordon:audit.read.all` | do the same for every tenant and read the log of manifest changes (keep it for an auditor, if anyone) |
+| `cordon:usage.read.all` | see every tenant's counts and the stack's health, with no entries or payloads (the vendor's own staff) |
 | `cordon:manifest.propose` | propose a manifest change |
 | `cordon:manifest.approve` | approve or reject someone else's change, and restore an earlier version |
 
-Opening what a person saw is written to that tenant's log with the admin's name, so viewing customer
-data is itself audited.
+The console is the vendor's backoffice: it shows counts, rules, integrations and the report, never a
+customer's log entries or what a person saw. Those belong to the customer, so their own admin reads them in
+the vendor's app with `<CordonActivity>` from `@facet/embed/react`, and approves requests there with
+`<CordonApprovals>`. Opening what a person saw is written to that tenant's log with the reader's name, so
+viewing it is itself audited.
 
 ## Calls to the company's backend
 

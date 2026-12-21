@@ -4,8 +4,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { UiPayload } from '@facet/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CordonApproval, CordonClient } from './client';
-import { CordonApprovals, CordonWidget } from './react';
+import type { CordonActivityEntry, CordonApproval, CordonClient } from './client';
+import { CordonActivity, CordonApprovals, CordonWidget } from './react';
 
 afterEach(cleanup);
 
@@ -94,5 +94,41 @@ describe('<CordonApprovals>', () => {
     render(<CordonApprovals client={client([approval({ canDecide: false })])} me="sam@northwind.example" />);
     expect(await screen.findByText(/Waiting for a finance manager to approve/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+});
+
+describe('<CordonActivity>', () => {
+  const entries: CordonActivityEntry[] = [
+    { seq: 2, at: '2026-12-21T20:05:00Z', actor: { userId: 'sam@northwind.example', roles: ['support'], agent: 'Claude' }, kind: 'action', widget: 'invoices', action: 'refund', recordId: 'inv_o_1001', outcome: 'pending_approval', rule: 'manifest:invoices.refund#big', reason: 'Refunds over $500 need a finance manager.', surface: 'mcp' },
+    { seq: 1, at: '2026-12-21T20:04:00Z', actor: { userId: 'sam@northwind.example', roles: ['support'], agent: 'Claude' }, kind: 'render', widget: 'invoices', outcome: 'rendered', rule: 'manifest:invoices', surface: 'mcp', snapshot: 'abc' },
+  ];
+  const withLog = (status = 200): CordonClient => ({
+    render: vi.fn(), act: vi.fn(), watch: vi.fn(() => () => undefined),
+    activity: vi.fn(async () => (status === 200
+      ? { ok: true as const, page: { tenant: 'northwind', entries, total: 2, verify: { ok: true, count: 2 } } }
+      : { ok: false as const, status, reason: 'You need cordon:audit.read.' })),
+    seen: vi.fn(async () => ({ ok: true as const, entry: entries[1]!, payload: view(1240, true), purged: false })),
+  });
+
+  it('lists the company\'s log, says when an AI assistant acted, and opens a screen as the person saw it', async () => {
+    const client = withLog();
+    render(<CordonActivity client={client} title="Activity at Northwind" />);
+    expect(await screen.findByText('Activity at Northwind')).toBeTruthy();
+    expect(screen.getAllByTestId('cordon-activity-entry')).toHaveLength(2);
+    expect(screen.getAllByText('sam@northwind.example, through Claude')).toHaveLength(2);
+    expect(screen.getByText('waiting for approval')).toBeTruthy();
+    expect(screen.getByTestId('cordon-activity-chain').textContent).toContain('verified');
+    fireEvent.click(screen.getByTestId('cordon-activity-open'));
+    const shown = await screen.findByTestId('cordon-activity-screen');
+    expect(client.seen).toHaveBeenCalledWith(1);
+    expect(shown.textContent).toContain('NW-1001');
+    expect((screen.getByRole('button', { name: 'Refund' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows nothing to someone who may not read the log', async () => {
+    const client = withLog(403);
+    const { container } = render(<CordonActivity client={client} />);
+    await waitFor(() => expect(client.activity).toHaveBeenCalled());
+    await waitFor(() => expect(container.innerHTML).toBe(''));
   });
 });

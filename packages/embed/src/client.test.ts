@@ -10,12 +10,12 @@ import { createCordonClient } from './index';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo } = await createDemoStack({
+const { engine, demo, adminReads } = await createDemoStack({
   manifestText,
   backend: createMockBilling(),
   flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
 });
-const app = await buildProxy({ engine, demo });
+const app = await buildProxy({ engine, demo, adminReads });
 let url: string;
 beforeAll(async () => {
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -41,6 +41,20 @@ describe('embed client', () => {
     const v = await vera.render('invoices', { customer: 'LUMEN-114' });
     if (!v.ok || v.payload.kind === 'unavailable') throw new Error('expected a view');
     expect(v.payload.rows.every((x) => x.actions.length === 0)).toBe(true);
+  });
+
+  it('reads the company\'s own log for its finance manager, and opens what a person saw', async () => {
+    const sam = createCordonClient({ url, getToken: () => tokenFor('sam@northwind'), surface: 'acme-desk' });
+    await sam.render('invoices', { customer: 'LUMEN-114' });
+    const fiona = createCordonClient({ url, getToken: () => tokenFor('fiona@northwind'), surface: 'acme-desk' });
+    const log = await fiona.activity?.({ limit: 5 });
+    if (log?.ok !== true) throw new Error(`expected the log: ${JSON.stringify(log)}`);
+    expect(log.page).toMatchObject({ tenant: 'northwind', verify: { ok: true } });
+    const shown = log.page.entries.find((e) => e.kind === 'render' && e.snapshot !== undefined)!;
+    expect(await fiona.seen?.(shown.seq)).toMatchObject({ ok: true, purged: false, payload: { widget: 'invoices' } });
+    expect(await sam.activity?.()).toMatchObject({ ok: false, status: 403 });
+    const ada = createCordonClient({ url, getToken: () => tokenFor('ada@acme') });
+    expect(await ada.seen?.(shown.seq)).toMatchObject({ ok: false, status: 403 });
   });
 
   it('says why when the token is refused, and refuses a bad surface name', async () => {

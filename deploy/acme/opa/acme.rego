@@ -11,7 +11,7 @@ grants := {
 	"support": {"invoices:read", "refunds:create", "credits:read", "credits:issue"},
 	"finance_manager": {"invoices:read", "refunds:create", "credits:read", "credits:issue", "cordon:audit.read"},
 	# Acme's platform team runs Cordon: they change the rules (one proposes, another approves) and read every log.
-	"cordon_admin": {"cordon:manifest.propose", "cordon:manifest.approve", "cordon:audit.read", "cordon:audit.read.all"},
+	"cordon_admin": {"cordon:manifest.propose", "cordon:manifest.approve", "cordon:usage.read.all"},
 }
 
 default allow := false

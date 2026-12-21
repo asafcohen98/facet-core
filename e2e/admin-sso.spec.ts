@@ -1,7 +1,8 @@
-// The admin console as a company deploys it: admins sign in with the company's IdP (a test OIDC provider
-// here), and Cordon takes their role from the token. A finance manager reads her own tenant's log and
-// opens what a person saw, which is logged; a support agent gets no admin access; a platform admin
-// reads every tenant and reviews manifest changes.
+// The admin console as a vendor deploys it: admins sign in with the IdP (a test OIDC provider here), and
+// Cordon takes their role from the token. The console is a backoffice with counts, not customer data:
+// a customer's finance manager sees her own company's numbers but no log or approvals here (she has
+// those in the vendor's app); a support agent gets no admin access; the vendor's platform admin sees
+// every customer's counts and reviews manifest changes, never a customer's log.
 import { createHash, randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -29,7 +30,7 @@ const signInAs = async (page: Page, name: string) => {
   await expect(page).toHaveURL(/127\.0\.0\.1:5181\/$/);
 };
 
-test('a finance manager signs in with the company IdP, reads her tenant\'s log and opens what a person saw', async ({ page }) => {
+test('a finance manager signs in with the company IdP and sees her company\'s numbers, with no log or approvals in the console', async ({ page }) => {
   // Sam (support) uses an agent at Northwind: one render through the proxy.
   const sam = await tokenFor('sam@northwind');
   // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
@@ -41,19 +42,11 @@ test('a finance manager signs in with the company IdP, reads her tenant\'s log a
   // The pilot overview opens first, with its success criteria checked against the log.
   await expect(page.getByTestId('pov-overview')).toContainText('Pilot at northwind');
   await expect(page.getByTestId('pov-criteria')).toContainText('Every screen and action is in a log that verifies');
-  await page.getByTestId('pov-nav-activity').click();
-  await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
+  await expect(page.getByTestId('pov-chain')).toContainText('log verified');
   await expect(page.getByTestId('admin-tenant')).toHaveCount(0);
-  const row = page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@northwind' }).filter({ hasText: 'render' }).first();
-  await expect(row).toBeVisible();
-  await row.getByRole('button', { name: 'What they saw' }).click();
-  await expect(page.getByTestId('admin-snapshot-screen')).toBeVisible();
-  await page.getByTestId('admin-snapshot-raw').click();
-  await expect(page.getByTestId('admin-snapshot')).toContainText('"widget": "invoices"');
-  await page.keyboard.press('Escape');
-  // Opening it was written to the same log, under her name.
-  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'viewed by admin' }).first()).toContainText('fiona@northwind');
-  await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
+  // The log's entries and the approvals are hers to read in the vendor's app, not here.
+  await expect(page.getByTestId('pov-nav-activity')).toHaveCount(0);
+  await expect(page.getByTestId('pov-nav-approvals')).toHaveCount(0);
   // No rights to change the rules, but she can read who sees what, check the integrations and get the report.
   await expect(page.getByTestId('pov-nav-rules')).toHaveCount(0);
   await page.getByTestId('pov-nav-access').click();
@@ -67,7 +60,7 @@ test('a finance manager signs in with the company IdP, reads her tenant\'s log a
   await expect(page.getByTestId('sso-sign-in')).toBeVisible();
 });
 
-test('a support agent has no admin access, and a platform admin sees every tenant and the manifest', async ({ page }) => {
+test('a support agent has no admin access, and a platform admin sees every customer\'s counts and the manifest', async ({ page }) => {
   await signInAs(page, 'Sam Reyes');
   await expect(page.getByTestId('admin-error')).toContainText('no Cordon admin permissions');
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -75,8 +68,12 @@ test('a support agent has no admin access, and a platform admin sees every tenan
   await signInAs(page, 'Ada Brooks');
   await expect(page.getByTestId('admin-who')).toContainText('Ada Brooks');
   await page.getByTestId('admin-tenant').selectOption('globex');
-  await page.getByTestId('pov-nav-activity').click();
-  await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
+  await expect(page.getByTestId('pov-overview')).toContainText('Pilot at globex');
+  await expect(page.getByTestId('pov-nav-activity')).toHaveCount(0);
+  // Counts only: the customer's log itself is refused to the vendor's staff.
+  const ada = await tokenFor('ada@acme');
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
+  expect((await fetch(`${PROXY}/v1/admin/audit?tenant=globex`, { headers: { authorization: `Bearer ${ada}` } })).status).toBe(403);
   await page.getByTestId('pov-nav-rules').click();
   await expect(page.getByTestId('admin-manifest-text')).toHaveValue(/widgets:/);
   await expect(page.getByTestId('admin-propose')).toBeVisible();

@@ -27,14 +27,15 @@ export const DEMO_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The people who run Cordon at the billing company (the SaaS vendor, not its tenants): both may
- * propose a manifest change and approve someone else's, never their own.
+ * propose a manifest change and approve someone else's, never their own. They see each customer's
+ * counts, not its log: a customer's own finance manager reads that, in the vendor's app.
  */
 export const DEMO_OPERATORS: readonly MockUser[] = [
   { id: 'ada@acme', name: 'Ada (Platform admin)', tenantId: 'acme', roles: ['manifest_admin'] },
   { id: 'lin@acme', name: 'Lin (Security admin)', tenantId: 'acme', roles: ['manifest_admin'] },
 ];
 export const DEMO_OPERATOR_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
-  manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:audit.read.all'],
+  manifest_admin: ['cordon:manifest.propose', 'cordon:manifest.approve', 'cordon:usage.read.all'],
 };
 
 export const DEMO_FLAGS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {

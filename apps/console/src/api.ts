@@ -68,7 +68,7 @@ export interface AdminMe {
   userId: string;
   tenantId: string;
   roles: string[];
-  can: { propose: boolean; approve: boolean; readAudit: boolean; readAllTenants: boolean };
+  can: { propose: boolean; approve: boolean; readAudit: boolean; readAllTenants: boolean; readUsage: boolean };
   tenants: string[];
 }
 export interface AuditPage { tenant: string; entries: AuditEntry[]; total: number; nextBefore?: number; verify: Verify }

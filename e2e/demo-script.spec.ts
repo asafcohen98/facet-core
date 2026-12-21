@@ -240,13 +240,12 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await expect(page.getByRole('cell', { name: '$590.00' })).toBeVisible();
 });
 
-test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
+test('the admin console tab: a finance manager sees her company\'s numbers only, a support agent gets nothing', async ({ page }) => {
   await signIn(page, 'sam@northwind');
   await nav(page, 'admin');
   await expect(page.getByTestId('admin-who')).toContainText('fiona@northwind');
-  await page.getByTestId('pov-nav-activity').click();
-  await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
-  await expect(page.getByTestId('admin-audit').getByRole('row').filter({ hasText: 'sam@northwind' }).first()).toBeVisible();
+  await expect(page.getByTestId('pov-overview')).toContainText('Pilot at northwind');
+  await expect(page.getByTestId('pov-nav-activity')).toHaveCount(0);
   await page.getByTestId('demo-admin').selectOption('ada@acme');
   await expect(page.getByTestId('admin-tenant')).toBeVisible();
   await page.getByTestId('demo-admin').selectOption('sam@northwind');
