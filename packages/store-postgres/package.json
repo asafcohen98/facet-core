@@ -1,0 +1,23 @@
+{
+  "name": "@facet/store-postgres",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Durable Store for the proxy: append-only hash-chained audit log, snapshots, used capabilities, approvals",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@facet/engine": "workspace:*",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@facet/adapters": "workspace:*",
+    "@facet/manifest": "workspace:*",
+    "@types/pg": "8.23.1"
+  }
+}

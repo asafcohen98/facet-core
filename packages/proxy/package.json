@@ -17,12 +17,15 @@
     "@facet/contract": "workspace:*",
     "@facet/engine": "workspace:*",
     "@facet/manifest": "workspace:*",
+    "@facet/store-postgres": "workspace:*",
     "@fastify/cors": "11.4.3",
     "@openfeature/flagd-provider": "0.18.0",
     "@openfeature/server-sdk": "1.23.0",
-    "fastify": "5.12.10"
+    "fastify": "5.12.10",
+    "pg": "8.23.1"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "jose": "6.3.1",
     "tsx": "4.23.16"
   }

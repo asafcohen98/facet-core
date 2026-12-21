@@ -45,4 +45,7 @@ input the backend no longer takes. The Manifest tab shows the same check as you 
 `FACET_AUTH=oidc` connects the proxy to your IdP (Okta, Auth0, Entra ID, Keycloak or any OpenID Connect
 provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come
 from your flagd file or service through OpenFeature, and business operations from your REST API
-(`BILLING_URL`, mapped in `packages/adapters/src/mock/stack.ts` for the demo).
+(`BILLING_URL`, mapped in `packages/adapters/src/mock/stack.ts` for the demo). `FACET_POLICY=opa` asks
+Open Policy Agent for roles and decisions on every call. `FACET_STORE=postgres` with `DATABASE_URL` keeps
+the audit log, approvals and used capabilities in Postgres: the audit table refuses updates and deletes,
+and each tenant's chain is extended under a lock, so several proxies can share one database.

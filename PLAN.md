@@ -13,6 +13,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 | P3 Proxy HTTP server + mock billing API (REST, incl. `checkRefundVelocity`) | done | bypass suite over HTTP; overhead about 5 ms per render in a live run |
 | P4 MCP Apps adapter + reference host, one surface working end to end | done | model sees only `toModel` fields; tested through an MCP client |
 | P5 Console harness: tenant / role / flag switches, agent view, attack buttons, Approve, live audit with Verify / Tamper, proxy overhead in ms, read-only manifest panel | done | shadcn only, Cordon brand |
+| P11 Durable store: `@facet/store-postgres` (append-only audit table with a trigger, per-tenant advisory lock on the chain, snapshots, used capabilities, approvals compare-and-set), `FACET_STORE=postgres`; tested on embedded Postgres (PGlite), engine end to end | done | the demo itself stays in memory (Reset / Tamper) |
 | P10 Live policy engine: OPA adapter (roles and decisions per call, fail closed), `withPolicy(identity, policy)`, `FACET_POLICY=opa`, example Rego | done | a role taken away applies to the next call with a real IdP too |
 | P9 Contract check: `pnpm manifest:check` (manifest vs the backend's OpenAPI) in CI, fail closed on new fields (`withheld` for the ones kept inside); the billing API's spec is itself tested against its responses; shown live in the Manifest tab | done | |
 | P8 Real IdP: OIDC AuthAdapter (discovery, JWKS with rotation, issuer / audience / expiry / algorithm checks, tenant and roles from named claims, role → permission map, scopes, fixed tenant); `FACET_AUTH=oidc` in the proxy; tested against a local IdP over HTTP | done | docs/connect-your-idp.md |
@@ -21,7 +22,7 @@ elements out" plan (M0–M6) lives in git history on `claude/pensive-noether-hty
 
 ## Later (not in the POC)
 live policy-engine adapter (Permit / OPA / Cerbos) ·
-Postgres / Redis stores · push revocation to open screens on flag / policy events · embedded SDK mode ·
+Redis for used capabilities at scale · LISTEN/NOTIFY for the live audit feed across proxies · push revocation to open screens on flag / policy events · embedded SDK mode ·
 manifest editor behind real admin auth, with review and rollback · second widget.
 
 ## The three wow moments

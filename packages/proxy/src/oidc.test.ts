@@ -9,7 +9,7 @@ import type { UiView } from '@facet/contract';
 import { createEngine, createMemoryStore, generatePem, loadSigningKeys } from '@facet/engine';
 import { loadManifest } from '@facet/manifest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { oidcOptionsFromEnv, parsePermissions, policyFromEnv } from './config';
+import { oidcOptionsFromEnv, parsePermissions, policyFromEnv, storeKindFromEnv } from './config';
 import { buildProxy } from './index';
 
 const manifest = loadManifest(readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8'));
@@ -76,6 +76,8 @@ describe('configuration from the environment', () => {
   it('names what is missing or malformed', () => {
     expect(() => oidcOptionsFromEnv({ FACET_OIDC_AUDIENCE: 'x', FACET_OIDC_PERMISSIONS: 'p' }, () => '{}')).toThrow('FACET_OIDC_ISSUER is required');
     expect(() => parsePermissions('{"support":"invoices:read"}')).toThrow('permissions.support');
+    expect(storeKindFromEnv({})).toBe('memory');
+    expect(() => storeKindFromEnv({ FACET_STORE: 'postgres' })).toThrow('DATABASE_URL is required');
     expect(policyFromEnv({})).toBeUndefined();
     expect(oidcOptionsFromEnv({ FACET_OIDC_ISSUER: 'https://idp', FACET_OIDC_AUDIENCE: 'a', FACET_POLICY: 'opa' }).permissions).toEqual({});
     expect(() => policyFromEnv({ FACET_POLICY: 'opa' })).toThrow('FACET_OPA_URL is required');

@@ -1,7 +1,7 @@
 // Runs Cordon's proxy. FACET_AUTH=demo (the default) runs the live demo: the demo company's mocked IdP and
 // policy engine, OpenFeature backed by a flagd flag file it writes, and the /demo routes the console uses.
 // FACET_AUTH=oidc connects to the company's own IdP, and FACET_POLICY=opa to its policy engine (see
-// docs/connect-your-idp.md): no demo routes, and
+// docs/connect-your-idp.md), and FACET_STORE=postgres keeps the audit log in Postgres: no demo routes, and
 // the flag file (or a flagd service) is the company's.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -10,7 +10,9 @@ import { FlagdProvider } from '@openfeature/flagd-provider';
 import { BILLING_REST_OPS, DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy } from '@facet/adapters';
 import { createEngine, createMemoryStore, signingKeysFromFile } from '@facet/engine';
 import { loadManifest } from '@facet/manifest';
-import { oidcOptionsFromEnv, policyFromEnv } from './config';
+import pg from 'pg';
+import { createPostgresStore, fromPgPool } from '@facet/store-postgres';
+import { oidcOptionsFromEnv, policyFromEnv, storeKindFromEnv } from './config';
 import { buildProxy } from './server';
 import { createDemoStack, flagdFileWriter } from './demo';
 
@@ -38,7 +40,9 @@ async function build() {
       flags,
       backend,
       keys: await signingKeysFromFile(env('FACET_SIGNING_KEY', join(root, '.facet/signing')), { create: true }),
-      store: createMemoryStore(),
+      store: storeKindFromEnv(process.env) === 'postgres'
+        ? await createPostgresStore(fromPgPool(new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 })))
+        : createMemoryStore(),
     });
     return buildProxy({ engine, allowedOrigins, logger: true });
   }

@@ -60,3 +60,11 @@ export function policyFromEnv(env: Env): PolicyEngine | undefined {
   if (url === undefined || url === '') throw new Error('FACET_OPA_URL is required when FACET_POLICY=opa');
   return createOpaPolicy({ url, ...(env.FACET_OPA_PACKAGE === undefined ? {} : { package: env.FACET_OPA_PACKAGE }), ...(env.FACET_OPA_TOKEN === undefined ? {} : { token: env.FACET_OPA_TOKEN }) });
 }
+
+/** FACET_STORE=postgres (with DATABASE_URL) keeps the audit log, approvals and used capabilities in Postgres. */
+export function storeKindFromEnv(env: Env): 'memory' | 'postgres' {
+  const kind = env.FACET_STORE ?? 'memory';
+  if (kind !== 'memory' && kind !== 'postgres') throw new Error('FACET_STORE must be memory or postgres');
+  if (kind === 'postgres' && (env.DATABASE_URL ?? '').trim() === '') throw new Error('DATABASE_URL is required when FACET_STORE=postgres');
+  return kind;
+}
