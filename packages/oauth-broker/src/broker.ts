@@ -211,6 +211,8 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
     });
     const host = new URL(redirect).host;
     reply.header('set-cookie', `cordon_consent=${csrf}; Path=/authorize; HttpOnly; SameSite=Lax; Max-Age=600${issuer.startsWith('https:') ? '; Secure' : ''}`);
+    // Every value placed in this page goes through esc(); the host is the registered redirect URI's.
+    // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
     return page(reply, 200, 'Allow access to Cordon', `<h1>Allow <span data-testid="client">${esc(client.name)}</span> to use Cordon as you?</h1>
 <p>It will see and act on your company's data only as your role allows, and every screen it shows you is logged. It returns to <code>${esc(host)}</code>.</p>
 <p>Only continue if you started this from that app.</p>
