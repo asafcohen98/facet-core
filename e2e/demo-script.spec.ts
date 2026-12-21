@@ -171,6 +171,7 @@ test('an open widget inside the MCP host follows a flag flip without a click', a
   await signIn(page, 'sam@orbitly');
   await page.getByRole('tab', { name: 'In an MCP host' }).click();
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
+  await expect(host.getByText(/Connected as Sam/)).toBeVisible();
   await host.getByRole('button', { name: 'Send' }).click();
   const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
   await expect(app.getByRole('button', { name: 'Refund' }).first()).toBeVisible({ timeout: 20_000 });

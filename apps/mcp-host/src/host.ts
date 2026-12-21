@@ -53,7 +53,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: { className?: 
   return e;
 }
 
+const sendButton = $<HTMLButtonElement>('send');
+
 async function connect(person: Person): Promise<void> {
+  // A Send before the server answers would go nowhere, so the button waits for the connection.
+  sendButton.disabled = true;
   await client?.close();
   status.textContent = 'Connecting to the MCP server…';
   const c = new Client({ name: 'facet-reference-host', version: '0.7.0' });
@@ -72,6 +76,7 @@ async function connect(person: Person): Promise<void> {
   const wanted = new URLSearchParams(location.search).get('tool');
   if (wanted !== null && [...toolSelect.options].some((o) => o.value === wanted)) toolSelect.value = wanted;
   document.body.dataset.connected = person;
+  sendButton.disabled = false;
   status.textContent = `Connected as ${names.get(person) ?? person}. ${String(toolSelect.options.length)} tools offered to the assistant.`;
 }
 
