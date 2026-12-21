@@ -1,0 +1,42 @@
+# Acme on one public server, with HTTPS: Caddy in front gets certificates by itself and is the only thing
+# that listens outside. Used by scripts/acme-host.sh; on top of compose.yaml:
+#   docker compose -f compose.yaml -f compose.hosted.yaml up -d --build --wait
+# .env sets ACME_CONSOLE_URL, ACME_PROXY_URL and ACME_KEYCLOAK_URL to https:// addresses, and the three
+# host names below without the scheme.
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      CONSOLE_HOST: ${ACME_CONSOLE_HOST:?set it in .env}
+      PROXY_HOST: ${ACME_PROXY_HOST:?set it in .env}
+      KEYCLOAK_HOST: ${ACME_KEYCLOAK_HOST:?set it in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [console, proxy, keycloak]
+
+  keycloak:
+    # Keycloak's admin screens only on this machine: ssh -L 8180:localhost:8180, then http://localhost:8180/admin
+    ports: !override ["127.0.0.1:8180:8080"]
+    restart: unless-stopped
+    environment:
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_ADMIN: http://localhost:8180
+  proxy:
+    ports: !reset []
+    restart: unless-stopped
+  console:
+    ports: !reset []
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped
+  opa:
+    restart: unless-stopped
+  billing:
+    restart: unless-stopped
+
+volumes:
+  caddy-data:

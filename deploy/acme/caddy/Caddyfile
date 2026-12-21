@@ -1,0 +1,16 @@
+# One host name each for the console, the Cordon proxy and Acme's Keycloak. Caddy fetches and renews the
+# certificates itself (Let's Encrypt), so the names must point at this server.
+{$CONSOLE_HOST} {
+	reverse_proxy console:8080
+}
+
+{$PROXY_HOST} {
+	reverse_proxy proxy:4000
+}
+
+{$KEYCLOAK_HOST} {
+	# Keycloak's own admin screens stay off the internet; Acme's people only need sign-in.
+	@admin path /admin /admin/*
+	respond @admin 404
+	reverse_proxy keycloak:8080
+}
