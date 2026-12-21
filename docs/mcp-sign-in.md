@@ -51,6 +51,7 @@ MCP client ──(7) /mcp + token──▶ Cordon MCP server
    | `CORDON_BROKER_EXCHANGE_CLIENT_ID`, `_SECRET`, `_AUDIENCE` | the MCP server's client for token exchange (secret of 32+ characters) and the proxy's audience |
    | `CORDON_BROKER_REDIRECT_HOSTS` | optional: only these client redirect hosts, e.g. `claude.ai,chatgpt.com` |
    | `CORDON_BROKER_SIGNING_KEY` | path of its Ed25519 key, without `.pem` |
+   | `CORDON_BROKER_STORE` | `memory` (one broker instance) or `postgres` with `DATABASE_URL`, so any number of instances share clients, sign-ins, codes and refresh tokens |
 
 3. **On the MCP server** set `CORDON_MCP_RESOURCE` (its public URL), `CORDON_MCP_AUTH_ISSUER` (the
    broker's URL), `CORDON_MCP_CLIENT_ID`, `CORDON_MCP_CLIENT_SECRET` and `CORDON_MCP_PROXY_AUDIENCE`.

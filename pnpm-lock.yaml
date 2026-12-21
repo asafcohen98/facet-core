@@ -397,7 +397,13 @@ importers:
       jose:
         specifier: 6.3.1
         version: 6.3.1
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
     devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       tsx:
         specifier: 4.23.16
         version: 4.23.16
@@ -472,6 +478,9 @@ importers:
       '@facet/manifest':
         specifier: workspace:*
         version: link:../manifest
+      '@facet/oauth-broker':
+        specifier: workspace:*
+        version: link:../oauth-broker
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1

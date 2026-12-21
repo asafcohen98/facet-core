@@ -31,4 +31,4 @@ session, plus anyone who can read or write Cordon's own storage.
 
 Not covered yet: rate limits shared across instances (each instance counts on its own, so the
 effective limit grows with the number of replicas), per-tenant quotas, signing keys held in a KMS or
-HSM, a shared store for the OAuth broker (one replica today), and an independent security review.
+HSM, and an independent security review.

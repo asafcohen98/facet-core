@@ -1,6 +1,6 @@
 // What the broker keeps between steps: registered clients, sign-ins in progress, one-time codes and
-// refresh tokens (stored by hash, never in clear). In memory here; one broker instance, or sticky
-// sessions, until a shared store is added.
+// refresh tokens (stored by hash, never in clear). In memory here, for one broker instance; with
+// CORDON_BROKER_STORE=postgres (store-postgres.ts) any number of instances share it.
 export interface BrokerUser {
   readonly sub: string;
   readonly tenantId: string;

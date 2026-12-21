@@ -6,9 +6,12 @@
 //   CORDON_BROKER_EXCHANGE_CLIENT_ID, _SECRET, _AUDIENCE: the MCP server's client for token exchange, and the proxy's audience
 //   CORDON_BROKER_SIGNING_KEY     path (without .pem) of its Ed25519 key; created when unset
 //   CORDON_BROKER_REDIRECT_HOSTS  optional allowlist of client redirect hosts (e.g. claude.ai,chatgpt.com)
+//   CORDON_BROKER_STORE           memory (one instance) or postgres (DATABASE_URL; any number of instances)
 //   CORDON_BROKER_HOST, CORDON_BROKER_PORT (default 127.0.0.1:4400)
+import pg from 'pg';
 import { buildBroker } from './broker';
 import { brokerKeyFromFile } from './keys';
+import { createPostgresBrokerStore } from './store-postgres';
 
 const env = process.env;
 const need = (k: string): string => {
@@ -23,7 +26,12 @@ const optional = <K extends string>(k: string, key: K): { [P in K]?: string } =>
   return (v === undefined ? {} : { [key]: v }) as { [P in K]?: string };
 };
 
+const storeKind = opt('CORDON_BROKER_STORE') ?? 'memory';
+if (storeKind !== 'memory' && storeKind !== 'postgres') throw new Error('CORDON_BROKER_STORE must be memory or postgres');
+const store = storeKind === 'postgres' ? await createPostgresBrokerStore(new pg.Pool({ connectionString: need('DATABASE_URL'), max: 5 })) : undefined;
+
 const app = await buildBroker({
+  ...(store === undefined ? {} : { store }),
   issuer: need('CORDON_BROKER_ISSUER'),
   resources: list('CORDON_BROKER_RESOURCES'),
   upstream: {
