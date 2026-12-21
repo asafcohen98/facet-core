@@ -85,6 +85,19 @@ than `EFFECT_ALLOW`, or no answer, denies. `config/cerbos/` has example policies
 A policy change in Cerbos applies to the next click; send the change hook below so open screens
 re-render too.
 
+## Or Permit.io
+
+To let a Permit PDP (the container you run next to the proxy) decide each permission:
+
+```bash
+FACET_POLICY=permit
+FACET_PERMIT_PDP_URL=http://permit-pdp:7766
+FACET_PERMIT_API_KEY=…                # the environment's API key; keep it in your secret store
+```
+
+A permission `invoices:read` is asked as action `read` on resource type `invoices` in the user's tenant
+(`POST /allowed`). Anything but `allow: true`, or no answer, denies.
+
 ## Open screens follow changes, on every proxy instance
 
 A screen that is already open re-renders by itself when something it depends on changes: the MCP

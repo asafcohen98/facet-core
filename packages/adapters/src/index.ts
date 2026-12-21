@@ -8,3 +8,4 @@ export * from './openfeature';
 export * from './oidc';
 export * from './opa';
 export * from './cerbos';
+export * from './permit';

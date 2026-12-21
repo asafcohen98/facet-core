@@ -63,7 +63,7 @@ role, policy or flag changes.
 provider) instead of the demo's: see [docs/connect-your-idp.md](docs/connect-your-idp.md). Flags come
 from your flagd file or service through OpenFeature, and business operations from your REST API
 (`BILLING_URL`, mapped in `packages/adapters/src/mock/stack.ts` for the demo). `FACET_POLICY=opa` asks
-Open Policy Agent for roles and decisions on every call, and `FACET_POLICY=cerbos` asks a Cerbos PDP. `FACET_STORE=postgres` with `DATABASE_URL` keeps
+Open Policy Agent for roles and decisions on every call, `FACET_POLICY=cerbos` a Cerbos PDP and `FACET_POLICY=permit` a Permit.io PDP. `FACET_STORE=postgres` with `DATABASE_URL` keeps
 the audit log, approvals and used capabilities in Postgres: the audit table refuses updates and deletes,
 and each tenant's chain is extended under a lock, so several proxies can share one database. They also
 share a change bus (LISTEN/NOTIFY), so an open screen follows a role taken away whichever proxy it talks

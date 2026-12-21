@@ -1,6 +1,6 @@
 // Production configuration from the environment: connecting Cordon to the company's own IdP.
 import { readFileSync } from 'node:fs';
-import { createCerbosPolicy, createOpaPolicy, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
+import { createCerbosPolicy, createOpaPolicy, createPermitPolicy, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -35,7 +35,7 @@ export function oidcOptionsFromEnv(env: Env, readFile: (path: string) => string 
     issuer: required(env, 'FACET_OIDC_ISSUER'),
     audience: audience.length === 1 ? (audience[0] ?? '') : audience,
     // With a policy engine (FACET_POLICY=opa or cerbos) the decisions are its own, so the role map is optional.
-    permissions: (env.FACET_POLICY === 'opa' || env.FACET_POLICY === 'cerbos') && env.FACET_OIDC_PERMISSIONS === undefined ? {} : parsePermissions(readFile(required(env, 'FACET_OIDC_PERMISSIONS'))),
+    permissions: (env.FACET_POLICY === 'opa' || env.FACET_POLICY === 'cerbos' || env.FACET_POLICY === 'permit') && env.FACET_OIDC_PERMISSIONS === undefined ? {} : parsePermissions(readFile(required(env, 'FACET_OIDC_PERMISSIONS'))),
     claims: {
       ...(env.FACET_OIDC_TENANT_CLAIM === undefined ? {} : { tenant: env.FACET_OIDC_TENANT_CLAIM }),
       ...(env.FACET_OIDC_ROLES_CLAIM === undefined ? {} : { roles: env.FACET_OIDC_ROLES_CLAIM }),
@@ -54,6 +54,7 @@ export function oidcOptionsFromEnv(env: Env, readFile: (path: string) => string 
  * FACET_POLICY=cerbos asks a Cerbos PDP for each decision (roles stay the IdP's). FACET_CERBOS_URL is
  * required; FACET_CERBOS_TENANT_SCOPE=1 sends the tenant as the Cerbos scope, FACET_CERBOS_POLICY_VERSION
  * picks a policy version.
+ * FACET_POLICY=permit asks a Permit.io PDP (FACET_PERMIT_PDP_URL, FACET_PERMIT_API_KEY) for each decision.
  */
 export function policyFromEnv(env: Env): PolicyEngine | undefined {
   const kind = env.FACET_POLICY ?? 'none';
@@ -63,7 +64,13 @@ export function policyFromEnv(env: Env): PolicyEngine | undefined {
     if (url === undefined || url === '') throw new Error('FACET_CERBOS_URL is required when FACET_POLICY=cerbos');
     return createCerbosPolicy({ url, tenantScope: env.FACET_CERBOS_TENANT_SCOPE === '1', ...(env.FACET_CERBOS_POLICY_VERSION === undefined ? {} : { policyVersion: env.FACET_CERBOS_POLICY_VERSION }) });
   }
-  if (kind !== 'opa') throw new Error('FACET_POLICY must be none, opa or cerbos');
+  if (kind === 'permit') {
+    const url = env.FACET_PERMIT_PDP_URL?.trim();
+    const apiKey = env.FACET_PERMIT_API_KEY?.trim();
+    if (url === undefined || url === '' || apiKey === undefined || apiKey === '') throw new Error('FACET_PERMIT_PDP_URL and FACET_PERMIT_API_KEY are required when FACET_POLICY=permit');
+    return createPermitPolicy({ url, apiKey });
+  }
+  if (kind !== 'opa') throw new Error('FACET_POLICY must be none, opa, cerbos or permit');
   const url = env.FACET_OPA_URL?.trim();
   if (url === undefined || url === '') throw new Error('FACET_OPA_URL is required when FACET_POLICY=opa');
   return createOpaPolicy({ url, ...(env.FACET_OPA_PACKAGE === undefined ? {} : { package: env.FACET_OPA_PACKAGE }), ...(env.FACET_OPA_TOKEN === undefined ? {} : { token: env.FACET_OPA_TOKEN }) });

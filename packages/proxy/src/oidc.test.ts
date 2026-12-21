@@ -84,7 +84,9 @@ describe('configuration from the environment', () => {
     expect(policyFromEnv({ FACET_POLICY: 'opa', FACET_OPA_URL: 'http://opa:8181' })).toBeDefined();
     expect(() => policyFromEnv({ FACET_POLICY: 'cerbos' })).toThrow('FACET_CERBOS_URL is required');
     expect(policyFromEnv({ FACET_POLICY: 'cerbos', FACET_CERBOS_URL: 'http://cerbos:3592', FACET_CERBOS_TENANT_SCOPE: '1' })).toBeDefined();
-    expect(() => policyFromEnv({ FACET_POLICY: 'permit' })).toThrow('none, opa or cerbos');
+    expect(() => policyFromEnv({ FACET_POLICY: 'permit' })).toThrow('FACET_PERMIT_API_KEY are required');
+    expect(policyFromEnv({ FACET_POLICY: 'permit', FACET_PERMIT_PDP_URL: 'http://pdp:7766', FACET_PERMIT_API_KEY: 'k' })).toBeDefined();
+    expect(() => policyFromEnv({ FACET_POLICY: 'casbin' })).toThrow('none, opa, cerbos or permit');
     expect(capabilitiesFromEnv({})).toBe('store');
     expect(() => capabilitiesFromEnv({ FACET_CAPABILITIES: 'redis' })).toThrow('REDIS_URL is required');
     expect(capabilitiesFromEnv({ FACET_CAPABILITIES: 'redis', REDIS_URL: 'redis://redis:6379' })).toEqual({ redisUrl: 'redis://redis:6379' });
