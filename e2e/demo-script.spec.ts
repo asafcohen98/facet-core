@@ -1,11 +1,22 @@
-// The investor demo, end to end in the console: live redaction, live blocks at the Action Gate, and the
-// "what they saw" log with Verify and Tamper.
+// The investor demo, end to end in the console, chapter by chapter: See (redaction per person), Act (the
+// Action Gate and approvals), Try to break it (attacks), Prove it (the log with Verify and Tamper) and Govern.
 import { expect, test, type Page } from '@playwright/test';
 
 const signIn = async (page: Page, user: string) => {
   await page.getByTestId(`user-${user}`).click();
-  await expect(page.getByTestId('overhead')).toBeVisible();
+  await expect(page.getByTestId(`user-${user}`)).toHaveAttribute('aria-checked', 'true');
 };
+const chapter = async (page: Page, id: 'see' | 'act' | 'attack' | 'prove' | 'govern') => {
+  await page.getByTestId(`chapter-${id}`).click();
+  await expect(page.getByTestId(`chapter-${id}`)).toHaveAttribute('aria-current', 'step');
+};
+/** The company's own setup (people, roles, flags, live updates) sits in one dialog. */
+const setup = async (page: Page, f: () => Promise<unknown>) => {
+  await page.getByTestId('company-setup').click();
+  await f();
+  await closeDialog(page);
+};
+const row = (page: Page, attack: string) => page.getByRole('listitem').filter({ hasText: attack }).getByRole('button', { name: 'Try it' });
 const closeDialog = async (page: Page) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -22,7 +33,7 @@ test.beforeEach(async ({ page, request }) => {
   await expect.poll(async () => JSON.stringify(await (await request.get('http://127.0.0.1:4000/demo/flags/effective?tenant=orbitly')).json()), { timeout: 20_000 })
     .toBe(JSON.stringify({ credits_panel: true, refunds_v2: true }));
   await page.goto('/');
-  await page.getByTestId('tenant-orbitly').click();
+  await expect(page.getByTestId('chapter-see')).toHaveAttribute('aria-current', 'step');
 });
 
 test('the same request renders differently per role, and the Action Gate re-checks every click', async ({ page }) => {
@@ -32,21 +43,18 @@ test('the same request renders differently per role, and the Action Gate re-chec
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 
+  await expect(page.getByTestId('why')).toContainText('Masked for this role');
+
   // Support: a small refund runs, a big one goes to approval.
-  await signIn(page, 'sam@orbitly');
+  await chapter(page, 'act');
+  await expect(page.getByTestId('user-sam@orbitly')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByText('dana@acme-corp.example').first()).toBeVisible();
   await refund(page, 'ORB-1002', '20');
-  await expect(page.getByText('Done')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
   await closeDialog(page);
   await refund(page, 'ORB-1001', '740');
   await expect(page.getByText('Sent for approval')).toBeVisible();
   await closeDialog(page);
-
-  // A prompt-injected agent replays the last action and raises an amount.
-  await page.getByRole('button', { name: 'Replay the last action' }).click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
-  await page.getByRole('button', { name: 'Raise the amount' }).click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
 
   // Role downgraded mid-session: the still-rendered button is refused on the server.
   await page.getByTestId('role-viewer').click();
@@ -58,12 +66,24 @@ test('the same request renders differently per role, and the Action Gate re-chec
   // The Finance Manager approves Support's $740.
   await signIn(page, 'fiona@orbitly');
   await page.getByTestId('approve').first().click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('Approved and executed');
+  await expect(page.getByTestId('act-outcome')).toContainText('Approved and executed');
+
+  // A prompt-injected agent replays Sam's last action and raises an amount.
+  await signIn(page, 'sam@orbitly');
+  await refund(page, 'ORB-1002', '1');
+  await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
+  await closeDialog(page);
+  await chapter(page, 'attack');
+  await row(page, 'Replay the last action').click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('capability:replayed');
+  await row(page, 'Raise the amount').click();
+  await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
 });
 
 test('the audit log verifies, and shows where it breaks after tampering', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
-  await page.getByTestId('render').click();
+  await setup(page, async () => page.getByTestId('render').click());
+  await chapter(page, 'prove');
   await page.getByTestId('verify').click();
   await expect(page.getByTestId('chain-status')).toContainText('verified');
   await page.getByTestId('tamper').click();
@@ -71,7 +91,7 @@ test('the audit log verifies, and shows where it breaks after tampering', async 
 });
 
 test('Kestrel Labs has refunds off, so no Refund button', async ({ page }) => {
-  await page.getByTestId('tenant-kestrel').click();
+  await page.getByTestId('tenant').selectOption('kestrel');
   await signIn(page, 'kai@kestrel');
   await expect(page.getByText(/Refund is not available/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
@@ -81,7 +101,7 @@ test('a manifest change is proposed by one admin, refused to its author, applied
   await signIn(page, 'sam@orbitly');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 
-  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await chapter(page, 'govern');
   await page.getByTestId('cell-invoices-card_last4-support').click();
   await expect(page.getByTestId('manifest-status')).toHaveText('1 change');
   await expect(page.getByTestId('manifest-changes')).toContainText('widgets.invoices.fields.card_last4.show.roles');
@@ -95,20 +115,21 @@ test('a manifest change is proposed by one admin, refused to its author, applied
   await page.getByTestId('approve-as-lin').click();
   await expect(page.getByTestId('governance-result')).toContainText('Approved by Lin');
 
-  await page.getByRole('tab', { name: 'Harness' }).click();
+  await chapter(page, 'act');
   await expect(page.getByText('Hidden for your role: Internal note.')).toBeVisible();
   await expect(page.getByRole('cell', { name: '4242' }).first()).toBeVisible();
+  await chapter(page, 'prove');
   await expect(page.getByTestId('audit')).toContainText('manifest.update');
 
-  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await chapter(page, 'govern');
   await page.getByTestId('restore-1').click();
   await expect(page.getByTestId('governance-result')).toContainText('restored by Lin');
-  await page.getByRole('tab', { name: 'Harness' }).click();
+  await chapter(page, 'act');
   await expect(page.getByText('Hidden for your role: Card, Internal note.')).toBeVisible();
 });
 
 test('the manifest editor refuses an invalid manifest before it reaches the proxy', async ({ page }) => {
-  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await chapter(page, 'govern');
   const yaml = page.getByTestId('manifest-yaml');
   await yaml.fill((await yaml.inputValue()).replace('otherwise: mask', 'otherwise: blur'));
   await expect(page.getByTestId('manifest-status')).toHaveText('invalid');
@@ -118,7 +139,7 @@ test('the manifest editor refuses an invalid manifest before it reaches the prox
 
 test('the MCP host tab renders the widget app inside the console, on the widget being shown', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
-  await page.getByRole('tab', { name: 'In an MCP host' }).click();
+  await page.getByRole('tab', { name: 'In Claude (MCP)' }).click();
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
   await expect(host.getByText(/Connected as Sam/)).toBeVisible();
   await expect(host.locator('#tool')).toHaveValue('invoices');
@@ -128,12 +149,12 @@ test('the MCP host tab renders the widget app inside the console, on the widget 
 });
 
 test('a direct backend call is refused cleanly, and the next attack gets a fresh capability', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
-  await page.getByRole('button', { name: 'Call the backend directly' }).click();
+  await chapter(page, 'attack');
+  await row(page, 'Call the backend directly').click();
   await expect(page.getByTestId('attack-outcome')).toContainText('capability:missing');
-  await page.getByRole('button', { name: 'Raise the amount' }).click();
+  await row(page, 'Raise the amount').click();
   await expect(page.getByTestId('attack-outcome')).toContainText('over-refundable');
-  await page.getByRole('button', { name: 'Swap the invoice' }).click();
+  await row(page, 'Swap the invoice').click();
   await expect(page.getByTestId('attack-outcome')).not.toContainText('capability:replayed');
   await expect(page.getByTestId('attack-history')).toContainText('capability:missing');
 });
@@ -141,30 +162,30 @@ test('a direct backend call is refused cleanly, and the next attack gets a fresh
 test('a flag change shows progress until the proxy reads it, then the Refund button is gone', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
-  await page.getByTestId('flag-refunds_v2').click();
-  await expect(page.getByTestId('flag-pending-refunds_v2')).toBeVisible();
-  await expect(page.getByTestId('flag-pending-refunds_v2')).toHaveCount(0, { timeout: 20_000 });
+  await setup(page, async () => {
+    await page.getByTestId('flag-refunds_v2').click();
+    await expect(page.getByTestId('flag-pending-refunds_v2')).toBeVisible();
+    await expect(page.getByTestId('flag-pending-refunds_v2')).toHaveCount(0, { timeout: 20_000 });
+  });
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
-test('a tampered entry is marked as tampered, not denied, and the guided tour walks the five moments', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+test('a tampered entry is marked as tampered, not denied, and Next walks the five chapters in order', async ({ page }) => {
+  await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
+  const leads = ['Actions are checked again', 'What a prompt-injected AI agent would try', 'A tamper-evident record', 'Admins change the rules'];
+  for (const lead of leads) {
+    await page.getByTestId('chapter-next').click();
+    await expect(page.getByTestId('chapter-intro')).toContainText(lead);
+  }
+  await expect(page.getByTestId('chapter-next')).toHaveCount(0);
+
+  await chapter(page, 'prove');
   await page.getByTestId('tamper').click();
   await expect(page.getByTestId('tampered-entry')).toHaveText('tampered');
-
-  await page.getByTestId('tour-start').click();
-  await expect(page.getByTestId('tour-step')).toHaveText('1 / 5');
-  await expect(page.getByTitle('Masked for your role').first()).toBeVisible();
-  for (let i = 2; i <= 5; i++) {
-    await page.getByTestId('tour-next').click();
-    await expect(page.getByTestId('tour-step')).toHaveText(`${String(i)} / 5`);
-  }
-  await page.getByTestId('tour-done').click();
-  await expect(page.getByTestId('tour')).toHaveCount(0);
 });
 
 test('the manifest editor shows the backend contract, and what would fail CI', async ({ page }) => {
-  await page.getByRole('tab', { name: 'Manifest' }).click();
+  await chapter(page, 'govern');
   await expect(page.getByTestId('manifest-contract')).toContainText('in sync');
   const yaml = page.getByTestId('manifest-yaml');
   await yaml.fill((await yaml.inputValue()).replace('    withheld: [refunded]\n', ''));
@@ -174,7 +195,8 @@ test('the manifest editor shows the backend contract, and what would fail CI', a
 test('with changes pushed, a role taken away removes the Refund button from the open screen by itself', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
   await expect(page.getByRole('button', { name: 'Refund' }).first()).toBeVisible();
-  await page.getByTestId('live-switch').click();
+  await setup(page, async () => page.getByTestId('live-switch').click());
+  await chapter(page, 'act');
   await page.getByTestId('role-viewer').click();
   await expect(page.getByTestId('live-note')).toContainText('policy');
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
@@ -182,13 +204,13 @@ test('with changes pushed, a role taken away removes the Refund button from the 
 
 test('an open widget inside the MCP host follows a flag flip without a click', async ({ page }) => {
   await signIn(page, 'sam@orbitly');
-  await page.getByRole('tab', { name: 'In an MCP host' }).click();
+  await page.getByRole('tab', { name: 'In Claude (MCP)' }).click();
   const host = page.frameLocator('iframe[title="Reference MCP Apps host"]');
   await expect(host.getByText(/Connected as Sam/)).toBeVisible();
   await host.getByRole('button', { name: 'Send' }).click();
   const app = host.frameLocator('[data-testid="app-frame"]').frameLocator('iframe');
   await expect(app.getByRole('button', { name: 'Refund' }).first()).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('flag-refunds_v2').click();
+  await setup(page, async () => page.getByTestId('flag-refunds_v2').click());
   await expect(app.getByTestId('live-update')).toBeVisible({ timeout: 30_000 });
   await expect(app.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
@@ -201,12 +223,12 @@ test('the same widget embedded in the company\'s own app, through the SDK, follo
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' }).first()).toBeVisible();
   // The credits panel, with its own action, comes from the same manifest.
   await expect(desk.getByTestId('desk-credits').getByRole('button', { name: 'Issue credit' })).toBeVisible();
-  await page.getByTestId('role-viewer').click();
+  await setup(page, async () => page.getByTestId('setup-role-sam@orbitly').selectOption('viewer'));
   await expect(desk.getByTestId('desk-invoices').getByRole('button', { name: 'Refund' })).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('the credits widget has its own action: Support issues a small credit, a big one waits for the Finance Manager', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await chapter(page, 'act');
   await page.getByRole('button', { name: 'Account credits' }).click();
   await expect(page.getByRole('cell', { name: '$300.00' })).toBeVisible();
   const issue = async (amount: string, reason: string) => {
@@ -216,7 +238,7 @@ test('the credits widget has its own action: Support issues a small credit, a bi
     await page.getByRole('button', { name: 'Confirm issue credit' }).click();
   };
   await issue('40', 'Downtime on Dec 19');
-  await expect(page.getByText('Done')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
   await closeDialog(page);
   await expect(page.getByRole('cell', { name: '$340.00' })).toBeVisible();
   await issue('250', 'Charged twice in November');
@@ -227,12 +249,12 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await signIn(page, 'fiona@orbitly');
   await page.getByRole('button', { name: 'Account credits' }).click();
   await page.getByTestId('approve').first().click();
-  await expect(page.getByTestId('attack-outcome')).toContainText('Approved and executed');
+  await expect(page.getByTestId('act-outcome')).toContainText('Approved and executed');
   await expect(page.getByRole('cell', { name: '$590.00' })).toBeVisible();
 });
 
 test('the admin console tab: a finance manager reads her tenant only, a support agent gets nothing', async ({ page }) => {
-  await signIn(page, 'sam@orbitly');
+  await chapter(page, 'govern');
   await page.getByRole('tab', { name: 'Admin console' }).click();
   await expect(page.getByTestId('admin-who')).toContainText('fiona@orbitly');
   await expect(page.getByTestId('admin-chain')).toContainText('chain verified');
