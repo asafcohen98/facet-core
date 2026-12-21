@@ -321,6 +321,11 @@ function ApprovalsPage({ token }: { token: () => Promise<string> }) {
 const roleName = (r: string) => r.split('_').map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 const decisionWords: Record<string, string> = { allow: 'runs', approval: 'needs approval', block: 'is blocked', backend: 'the backend decides' };
 
+function Treatment({ seen, otherwise }: { seen: boolean; otherwise: 'mask' | 'hide' }) {
+  if (seen) return <Badge variant="allow">shown</Badge>;
+  return otherwise === 'mask' ? <Badge variant="redacted">masked</Badge> : <Badge variant="deny">hidden</Badge>;
+}
+
 function AccessPage({ token }: { token: () => Promise<string> }) {
   const p = useRead(token, 'policy', (t) => adminApi.policy(t));
   const v = p.value;
@@ -335,7 +340,7 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-muted-foreground text-left">
-                  <tr><th className="py-2 pr-3 font-normal">Field</th>{v.roles.map((r) => <th key={r} className="px-3 py-2 font-normal">{roleName(r)}</th>)}<th className="px-3 py-2 font-normal">AI model</th></tr>
+                  <tr><th className="py-2 pr-3 font-normal">Field</th>{v.roles.map((r) => <th key={r} className="px-3 py-2 font-normal">{roleName(r)}</th>)}<th className="px-3 py-2 font-normal">Any other role</th><th className="px-3 py-2 font-normal">AI model</th></tr>
                 </thead>
                 <tbody>
                   {w.fields.map((f) => (
@@ -343,8 +348,9 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
                       <td className="py-2 pr-3">{f.label}</td>
                       {v.roles.map((r) => {
                         const seen = f.roles === undefined || f.roles.includes(r);
-                        return <td key={r} className="px-3 py-2">{seen ? <Badge variant="allow">shown</Badge> : f.otherwise === 'mask' ? <Badge variant="redacted">masked</Badge> : <Badge variant="deny">hidden</Badge>}</td>;
+                        return <td key={r} className="px-3 py-2"><Treatment seen={seen} otherwise={f.otherwise} /></td>;
                       })}
+                      <td className="px-3 py-2"><Treatment seen={f.roles === undefined} otherwise={f.otherwise} /></td>
                       <td className="px-3 py-2">{f.toModel ? <Badge variant="mono">sent</Badge> : <span className="text-muted-foreground">not sent</span>}</td>
                     </tr>
                   ))}
