@@ -8,6 +8,3 @@ resourcePolicy:
     - actions: [create]
       effect: EFFECT_ALLOW
       roles: [support, finance_manager]
-    - actions: [approve]
-      effect: EFFECT_ALLOW
-      roles: [finance_manager]

@@ -6,4 +6,4 @@ resourcePolicy:
   rules:
     - actions: [read]
       effect: EFFECT_ALLOW
-      roles: [support, finance_manager]
+      roles: [finance_manager]
