@@ -249,7 +249,7 @@ export function App() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <WidgetPicker widget={widget} onWidget={setWidget} />
                 <Tabs value={surface} onValueChange={setSurface}>
-                  <TabsList aria-label="Where it is shown">
+                  <TabsList aria-label="Where it is shown" className="max-w-full justify-start overflow-x-auto">
                     <TabsTrigger value="ui">Cordon preview</TabsTrigger>
                     <TabsTrigger value="mcp">In Claude (MCP)</TabsTrigger>
                     <TabsTrigger value="desk">In the company's app</TabsTrigger>
@@ -371,7 +371,7 @@ export function App() {
             <TabsTrigger value="admin">Admin console</TabsTrigger>
           </TabsList>
           <TabsContent value="rules">
-            <div className="grid gap-4">
+            <div className="grid min-w-0 gap-4 overflow-x-auto">
               <ChangeRequests operators={operators} version={proposals} onApplied={() => {
                 void api.manifest().then(setManifest);
                 void api.state().then(setState);
@@ -420,7 +420,7 @@ interface Attack { name: string; tries: string; needs: 'capability' | 'last' | '
 function TwoColumn({ main, rail }: { main: React.ReactNode; rail: React.ReactNode }) {
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <div className="min-w-0">{main}</div>
+      <div className="min-w-0 overflow-x-auto">{main}</div>
       <aside className="min-w-0">{rail}</aside>
     </div>
   );
