@@ -40,7 +40,7 @@ export function withEncryptedSnapshots(store: Store, keys: readonly Buffer[]): S
     ...store,
     async putSnapshot(hash, payload) {
       const iv = randomBytes(12);
-      const c = createCipheriv('aes-256-gcm', current, iv);
+      const c = createCipheriv('aes-256-gcm', current, iv, { authTagLength: 16 });
       c.setAAD(Buffer.from(hash));
       const data = Buffer.concat([c.update(JSON.stringify(payload), 'utf8'), c.final()]);
       const env: Envelope = { enc: ENVELOPE, kid: kidOf(current), iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') };
@@ -51,7 +51,7 @@ export function withEncryptedSnapshots(store: Store, keys: readonly Buffer[]): S
       if (!isEnvelope(v)) return v;
       const key = byKid.get(v.kid);
       if (key === undefined) throw new Error(`snapshot ${hash.slice(0, 12)} was encrypted with a key this instance does not have`);
-      const d = createDecipheriv('aes-256-gcm', key, Buffer.from(v.iv, 'base64'));
+      const d = createDecipheriv('aes-256-gcm', key, Buffer.from(v.iv, 'base64'), { authTagLength: 16 });
       d.setAAD(Buffer.from(hash));
       d.setAuthTag(Buffer.from(v.tag, 'base64'));
       return JSON.parse(Buffer.concat([d.update(Buffer.from(v.data, 'base64')), d.final()]).toString('utf8')) as unknown;

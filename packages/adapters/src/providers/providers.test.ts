@@ -4,6 +4,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
+
+type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 import { InMemoryProvider, OpenFeature } from '@openfeature/server-sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -34,8 +36,8 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
 describe('oidc identity (local JWKS)', () => {
   let jwk: JWK;
-  let sign: (claims: Record<string, unknown>, opts?: { exp?: string; key?: CryptoKey }) => Promise<string>;
-  let otherKey: CryptoKey;
+  let sign: (claims: Record<string, unknown>, opts?: { exp?: string; key?: PrivateKey }) => Promise<string>;
+  let otherKey: PrivateKey;
   beforeAll(async () => {
     const kp = await generateKeyPair('ES256');
     otherKey = (await generateKeyPair('ES256')).privateKey;
