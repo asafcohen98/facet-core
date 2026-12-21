@@ -1,0 +1,13 @@
+# Example Cerbos resource policy for the demo company: Cordon asks permission `refunds:create` as
+# action `create` on kind `refunds`. Load it into a Cerbos PDP and set FACET_POLICY=cerbos.
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: default
+  resource: refunds
+  rules:
+    - actions: [create]
+      effect: EFFECT_ALLOW
+      roles: [support, finance_manager]
+    - actions: [approve]
+      effect: EFFECT_ALLOW
+      roles: [finance_manager]

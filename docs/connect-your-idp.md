@@ -51,6 +51,23 @@ per permission, `data.cordon.allow` (input `user`, `permission`, `resource`), wh
 `config/opa/cordon.rego` is an example policy with the demo company's roles. With OPA in place,
 `FACET_OIDC_PERMISSIONS` is not needed.
 
+## Or Cerbos
+
+To keep roles in the IdP and let a Cerbos PDP decide each permission:
+
+```bash
+FACET_POLICY=cerbos
+FACET_CERBOS_URL=http://cerbos:3592   # on the private network next to the proxy
+FACET_CERBOS_TENANT_SCOPE=1           # optional: the tenant becomes the Cerbos scope, for per-tenant policies
+FACET_CERBOS_POLICY_VERSION=…         # optional
+```
+
+A permission `invoices:read` is asked as action `read` on a resource of kind `invoices` (id `_`, or the
+resource's own id when there is one), with the user's roles and attributes plus `tenant`. Anything other
+than `EFFECT_ALLOW`, or no answer, denies. `config/cerbos/` has example policies for the demo company.
+A policy change in Cerbos applies to the next click; send the change hook below so open screens
+re-render too.
+
 ## Open screens follow changes, on every proxy instance
 
 A screen that is already open re-renders by itself when something it depends on changes: the MCP

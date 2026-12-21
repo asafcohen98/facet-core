@@ -82,5 +82,8 @@ describe('configuration from the environment', () => {
     expect(oidcOptionsFromEnv({ FACET_OIDC_ISSUER: 'https://idp', FACET_OIDC_AUDIENCE: 'a', FACET_POLICY: 'opa' }).permissions).toEqual({});
     expect(() => policyFromEnv({ FACET_POLICY: 'opa' })).toThrow('FACET_OPA_URL is required');
     expect(policyFromEnv({ FACET_POLICY: 'opa', FACET_OPA_URL: 'http://opa:8181' })).toBeDefined();
+    expect(() => policyFromEnv({ FACET_POLICY: 'cerbos' })).toThrow('FACET_CERBOS_URL is required');
+    expect(policyFromEnv({ FACET_POLICY: 'cerbos', FACET_CERBOS_URL: 'http://cerbos:3592', FACET_CERBOS_TENANT_SCOPE: '1' })).toBeDefined();
+    expect(() => policyFromEnv({ FACET_POLICY: 'permit' })).toThrow('none, opa or cerbos');
   });
 });
