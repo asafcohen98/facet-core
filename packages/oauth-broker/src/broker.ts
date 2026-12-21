@@ -198,8 +198,10 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
     };
     if (q.response_type !== 'code') return back('unsupported_response_type', 'Only the code flow is supported.');
     if (q.code_challenge_method !== 'S256' || str(q.code_challenge, 128) === undefined) return back('invalid_request', 'PKCE with S256 is required.');
-    const resource = q.resource ?? (o.resources.length === 1 ? o.resources[0] : undefined);
-    if (resource === undefined || !o.resources.includes(resource)) return back('invalid_target', 'Unknown resource.');
+    // Clients differ on a trailing slash; the token's audience is always the configured URL.
+    const asked = q.resource ?? (o.resources.length === 1 ? o.resources[0] : undefined);
+    const resource = asked === undefined ? undefined : o.resources.find((r) => r.replace(/\/$/, '') === asked.replace(/\/$/, ''));
+    if (resource === undefined) return back('invalid_target', 'Unknown resource.');
     if (q.scope !== undefined && !q.scope.split(' ').every((s) => s === SCOPE || s === 'offline_access' || s === '')) return back('invalid_scope', `Only the "${SCOPE}" scope exists.`);
     const id = random(18);
     const csrf = random(18);
@@ -318,7 +320,7 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
         return oauthError(reply, 400, 'invalid_grant', 'The code is unknown, used, expired or not for this client.');
       }
       if (b.code_verifier === undefined || s256(b.code_verifier) !== c.codeChallenge) return oauthError(reply, 400, 'invalid_grant', 'PKCE verification failed.');
-      if (b.resource !== undefined && b.resource !== c.resource) return oauthError(reply, 400, 'invalid_target', 'The resource does not match the authorization.');
+      if (b.resource !== undefined && b.resource.replace(/\/$/, '') !== c.resource.replace(/\/$/, '')) return oauthError(reply, 400, 'invalid_target', 'The resource does not match the authorization.');
       return issueFor(client, c.user, c.resource, random(12));
     }
 
@@ -332,7 +334,7 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
       }
       const client = await store.getClient(r.clientId);
       if (r.expiresAt < now() || client === undefined || b.client_id !== r.clientId) return oauthError(reply, 400, 'invalid_grant', 'The refresh token is not valid for this client.');
-      if (b.resource !== undefined && b.resource !== r.resource) return oauthError(reply, 400, 'invalid_target', 'The resource does not match.');
+      if (b.resource !== undefined && b.resource.replace(/\/$/, '') !== r.resource.replace(/\/$/, '')) return oauthError(reply, 400, 'invalid_target', 'The resource does not match.');
       if (await store.familyRevoked(r.family)) return oauthError(reply, 400, 'invalid_grant', 'This sign-in was ended.');
       return issueFor(client, r.user, r.resource, r.family);
     }
