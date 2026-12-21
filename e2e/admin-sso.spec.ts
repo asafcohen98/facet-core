@@ -13,8 +13,10 @@ const CONSOLE = 'http://127.0.0.1:5181/';
 async function tokenFor(sub: string): Promise<string> {
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
   const r = await fetch(`${IDP}/authorize`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ redirect_uri: CONSOLE, state: 's', code_challenge: challenge, sub }) });
   const code = new URL(r.headers.get('location') ?? '').searchParams.get('code') ?? '';
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
   const t = (await (await fetch(`${IDP}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: CONSOLE, client_id: 'cordon-console', code_verifier: verifier }) })).json()) as { access_token: string };
   return t.access_token;
 }
@@ -30,6 +32,7 @@ const signInAs = async (page: Page, name: string) => {
 test('a finance manager signs in with the company IdP, reads her tenant\'s log and opens what a person saw', async ({ page }) => {
   // Sam (support) uses an agent at Orbitly: one render through the proxy.
   const sam = await tokenFor('sam@orbitly');
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
   const render = await fetch(`${PROXY}/v1/render`, { method: 'POST', headers: { authorization: `Bearer ${sam}`, 'content-type': 'application/json' }, body: JSON.stringify({ widget: 'invoices', params: { customer: 'ACME-114' } }) });
   expect(render.status).toBe(200);
 
