@@ -10,9 +10,8 @@ import { AcmeInvoices } from '../portal/AcmeInvoices';
 import './app.css';
 
 const app = new App({ name: 'acme-billing-invoices', version: '1.0.0' }, {}, { autoResize: true });
+// The client listens to the host itself: the assistant's tool call (which invoices) and the frame's size.
 const cordon = createMcpAppClient(app);
-// The assistant's tool call chose which invoices; this page shows exactly that render.
-app.ontoolresult = (result) => cordon.receive(result.structuredContent);
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');

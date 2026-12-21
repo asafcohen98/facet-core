@@ -1,7 +1,7 @@
 // The company's own component inside an MCP host: the same headless view, fed through the host bridge.
 import { describe, expect, it, vi } from 'vitest';
 import type { UiPayload } from '@facet/contract';
-import { createCordonView, createMcpAppClient, MCP_APP_TOOLS, type McpAppBridge } from './index';
+import { APP_LAYOUT, createCordonView, createMcpAppClient, layoutFromHost, layoutOf, MCP_APP_TOOLS, type McpAppBridge } from './index';
 
 const payload = (renderId: string, paid: number): UiPayload => ({
   version: 1, renderId, widget: 'invoices', kind: 'table', title: 'Invoices',
@@ -54,5 +54,37 @@ describe('createMcpAppClient', () => {
     bump();
     await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.refresh)).toBe(true));
     stop();
+  });
+
+  it('listens to an App itself and keeps the page\'s own handlers', async () => {
+    const { bridge, calls } = host();
+    const seen: unknown[] = [];
+    const app = Object.assign(bridge, {
+      ontoolresult: (r: unknown) => seen.push(r) as unknown,
+      onhostcontextchanged: undefined as unknown,
+      getHostContext: () => ({ containerDimensions: { maxWidth: 720 }, theme: 'dark', platform: 'desktop' }),
+    });
+    const cordon = createMcpAppClient(app, { watchMs: 60_000 });
+    const view = createCordonView(cordon, 'invoices', {}, { live: false });
+    const stop = view.subscribe(() => undefined);
+    (app.ontoolresult as (r: unknown) => void)({ structuredContent: { renderId: 'r9' } });
+    await vi.waitFor(() => expect(view.get().status).toBe('ready'));
+    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r9' } });
+    expect(seen).toHaveLength(1);
+    expect(cordon.layout()).toMatchObject({ surface: 'agent', width: 720, compact: false, theme: 'dark' });
+    const layouts: unknown[] = [];
+    cordon.onLayout((l) => layouts.push(l));
+    (app.onhostcontextchanged as (c: unknown) => void)({ containerDimensions: { width: 360 }, platform: 'mobile' });
+    expect(layouts).toEqual([expect.objectContaining({ width: 360, compact: true, touch: true, theme: 'dark' })]);
+    stop();
+  });
+});
+
+describe('layout', () => {
+  it('reads the host context, and is the app layout outside an agent', () => {
+    expect(layoutFromHost({ containerDimensions: { width: 600 } })).toMatchObject({ surface: 'agent', compact: true });
+    expect(layoutFromHost({ containerDimensions: { maxWidth: 900 } }, 700)).toMatchObject({ width: 700, compact: false });
+    expect(layoutFromHost(undefined)).toMatchObject({ surface: 'agent', width: undefined, compact: false });
+    expect(layoutOf({})).toBe(APP_LAYOUT);
   });
 });

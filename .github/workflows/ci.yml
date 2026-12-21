@@ -55,6 +55,14 @@ jobs:
         run: docker compose config -q
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
+      - name: Acme's own invoice table fits inside an AI agent
+        run: pnpm --filter @facet/mcp-apps fit-check ../../apps/acme/dist/cordon/invoices.html --payload ../../apps/acme/fit/invoices.payload.json --out ../../fit-report --title "Acme invoices"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fit-report
+          path: fit-report/
+          retention-days: 14
       - name: End-to-end demo script
         run: pnpm e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

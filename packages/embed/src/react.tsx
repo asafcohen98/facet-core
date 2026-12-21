@@ -6,6 +6,7 @@ import type { ActionOutcome, UiPayload } from '@facet/contract';
 import { UiPayload as UiPayloadSchema } from '@facet/contract';
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, WidgetView } from '@facet/ui';
 import type { CordonActivityEntry, CordonActivityPage, CordonApproval, CordonClient } from './client';
+import { APP_LAYOUT, isLayoutSource, type CordonLayout } from './layout';
 import { createCordonView, type CordonView, type CordonViewOptions, type CordonViewState } from './view';
 
 export interface CordonWidgetProps {
@@ -256,4 +257,16 @@ export function useCordonView(client: CordonClient, widget: string, params: Reco
   const view = useMemo(() => createCordonView(client, widget, JSON.parse(key) as Record<string, string>, live === undefined ? {} : { live }), [client, widget, key, live]);
   const state = useSyncExternalStore(view.subscribe, view.get, view.get);
   return { state, act: view.act, has: view.has, refresh: view.refresh, view };
+}
+
+const noLayout = () => () => undefined;
+/**
+ * Where the component is showing: the company's app, or inside an AI agent with the host's width, theme and
+ * platform. Use `compact` to show fewer columns in a narrow frame; the same component serves both places.
+ */
+export function useCordonLayout(client: CordonClient): CordonLayout {
+  const source = isLayoutSource(client) ? client : undefined;
+  const subscribe = useCallback((fn: () => void) => (source === undefined ? noLayout() : source.onLayout(fn)), [source]);
+  const get = useCallback(() => (source === undefined ? APP_LAYOUT : source.layout()), [source]);
+  return useSyncExternalStore(subscribe, get, get);
 }

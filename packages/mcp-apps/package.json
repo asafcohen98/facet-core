@@ -11,7 +11,8 @@
     "build:app": "tsx scripts/build-app.ts",
     "dev": "tsx scripts/build-app.ts && tsx watch src/main.ts",
     "start": "tsx scripts/build-app.ts && tsx src/main.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "fit-check": "tsx scripts/fit-check.ts"
   },
   "dependencies": {
     "@facet/contract": "workspace:*",
@@ -35,6 +36,7 @@
     "@facet/engine": "workspace:*",
     "@facet/oauth-broker": "workspace:*",
     "@facet/proxy": "workspace:*",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

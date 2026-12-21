@@ -4,18 +4,19 @@
 // goes through Cordon's Action Gate. Nothing here decides who may see or do what.
 import { useState } from 'react';
 import type { CordonClient, CordonViewAction, CordonViewRow } from '@facet/embed';
-import { useCordonView } from '@facet/embed/react';
+import { useCordonLayout, useCordonView } from '@facet/embed/react';
 import { Button, Input } from '@facet/ui';
 
 type ActionOutcome = Awaited<ReturnType<CordonClient['act']>>;
 
 /** The columns Acme Billing has always shown, in its order. Cordon decides which of them this person gets. */
-const COLUMNS: readonly { key: string; label: string; money?: boolean }[] = [
-  { key: 'number', label: 'Invoice' },
+/** In a narrow frame (a phone, or inside an AI agent) only the `compact` columns show. */
+const COLUMNS: readonly { key: string; label: string; money?: boolean; compact?: boolean }[] = [
+  { key: 'number', label: 'Invoice', compact: true },
   { key: 'issued_on', label: 'Issued' },
   { key: 'amount_paid', label: 'Paid', money: true },
-  { key: 'refundable', label: 'Can refund', money: true },
-  { key: 'status', label: 'Status' },
+  { key: 'refundable', label: 'Can refund', money: true, compact: true },
+  { key: 'status', label: 'Status', compact: true },
   { key: 'contact_email', label: 'Billing contact' },
   { key: 'card_last4', label: 'Card' },
   { key: 'internal_note', label: 'Internal note' },
@@ -54,6 +55,7 @@ function RefundForm({ row, action, onAct, onClose }: { row: CordonViewRow; actio
 
 export function AcmeInvoices({ client, customer }: { client: CordonClient; customer: string }) {
   const { state, act, has } = useCordonView(client, 'invoices', { customer });
+  const { compact } = useCordonLayout(client);
   const [open, setOpen] = useState<string>();
   const [said, setSaid] = useState<{ ok: boolean; text: string }>();
   const refundOn = async (row: CordonViewRow, input: Record<string, unknown>) => {
@@ -65,9 +67,9 @@ export function AcmeInvoices({ client, customer }: { client: CordonClient; custo
   if (state.status === 'loading') return <p className="text-muted-foreground text-sm">Loading invoices…</p>;
   if (state.status === 'error') return <p role="alert" className="text-destructive text-sm">{state.reason}</p>;
   if (state.status === 'unavailable') return <p className="text-muted-foreground text-sm">{state.reason}</p>;
-  const cols = COLUMNS.filter((c) => has(c.key));
+  const cols = COLUMNS.filter((c) => has(c.key) && (!compact || c.compact === true));
   return (
-    <div className="grid gap-3 rounded-xl border bg-white p-5" data-testid="acme-own-invoices">
+    <div className={compact ? 'grid gap-3 rounded-xl border bg-white p-3' : 'grid gap-3 rounded-xl border bg-white p-5'} data-testid="acme-own-invoices">
       <div className="flex items-baseline justify-between">
         <h2 className="text-lg font-semibold">Invoices</h2>
         <span className="text-muted-foreground text-xs">{state.rows.length} invoices</span>

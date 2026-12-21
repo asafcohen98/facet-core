@@ -124,3 +124,30 @@ What stays the same:
 - The page has no network inside the host (its CSP allows none), so it can reach Cordon only through the
   host's bridge.
 - If your page can't be fetched, people see Cordon's ready-made widget, or the last copy that loaded.
+
+### Fit the frame
+
+Inside an agent the component sits in a frame as wide as the chat column, narrower on a phone, in the
+host's light or dark theme. `useCordonLayout(client)` tells it where it is (`surface`, `width`, `compact`,
+`theme`, `touch`); in the company's own app it reports `surface: 'app'` and nothing changes:
+
+```tsx
+const { compact } = useCordonLayout(client);
+const columns = compact ? COLUMNS.filter((c) => c.essential) : COLUMNS;
+```
+
+Acme's invoice table shows three columns in a narrow frame and all of them on its own site.
+
+### Check that it fits
+
+```
+pnpm --filter @facet/mcp-apps fit-check path/to/page.html --payload sample-payload.json --out fit-report
+```
+
+It opens the page in a stand-in host at desktop width (light and dark) and phone width, with the host's
+CSP, before and after pressing its first button. `fit-report/report.md` lists what would break it (the page
+scrolling sideways, files loaded from the network, nothing shown) and what to improve (columns hidden
+behind sideways scrolling, fixed-position dialogs the frame cuts off, small tap targets on a phone, a bright
+panel in dark mode, a frame taller than hosts show), with a screenshot of every frame. It exits with 1 when
+something would break, so it can run in the company's CI. The sample payload is any render of the widget,
+such as one saved from a test.

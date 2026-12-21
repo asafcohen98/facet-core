@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "renderId": "fit-check",
+  "widget": "invoices",
+  "kind": "table",
+  "title": "Invoices",
+  "fields": [
+    {
+      "key": "number",
+      "label": "Invoice",
+      "treatment": "clear",
+      "format": "text",
+      "toModel": true
+    },
+    {
+      "key": "customer",
+      "label": "Customer",
+      "treatment": "clear",
+      "format": "text",
+      "toModel": true
+    },
+    {
+      "key": "contact_email",
+      "label": "Billing contact",
+      "treatment": "clear",
+      "format": "text",
+      "toModel": false
+    },
+    {
+      "key": "card_last4",
+      "label": "Card",
+      "treatment": "clear",
+      "format": "text",
+      "toModel": false
+    },
+    {
+      "key": "amount_paid",
+      "label": "Paid",
+      "treatment": "clear",
+      "format": "currency",
+      "toModel": true
+    },
+    {
+      "key": "refundable",
+      "label": "Refundable",
+      "treatment": "clear",
+      "format": "currency",
+      "toModel": false
+    },
+    {
+      "key": "status",
+      "label": "Status",
+      "treatment": "clear",
+      "format": "status",
+      "toModel": true
+    },
+    {
+      "key": "issued_on",
+      "label": "Issued",
+      "treatment": "clear",
+      "format": "date",
+      "toModel": false
+    },
+    {
+      "key": "internal_note",
+      "label": "Internal note",
+      "treatment": "clear",
+      "format": "text",
+      "toModel": false
+    }
+  ],
+  "rows": [
+    {
+      "id": "inv_o_1001",
+      "values": {
+        "number": "NW-1001",
+        "customer": "LUMEN-114",
+        "contact_email": "dana@lumen.example",
+        "card_last4": "4242",
+        "amount_paid": 1240,
+        "refundable": 1240,
+        "status": "paid",
+        "issued_on": "2026-11-02",
+        "internal_note": "Annual plan, renegotiated in Q3."
+      },
+      "actions": [
+        {
+          "id": "refund",
+          "label": "Refund",
+          "capability": "fit-check",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "inputs": [
+            {
+              "name": "amount",
+              "label": "Amount (USD)",
+              "type": "number",
+              "required": true,
+              "min": 0.01,
+              "max": 1240
+            },
+            {
+              "name": "reason",
+              "label": "Reason",
+              "type": "string",
+              "required": false,
+              "maxLength": 200
+            }
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "inv_o_1002",
+      "values": {
+        "number": "NW-1002",
+        "customer": "LUMEN-114",
+        "contact_email": "dana@lumen.example",
+        "card_last4": "4242",
+        "amount_paid": 120,
+        "refundable": 120,
+        "status": "paid",
+        "issued_on": "2026-12-01",
+        "internal_note": "Seat top-up."
+      },
+      "actions": [
+        {
+          "id": "refund",
+          "label": "Refund",
+          "capability": "fit-check",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "inputs": [
+            {
+              "name": "amount",
+              "label": "Amount (USD)",
+              "type": "number",
+              "required": true,
+              "min": 0.01,
+              "max": 120
+            },
+            {
+              "name": "reason",
+              "label": "Reason",
+              "type": "string",
+              "required": false,
+              "maxLength": 200
+            }
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "inv_o_1003",
+      "values": {
+        "number": "NW-1003",
+        "customer": "BLUEPINE-07",
+        "contact_email": "li@bluepine.example",
+        "card_last4": "1881",
+        "amount_paid": 860,
+        "refundable": 860,
+        "status": "paid",
+        "issued_on": "2026-12-05",
+        "internal_note": "Paid late twice."
+      },
+      "actions": [
+        {
+          "id": "refund",
+          "label": "Refund",
+          "capability": "fit-check",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "inputs": [
+            {
+              "name": "amount",
+              "label": "Amount (USD)",
+              "type": "number",
+              "required": true,
+              "min": 0.01,
+              "max": 860
+            },
+            {
+              "name": "reason",
+              "label": "Reason",
+              "type": "string",
+              "required": false,
+              "maxLength": 200
+            }
+          ],
+          "notes": []
+        }
+      ]
+    }
+  ],
+  "notices": []
+}

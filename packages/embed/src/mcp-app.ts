@@ -5,6 +5,7 @@
 // still goes through Cordon's Render and Action Gates with the person's own sign-in.
 import type { ActionOutcome, UiPayload } from '@facet/contract';
 import type { CordonClient, RenderOutcome } from './client';
+import { layoutFromHost, type CordonLayout, type CordonLayoutSource } from './layout';
 
 /** Tool names of Cordon's MCP server that only widget apps may call. */
 export const MCP_APP_TOOLS = { payload: 'facet_payload', refresh: 'facet_refresh', act: 'facet_act', version: 'facet_version' } as const;
@@ -12,14 +13,49 @@ export const MCP_APP_TOOLS = { payload: 'facet_payload', refresh: 'facet_refresh
 /** The part of the MCP Apps bridge (`App` from @modelcontextprotocol/ext-apps) this client uses. */
 export interface McpAppBridge {
   callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<{ isError?: boolean | undefined; structuredContent?: unknown }>;
+  /** The host's frame size, theme and platform. */
+  getHostContext?(): unknown;
+  /** When present (as on `App`), the client listens to these itself; any handler already set still runs. */
+  ontoolresult?: unknown;
+  onhostcontextchanged?: unknown;
 }
 
-export interface McpAppClient extends CordonClient {
-  /** Hand it every tool result the host delivers: `app.ontoolresult = (r) => cordon.receive(r.structuredContent)`. */
+export interface McpAppClient extends CordonClient, CordonLayoutSource {
+  /** A tool result from the host. Called for you when the bridge is an `App`; call it yourself for other hosts. */
   receive(structuredContent: unknown): void;
+  /** A host context change. Called for you when the bridge is an `App`. */
+  receiveHost(ctx: unknown): void;
+}
+
+type Handler = (params: unknown) => void;
+/** Adds our handler to an `App` event setter without dropping the one the page set. */
+function listen(bridge: McpAppBridge, key: 'ontoolresult' | 'onhostcontextchanged', fn: Handler): void {
+  if (!(key in bridge)) return;
+  const target = bridge as unknown as Record<string, Handler | undefined>;
+  const before = target[key];
+  target[key] = (params) => {
+    fn(params);
+    if (typeof before === 'function') before(params);
+  };
 }
 
 export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: number } = {}): McpAppClient {
+  let hostCtx: Record<string, unknown> = {};
+  const frameWidth = () => (typeof globalThis.innerWidth === 'number' ? globalThis.innerWidth : undefined);
+  let layout: CordonLayout = layoutFromHost(hostCtx, frameWidth());
+  const layoutFns = new Set<(l: CordonLayout) => void>();
+  const relayout = () => {
+    const next = layoutFromHost(hostCtx, frameWidth());
+    if (JSON.stringify(next) === JSON.stringify(layout)) return;
+    layout = next;
+    for (const fn of [...layoutFns]) fn(layout);
+  };
+  // The host gives its context when the page connects; read it again whenever something arrives.
+  const syncHost = () => {
+    const ctx = bridge.getHostContext?.();
+    if (ctx !== null && typeof ctx === 'object') hostCtx = { ...hostCtx, ...(ctx as Record<string, unknown>) };
+    relayout();
+  };
   let renderId: string | undefined;
   let delivered = false;
   let waiters: ((id: string) => void)[] = [];
@@ -27,8 +63,19 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
   const current = () => (renderId === undefined ? new Promise<string>((resolve) => waiters.push(resolve)) : Promise.resolve(renderId));
   const payloadOf = (r: { isError?: boolean | undefined; structuredContent?: unknown } | undefined) => (r === undefined || r.isError === true ? undefined : (r.structuredContent as { payload?: UiPayload } | undefined)?.payload);
 
-  return {
+  const client: McpAppClient = {
+    layout: () => layout,
+    onLayout(fn) {
+      layoutFns.add(fn);
+      return () => layoutFns.delete(fn);
+    },
+    receiveHost(ctx) {
+      if (ctx === null || typeof ctx !== 'object') return;
+      hostCtx = { ...hostCtx, ...(ctx as Record<string, unknown>) };
+      relayout();
+    },
     receive(structuredContent) {
+      syncHost();
       const id = (structuredContent as { renderId?: unknown } | undefined)?.renderId;
       if (typeof id !== 'string' || id === '') return;
       const fresh = renderId !== undefined && id !== renderId;
@@ -42,6 +89,7 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
     // screen that call rendered, then renders that same request again after an action or a change.
     async render(): Promise<RenderOutcome> {
       const id = await current();
+      syncHost();
       const first = !delivered;
       delivered = true;
       const r = await bridge.callServerTool({ name: first ? MCP_APP_TOOLS.payload : MCP_APP_TOOLS.refresh, arguments: { renderId: id } }).catch(() => undefined);
@@ -75,4 +123,8 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
       };
     },
   };
+  listen(bridge, 'ontoolresult', (r) => client.receive((r as { structuredContent?: unknown } | undefined)?.structuredContent));
+  listen(bridge, 'onhostcontextchanged', (ctx) => client.receiveHost(ctx));
+  if (typeof globalThis.addEventListener === 'function') globalThis.addEventListener('resize', relayout);
+  return client;
 }
