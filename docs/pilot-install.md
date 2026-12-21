@@ -64,8 +64,9 @@ docker compose up -d
    [operations.md](operations.md#admin-console-and-sign-in).
 3. **Flags.** A flagd file or service, or an HTTP endpoint. Cordon sends `targetingKey` (the person),
    `tenantId` and `roles`.
-4. **Backend.** `CORDON_BACKEND_URL`, your OpenAPI file, and how Cordon authenticates to it (a service
-   key or OAuth client credentials).
+4. **Backend.** `CORDON_BACKEND_URL`, your OpenAPI file, and how Cordon authenticates to it: a short-lived
+   token Cordon signs per call (`cordon-jwt`, see [onboarding.md](onboarding.md)), OAuth client
+   credentials, or a service key.
 5. **The manifest** says which screens exist, who sees which field, and what each action needs. Start
    from `config/manifest.billing.yaml`; the check tells you if it names anything your OpenAPI file lacks.
 

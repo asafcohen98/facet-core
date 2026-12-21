@@ -3,7 +3,8 @@
 A self-hosted **GenUI mapping and enforcement proxy** between AI agents and a company's existing stack.
 It connects to the company's own auth, permissions, feature flags and backend APIs, and makes them hold
 when an agent renders UI or takes an action. See [CLAUDE.md](CLAUDE.md), [PLAN.md](PLAN.md) and
-[docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](docs/architecture.md). To put it in front of your own product, start with
+[docs/onboarding.md](docs/onboarding.md).
 
 ## Quick start
 
