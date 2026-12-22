@@ -72,6 +72,8 @@ export interface FitMeasure {
 /** What happened around the frame while it ran. */
 export interface FitRun {
   readonly toolCalls: readonly string[];
+  /** Calls made without the open view's key (Cordon refuses those). */
+  readonly withoutView?: readonly string[] | undefined;
   readonly blocked: readonly string[];
   readonly errors: readonly string[];
 }
@@ -83,6 +85,8 @@ export function judgeFit(profile: FitProfile, where: string, m: FitMeasure, run?
   const out: FitFinding[] = [];
   const add = (level: FitLevel, message: string) => out.push({ level, where, message });
   if (run !== undefined && !run.toolCalls.includes('facet_payload')) add('fail', 'It never asked Cordon for its data. Create the client with createMcpAppClient(app) and call app.connect().');
+  const noKey = [...new Set(run?.withoutView ?? [])];
+  if (noKey.length > 0) add('fail', `${noKey.join(', ')} went without the open view's key, so Cordon will refuse ${noKey.length === 1 ? 'it' : 'them'}. Use createMcpAppClient(app), or pass the key from the tool result's _meta["cordon/view"] as \`view\`.`);
   if (m.text < 5) add('fail', 'Nothing readable showed.');
   if (m.scrollWidth > m.width + 1) {
     const who = m.sticking.map((s) => s.el).slice(0, 3).join(', ');

@@ -9,6 +9,8 @@ import { layoutFromHost, type CordonLayout, type CordonLayoutSource } from './la
 
 /** Tool names of Cordon's MCP server that only widget apps may call. */
 export const MCP_APP_TOOLS = { payload: 'facet_payload', refresh: 'facet_refresh', act: 'facet_act', version: 'facet_version' } as const;
+/** Where the widget tool's result carries the open view's key: `_meta`, which the host gives the page and not the model. */
+export const MCP_APP_VIEW_META = 'cordon/view';
 
 /** The part of the MCP Apps bridge (`App` from @modelcontextprotocol/ext-apps) this client uses. */
 export interface McpAppBridge {
@@ -21,8 +23,8 @@ export interface McpAppBridge {
 }
 
 export interface McpAppClient extends CordonClient, CordonLayoutSource {
-  /** A tool result from the host. Called for you when the bridge is an `App`; call it yourself for other hosts. */
-  receive(structuredContent: unknown): void;
+  /** A tool result from the host (its structuredContent and _meta). Called for you when the bridge is an `App`; call it yourself for other hosts. */
+  receive(structuredContent: unknown, meta?: unknown): void;
   /** A host context change. Called for you when the bridge is an `App`. */
   receiveHost(ctx: unknown): void;
 }
@@ -57,6 +59,8 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
     relayout();
   };
   let renderId: string | undefined;
+  // The open view's key: Cordon refuses widget-only calls without it, so a model calling them directly cannot.
+  let view: string | undefined;
   let delivered = false;
   let waiters: ((id: string) => void)[] = [];
   const changed = new Set<(reason: string) => void>();
@@ -74,8 +78,10 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
       hostCtx = { ...hostCtx, ...(ctx as Record<string, unknown>) };
       relayout();
     },
-    receive(structuredContent) {
+    receive(structuredContent, meta) {
       syncHost();
+      const key = (meta as Record<string, unknown> | undefined)?.[MCP_APP_VIEW_META];
+      if (typeof key === 'string' && key !== '') view = key;
       const id = (structuredContent as { renderId?: unknown } | undefined)?.renderId;
       if (typeof id !== 'string' || id === '') return;
       const fresh = renderId !== undefined && id !== renderId;
@@ -92,14 +98,14 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
       syncHost();
       const first = !delivered;
       delivered = true;
-      const r = await bridge.callServerTool({ name: first ? MCP_APP_TOOLS.payload : MCP_APP_TOOLS.refresh, arguments: { renderId: id } }).catch(() => undefined);
+      const r = await bridge.callServerTool({ name: first ? MCP_APP_TOOLS.payload : MCP_APP_TOOLS.refresh, arguments: { renderId: id, view } }).catch(() => undefined);
       const p = payloadOf(r);
       if (p === undefined) return { ok: false, status: 410, reason: 'This view expired. Ask again.' };
       renderId = p.renderId;
       return { ok: true, payload: p };
     },
     async act(capability, input) {
-      const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.act, arguments: { capability, input } }).catch(() => undefined);
+      const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.act, arguments: { capability, input, view } }).catch(() => undefined);
       const out = (r?.structuredContent as { outcome?: ActionOutcome } | undefined)?.outcome;
       return out ?? { outcome: 'failed', reason: 'No answer from Cordon.', rule: 'mcp:no-answer' };
     },
@@ -108,7 +114,8 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
       let seen: number | undefined;
       let stopped = false;
       const tick = async () => {
-        const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.version, arguments: {} }).catch(() => undefined);
+        if (view === undefined) return;
+        const r = await bridge.callServerTool({ name: MCP_APP_TOOLS.version, arguments: { view } }).catch(() => undefined);
         const v = (r?.structuredContent as { version?: unknown } | undefined)?.version;
         if (stopped || typeof v !== 'number') return;
         if (seen !== undefined && v !== seen) onChange('change');
@@ -123,7 +130,10 @@ export function createMcpAppClient(bridge: McpAppBridge, opts: { watchMs?: numbe
       };
     },
   };
-  listen(bridge, 'ontoolresult', (r) => client.receive((r as { structuredContent?: unknown } | undefined)?.structuredContent));
+  listen(bridge, 'ontoolresult', (r) => {
+    const res = r as { structuredContent?: unknown; _meta?: unknown } | undefined;
+    client.receive(res?.structuredContent, res?._meta);
+  });
   listen(bridge, 'onhostcontextchanged', (ctx) => client.receiveHost(ctx));
   if (typeof globalThis.addEventListener === 'function') globalThis.addEventListener('resize', relayout);
   return client;

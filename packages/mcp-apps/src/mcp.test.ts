@@ -7,7 +7,10 @@ import type { ActionOutcome, UiView } from '@facet/contract';
 import { loadManifest } from '@facet/manifest';
 import { buildProxy, createDemoStack } from '@facet/proxy';
 import { describe, expect, it } from 'vitest';
-import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, httpProxyClient } from './mcp';
+import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, VIEW_META, httpProxyClient } from './mcp';
+
+/** The open view's key: in the tool result's _meta, for the widget's page and not the model. */
+const viewOf = (r: { _meta?: Record<string, unknown> | undefined }) => r._meta?.[VIEW_META] as string;
 import { buildServer } from './server';
 import { connectTestClient, injectFetch } from './testing';
 
@@ -38,11 +41,14 @@ describe('MCP Apps adapter', () => {
     expect(modelText).not.toContain('dana@');
     expect(modelText).not.toContain('eyJ');
     const renderId = (r.structuredContent as { renderId: string }).renderId;
-    const p = await client.callTool({ name: PAYLOAD_TOOL, arguments: { renderId } });
+    const view = viewOf(r);
+    expect(view).toMatch(/^[\w-]{32}$/);
+    expect(modelText + JSON.stringify(r.structuredContent)).not.toContain(view);
+    const p = await client.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view } });
     const payload = (p.structuredContent as { payload: UiView }).payload;
     expect(payload.rows[0]!.values.contact_email).toBe('dana@lumen.example');
     const cap = payload.rows.find((x) => x.values.number === 'NW-1001')!.actions[0]!.capability;
-    const a = await client.callTool({ name: ACT_TOOL, arguments: { capability: cap, input: { amount: 740 } } });
+    const a = await client.callTool({ name: ACT_TOOL, arguments: { capability: cap, input: { amount: 740 }, view } });
     expect((a.structuredContent as { outcome: ActionOutcome }).outcome).toMatchObject({ outcome: 'pending_approval' });
     const audit = (await proxy.inject({ method: 'GET', url: '/demo/audit?tenant=northwind' })).json() as { entries: { surface: string; kind: string }[] };
     expect(audit.entries.filter((e) => e.surface === 'mcp').map((e) => e.kind)).toEqual(['render', 'action']);
@@ -52,8 +58,40 @@ describe('MCP Apps adapter', () => {
     const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
     const r = await sam.callTool({ name: 'invoices', arguments: {} });
     const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
-    const p = await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId: (r.structuredContent as { renderId: string }).renderId } });
-    expect(p.isError).toBe(true);
+    const own = viewOf(await vera.callTool({ name: 'invoices', arguments: {} }));
+    const renderId = (r.structuredContent as { renderId: string }).renderId;
+    expect((await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view: own } })).isError).toBe(true);
+    expect((await vera.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view: viewOf(r) } })).isError).toBe(true);
+  });
+
+  it('refuses every widget-only call without the open view\'s key, as a model calling them directly would make it', async () => {
+    const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
+    const r = await sam.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
+    const renderId = (r.structuredContent as { renderId: string }).renderId;
+    const leaked = (x: unknown) => JSON.stringify(x).includes('dana@');
+    for (const args of [{ renderId }, { renderId, view: 'not-the-key-for-this-open-view' }]) {
+      const p = await sam.callTool({ name: PAYLOAD_TOOL, arguments: args });
+      expect(p.isError).toBe(true);
+      expect(leaked(p)).toBe(false);
+      const again = await sam.callTool({ name: REFRESH_TOOL, arguments: args });
+      expect(again.isError).toBe(true);
+      expect(leaked(again)).toBe(false);
+    }
+    expect((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).isError).toBe(true);
+    expect((await sam.callTool({ name: ACT_TOOL, arguments: { capability: 'x', input: {} } })).isError).toBe(true);
+    // The widget's own page, with the key, still gets everything.
+    expect(leaked(await sam.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view: viewOf(r) } }))).toBe(true);
+  });
+
+  it('closes a view that has not been used for a while', () => {
+    let now = 0;
+    const cache = new PayloadCache(() => now);
+    const key = cache.openView('sam', 'invoices');
+    now += 29 * 60_000;
+    expect(cache.view('sam', key)).toBe('invoices');
+    expect(cache.view('vera', key)).toBeUndefined();
+    now += 31 * 60_000;
+    expect(cache.view('sam', key)).toBeUndefined();
   });
 });
 
@@ -62,18 +100,20 @@ describe('live changes in an open widget', () => {
     const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
     const r = await sam.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
     const renderId = (r.structuredContent as { renderId: string }).renderId;
-    const v0 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
+    const view = viewOf(r);
+    const v0 = ((await sam.callTool({ name: VERSION_TOOL, arguments: { view } })).structuredContent as { version: number }).version;
 
     await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'northwind', flag: 'refunds_v2', value: false } });
-    const v1 = ((await sam.callTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version: number }).version;
+    const v1 = ((await sam.callTool({ name: VERSION_TOOL, arguments: { view } })).structuredContent as { version: number }).version;
     expect(v1).toBeGreaterThan(v0);
 
-    const again = await sam.callTool({ name: REFRESH_TOOL, arguments: { renderId } });
+    const again = await sam.callTool({ name: REFRESH_TOOL, arguments: { renderId, view } });
     const payload = (again.structuredContent as { payload: UiView }).payload;
     expect(payload.rows.every((x) => x.actions.length === 0)).toBe(true);
     await proxy.inject({ method: 'POST', url: '/demo/flags', payload: { tenant: 'northwind', flag: 'refunds_v2', value: true } });
 
     const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
-    expect((await vera.callTool({ name: REFRESH_TOOL, arguments: { renderId } })).isError).toBe(true);
+    const veraView = viewOf(await vera.callTool({ name: 'invoices', arguments: {} }));
+    expect((await vera.callTool({ name: REFRESH_TOOL, arguments: { renderId, view: veraView } })).isError).toBe(true);
   });
 });

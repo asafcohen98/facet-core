@@ -13,7 +13,8 @@ interface FitConfig {
   payload: unknown;
 }
 const cfg = (window as unknown as { __FIT__: FitConfig }).__FIT__;
-const state = { initialized: false, toolCalls: [] as string[], sizes: [] as { width?: number | undefined; height?: number | undefined }[] };
+const VIEW = 'fit-check-open-view-key';
+const state = { initialized: false, toolCalls: [] as string[], withoutView: [] as string[], sizes: [] as { width?: number | undefined; height?: number | undefined }[] };
 (window as unknown as { __FIT_STATE__: typeof state }).__FIT_STATE__ = state;
 
 document.body.style.cssText = `margin:0;padding:0;background:${cfg.theme === 'dark' ? '#262624' : '#ffffff'}`;
@@ -37,6 +38,8 @@ const bridge = new AppBridge(null, { name: 'cordon-fit-check', version: '1.0.0' 
 });
 bridge.oncalltool = async (params) => {
   state.toolCalls.push(params.name);
+  // Cordon refuses a widget-only call without the open view's key; record it, then answer as usual.
+  if ((params.arguments as { view?: unknown } | undefined)?.view !== VIEW) state.withoutView.push(params.name);
   switch (params.name) {
     case 'facet_payload':
     case 'facet_refresh':
@@ -55,7 +58,7 @@ bridge.onsizechange = ({ width, height }) => {
 };
 bridge.oninitialized = () => {
   state.initialized = true;
-  void bridge.sendToolResult({ content: text('Showing it to the person.'), structuredContent: { renderId: 'fit-check', widget: 'fit-check' } });
+  void bridge.sendToolResult({ content: text('Showing it to the person.'), structuredContent: { renderId: 'fit-check', widget: 'fit-check' }, _meta: { 'cordon/view': VIEW } });
 };
 
 // Listen before the page loads, so its first message is not missed. The frame's window stays the same object

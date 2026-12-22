@@ -9,7 +9,8 @@ import { loadManifest } from '@facet/manifest';
 import { HTTP_TOOL, PayloadCache, buildServer, httpProxyClient, httpTargets } from '@facet/mcp-apps';
 import { connectTestClient, injectFetch } from '@facet/mcp-apps/testing';
 import { buildProxy, createDemoStack } from '@facet/proxy';
-import type { CordonRequest, CordonResponse } from '../src/runtime';
+import type { HostedRequest, OpenResult } from '../src/host';
+import type { CordonResponse } from '../src/runtime';
 
 const wp = (p: string) => readFileSync(fileURLToPath(new URL(`../../../apps/watchpost/${p}`, import.meta.url)), 'utf8');
 
@@ -44,11 +45,16 @@ export async function watchpostCordon(userId = 'sam@northwind') {
   const token = ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
   const client = await connectTestClient(mcp, token);
   const seen: string[] = [];
-  const answer = async (req: CordonRequest): Promise<CordonResponse> => {
+  // The assistant calls the widget's tool, as in Claude; the result's _meta carries the open view's key.
+  const open = async (): Promise<OpenResult> => (await client.callTool({ name: 'alerts', arguments: { teamId: 'northwind' } })) as OpenResult;
+  const answer = async (req: HostedRequest): Promise<CordonResponse> => {
     seen.push(`${req.method} ${req.path}`);
-    const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }) } });
-    const sc = res.structuredContent as { status: number; headers?: Record<string, string>; body?: string };
+    const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }), ...(req.view === undefined ? {} : { view: req.view }) } });
+    const sc = res.structuredContent as { status: number; headers?: Record<string, string>; body?: string } | undefined;
+    if (res.isError === true || sc === undefined) return { status: 403, headers: {}, body: JSON.stringify({ error: (res.content as { text?: string }[] | undefined)?.[0]?.text ?? 'Refused' }) };
     return { status: sc.status, headers: sc.headers ?? {}, body: sc.body };
   };
-  return { answer, seen, backend, close: async () => { await client.close(); await mcp.close(); await proxy.close(); } };
+  // What a model gets if it calls the bridge itself, without the key only the widget's page received.
+  const asModel = async (path: string) => client.callTool({ name: HTTP_TOOL, arguments: { method: 'GET', path } });
+  return { answer, open, asModel, seen, backend, close: async () => { await client.close(); await mcp.close(); await proxy.close(); } };
 }

@@ -19,6 +19,12 @@ describe('fit check', () => {
     expect(f.find((x) => x.level === 'warn')?.message).toMatch(/smaller than 32 px/);
   });
 
+  it('fails a page that calls Cordon without the open view\'s key', () => {
+    const f = judgeFit(desktop, 'Desktop, shown', ok, { toolCalls: ['facet_payload', 'facet_act'], withoutView: ['facet_act', 'facet_act'], blocked: [], errors: [] });
+    expect(f.map((x) => x.level)).toEqual(['fail']);
+    expect(f[0]?.message).toMatch(/^facet_act went without the open view's key, so Cordon will refuse it/);
+  });
+
   it('warns about sideways scrolling, fixed dialogs, height and bright panels in dark mode', () => {
     const f = judgeFit(dark, 'Desktop, dark', { ...ok, height: 900, scrollers: [{ el: 'div.overflow-x-auto', hidden: 240 }], fixed: ['div[role=dialog]'], panel: { el: 'div.bg-white', luminance: 1, coverage: 0.9 }, pageBackground: 1 });
     expect(f.map((x) => x.level)).toEqual(['warn', 'warn', 'warn', 'warn', 'warn']);

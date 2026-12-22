@@ -66,7 +66,10 @@ for (const profile of FIT_PROFILES) {
   // Let the page connect, ask for its data and settle.
   await page.waitForFunction(() => (window as unknown as { __FIT_STATE__?: { toolCalls: string[] } }).__FIT_STATE__?.toolCalls.includes('facet_payload') === true, undefined, { timeout: 8000 }).catch(() => undefined);
   await page.waitForTimeout(800);
-  const run = async () => ({ toolCalls: await page.evaluate(() => (window as unknown as { __FIT_STATE__: { toolCalls: string[] } }).__FIT_STATE__.toolCalls), blocked: [...blocked], errors: [...errors] });
+  const run = async () => ({ ...(await page.evaluate(() => {
+    const st = (window as unknown as { __FIT_STATE__: { toolCalls: string[]; withoutView: string[] } }).__FIT_STATE__;
+    return { toolCalls: st.toolCalls, withoutView: st.withoutView };
+  })), blocked: [...blocked], errors: [...errors] });
   const shoot = async (state: string) => {
     const file = `${profile.id}-${state}.png`;
     await page.locator('iframe[data-fit=app]').screenshot({ path: join(out, file) });

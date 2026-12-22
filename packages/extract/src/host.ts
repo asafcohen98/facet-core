@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { Browser, BrowserContext, Frame, Page } from '@playwright/test';
 import { withHostCsp } from '@facet/mcp-apps';
 import { build, type Rolldown } from 'vite';
-import type { CordonRequest, CordonResponse } from './runtime';
+import { VIEW_META, type CordonRequest, type CordonResponse } from './runtime';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 let hostJs: Promise<string> | undefined;
@@ -33,6 +33,13 @@ export interface HostFrame {
   readonly maxHeight: number;
 }
 
+/** A call as it reached the host: the app's request and the open view's key it came with, if any. */
+export type HostedRequest = CordonRequest & { readonly view?: string | undefined };
+
+/** The widget tool result the host hands the page when it opens: the open view's key, in `_meta`. */
+export type OpenResult = { readonly content: readonly unknown[]; readonly structuredContent?: unknown; readonly _meta?: Record<string, unknown> };
+const standInOpen = async (): Promise<OpenResult> => ({ content: [{ type: 'text', text: 'Showing it to the person.' }], structuredContent: {}, _meta: { [VIEW_META]: 'check-open-view-key' } });
+
 export const DESKTOP: HostFrame = { width: 720, theme: 'light', platform: 'desktop', touch: false, maxHeight: 640 };
 
 export interface Opened {
@@ -49,11 +56,17 @@ export interface Opened {
   blocked(): Promise<string[]>;
   /** Tools other than facet_http, and host features (chat message, model context, sampling, links). */
   hostUse(): Promise<string[]>;
+  /** Calls that came without the key of the view the host opened (Cordon refuses those). */
+  withoutView(): Promise<string[]>;
   /** Waits until no call has reached Cordon for `quietMs`, at most `maxMs`. */
   settle(quietMs?: number, maxMs?: number): Promise<void>;
 }
 
-export async function openInHost(browser: Browser, appHtml: string, answer: (req: CordonRequest) => Promise<CordonResponse>, frameSpec: HostFrame = DESKTOP): Promise<Opened> {
+/**
+ * `open` is the widget tool's result, as the host got it when the assistant called the tool; the host
+ * hands it to the page once the page connects, as Claude does. By default, a stand-in with a view key.
+ */
+export async function openInHost(browser: Browser, appHtml: string, answer: (req: HostedRequest) => Promise<CordonResponse>, frameSpec: HostFrame = DESKTOP, open: () => Promise<OpenResult> = standInOpen): Promise<Opened> {
   const js = await hostScript();
   const template = readFileSync(here('../check/index.html'), 'utf8');
   const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
@@ -68,9 +81,14 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
   });
   const page = await context.newPage();
   let last = Date.now();
-  await page.exposeFunction('__cordonAnswer', async (req: CordonRequest) => {
+  await page.exposeFunction('__cordonAnswer', async (req: HostedRequest) => {
     last = Date.now();
     return answer(req);
+  });
+  let opened: OpenResult | undefined;
+  await page.exposeFunction('__cordonOpen', async () => {
+    opened ??= await open();
+    return opened;
   });
   const csp: string[] = [];
   const errors: string[] = [];
@@ -100,6 +118,7 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
       const st = (window as unknown as { __CHECK_STATE__: { toolCalls: string[]; hostUse: string[] } }).__CHECK_STATE__;
       return [...st.toolCalls.filter((t) => t !== 'facet_http').map((t) => `tools/call ${t}`), ...st.hostUse];
     }),
+    withoutView: () => page.evaluate(() => (window as unknown as { __CHECK_STATE__: { withoutView: string[] } }).__CHECK_STATE__.withoutView),
     settle: async (quietMs = 800, maxMs = 8000) => {
       const start = Date.now();
       await page.waitForTimeout(quietMs);

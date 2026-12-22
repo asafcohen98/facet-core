@@ -43,7 +43,7 @@ describe('a company\'s own component in the agent', () => {
     const view = createCordonView(cordon, 'invoices', {}, { live: false });
     const stop = view.subscribe(() => undefined);
     const shown = await client.callTool({ name: 'invoices', arguments: { customer: 'LUMEN-114' } });
-    cordon.receive(shown.structuredContent);
+    cordon.receive(shown.structuredContent, shown._meta);
     await vi.waitFor(() => expect(view.get().status).toBe('ready'));
     const s = view.get();
     if (s.status !== 'ready') throw new Error('not ready');

@@ -39,6 +39,8 @@ export interface CordonNetwork {
 
 /** The MCP App tool that carries the app's API calls to Cordon. */
 export const HTTP_TOOL = 'facet_http';
+/** Where the widget tool's result carries the open view's key: `_meta`, which the host gives the page and not the model. */
+export const VIEW_META = 'cordon/view';
 
 const ABSOLUTE = /^[a-z][a-z0-9+.-]*:/i;
 
@@ -220,12 +222,50 @@ export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalT
   return net;
 }
 
-/** The transport inside an agent: the app's API call goes to Cordon's MCP server as the facet_http tool. */
-export function mcpTransport(bridge: { callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<{ isError?: boolean | undefined; structuredContent?: unknown }> }): CordonTransport {
-  return async (req) => {
-    const res = await bridge.callServerTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }) } });
+/** The part of the MCP Apps bridge (`App`) the transport uses. Set it up before `app.connect()`. */
+export interface CordonBridge {
+  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<{ isError?: boolean | undefined; structuredContent?: unknown }>;
+  /** When present (as on `App`), the transport reads the open view's key from the tool result; a handler already set still runs. */
+  ontoolresult?: unknown;
+}
+
+/**
+ * The transport inside an agent: the app's API call goes to Cordon's MCP server as the facet_http tool,
+ * with the open view's key from the widget tool's result. Cordon refuses facet_http without that key, so
+ * a model that calls the tool itself gets nothing. Calls made before the result arrives wait for it.
+ */
+export function mcpTransport(bridge: CordonBridge, opts: { waitMs?: number } = {}): CordonTransport & { receive(result: unknown): void } {
+  let view: string | undefined;
+  let waiters: (() => void)[] = [];
+  const receive = (result: unknown) => {
+    const key = ((result as { _meta?: Record<string, unknown> } | undefined)?._meta)?.[VIEW_META];
+    if (typeof key !== 'string' || key === '') return;
+    view = key;
+    for (const w of waiters) w();
+    waiters = [];
+  };
+  if ('ontoolresult' in bridge) {
+    const target = bridge as { ontoolresult?: unknown };
+    const before = target.ontoolresult;
+    target.ontoolresult = (result: unknown) => {
+      receive(result);
+      if (typeof before === 'function') (before as (r: unknown) => void)(result);
+    };
+  }
+  const opened = () => (view !== undefined ? Promise.resolve(view) : new Promise<string | undefined>((resolve) => {
+    const t = setTimeout(() => resolve(view), opts.waitMs ?? 15_000);
+    waiters.push(() => {
+      clearTimeout(t);
+      resolve(view);
+    });
+  }));
+  const send = async (req: CordonRequest): Promise<CordonResponse> => {
+    const key = await opened();
+    if (key === undefined) return { status: 502, body: JSON.stringify({ error: 'Cordon did not open this view' }) };
+    const res = await bridge.callServerTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }), view: key } });
     const sc = res.structuredContent as { status?: unknown; headers?: unknown; body?: unknown } | undefined;
     if (res.isError === true || sc === undefined || typeof sc.status !== 'number') return { status: 502, body: JSON.stringify({ error: 'Cordon did not answer this request' }) };
     return { status: sc.status, headers: (sc.headers ?? {}) as Record<string, string>, body: typeof sc.body === 'string' ? sc.body : undefined };
   };
+  return Object.assign(send, { receive });
 }

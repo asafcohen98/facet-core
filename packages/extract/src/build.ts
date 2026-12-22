@@ -46,8 +46,9 @@ export function runtimeModule(apiOrigins: readonly string[], relative: boolean):
     `import { App } from ${JSON.stringify(extApps)};`,
     `import { installCordonNetwork, mcpTransport } from ${JSON.stringify(here('./runtime.ts'))};`,
     `const app = new App({ name: 'cordon-widget', version: '1.0.0' }, {}, { autoResize: true });`,
-    `const ready = app.connect();`,
+    // Before connecting, so the tool result with the open view's key is not missed.
     `const toCordon = mcpTransport(app);`,
+    `const ready = app.connect();`,
     `globalThis.__CORDON_NET__ = installCordonNetwork({ apiOrigins: ${JSON.stringify(apiOrigins)}, relative: ${String(relative)}, transport: async (req) => { await ready; return toCordon(req); } });`,
   ].join('\n');
 }

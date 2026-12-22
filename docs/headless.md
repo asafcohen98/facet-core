@@ -229,8 +229,15 @@ answers only the operations your manifest uses, for the signed-in person:
 
 The browser check runs the lifted Watchpost table against the real chain: proxy, gates and MCP server.
 
-Cordon cannot tell a person's click in the lifted widget from a call the agent's model made to the same
-bridge, so an action through `facet_http` waits for a person's approval unless the manifest says the
+Only the widget's own page can call `facet_http`. When the assistant opens the widget, Cordon puts a key
+for that open view in the tool result's `_meta`; the host hands `_meta` to the page and keeps it out of
+the model's context. The page sends the key with every call, and Cordon refuses a call without it, so a
+model that calls the bridge itself (a host that ignores "app only") gets nothing. The extractor's network
+layer does this for you; a page you write yourself does it through `createMcpAppClient(app)`, and the fit
+check fails a page that calls Cordon without the key.
+
+If a host also leaked `_meta` to the model, Cordon still could not tell a person's click in the lifted
+widget from a call the model made, so an action through `facet_http` waits for a person's approval unless the manifest says the
 action is safe to run that way:
 
 ```yaml

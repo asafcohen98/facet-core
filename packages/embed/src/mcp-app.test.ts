@@ -32,25 +32,26 @@ describe('createMcpAppClient', () => {
     const view = createCordonView(cordon, 'invoices', {}, { live: false });
     const stop = view.subscribe(() => undefined);
     expect(view.get().status).toBe('loading');
-    cordon.receive({ renderId: 'r1', widget: 'invoices' });
+    cordon.receive({ renderId: 'r1', widget: 'invoices' }, { 'cordon/view': 'k1' });
     await vi.waitFor(() => expect(view.get().status).toBe('ready'));
-    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r1' } });
+    // Every call carries the open view's key from the result's _meta; Cordon refuses the call without it.
+    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r1', view: 'k1' } });
     expect(await view.act('inv_1', 'refund', { amount: 20 })).toMatchObject({ outcome: 'executed' });
-    expect(calls.find((c) => c.name === MCP_APP_TOOLS.act)).toEqual({ name: MCP_APP_TOOLS.act, arguments: { capability: 'cap-r1', input: { amount: 20 } } });
+    expect(calls.find((c) => c.name === MCP_APP_TOOLS.act)).toEqual({ name: MCP_APP_TOOLS.act, arguments: { capability: 'cap-r1', input: { amount: 20 }, view: 'k1' } });
     const after = view.get();
     expect(after.status === 'ready' && after.rows[0]?.values.refundable).toBe(100);
-    expect(calls.at(-1)).toEqual({ name: MCP_APP_TOOLS.refresh, arguments: { renderId: 'r1' } });
+    expect(calls.at(-1)).toEqual({ name: MCP_APP_TOOLS.refresh, arguments: { renderId: 'r1', view: 'k1' } });
     stop();
   });
 
   it('renders again when the company\'s flags or policy change', async () => {
     const { bridge, calls, bump } = host();
     const cordon = createMcpAppClient(bridge, { watchMs: 10 });
-    cordon.receive({ renderId: 'r1' });
+    cordon.receive({ renderId: 'r1' }, { 'cordon/view': 'k1' });
     const view = createCordonView(cordon, 'invoices');
     const stop = view.subscribe(() => undefined);
     await vi.waitFor(() => expect(view.get().status).toBe('ready'));
-    await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.version)).toBe(true));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.version && c.arguments.view === 'k1')).toBe(true));
     bump();
     await vi.waitFor(() => expect(calls.some((c) => c.name === MCP_APP_TOOLS.refresh)).toBe(true));
     stop();
@@ -67,9 +68,9 @@ describe('createMcpAppClient', () => {
     const cordon = createMcpAppClient(app, { watchMs: 60_000 });
     const view = createCordonView(cordon, 'invoices', {}, { live: false });
     const stop = view.subscribe(() => undefined);
-    (app.ontoolresult as (r: unknown) => void)({ structuredContent: { renderId: 'r9' } });
+    (app.ontoolresult as (r: unknown) => void)({ structuredContent: { renderId: 'r9' }, _meta: { 'cordon/view': 'k9' } });
     await vi.waitFor(() => expect(view.get().status).toBe('ready'));
-    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r9' } });
+    expect(calls[0]).toEqual({ name: MCP_APP_TOOLS.payload, arguments: { renderId: 'r9', view: 'k9' } });
     expect(seen).toHaveLength(1);
     expect(cordon.layout()).toMatchObject({ surface: 'agent', width: 720, compact: false, theme: 'dark' });
     const layouts: unknown[] = [];

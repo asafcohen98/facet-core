@@ -15,12 +15,18 @@ const PAYLOAD_TOOL = 'facet_payload';
 const VERSION_TOOL = 'facet_version';
 const REFRESH_TOOL = 'facet_refresh';
 const WATCH_MS = 3000;
+// The open view's key, from the tool result's _meta (the host gives it to this page, not to the model).
+// Cordon refuses every call below without it.
+const VIEW_META = 'cordon/view';
+let view = '';
 
 const app = new App({ name: 'facet-widget', version: '0.7.0' }, {}, { autoResize: true });
 type Listener = (renderId: string) => void;
 let listener: Listener | undefined;
 let pending: string | undefined;
 app.ontoolresult = (result) => {
+  const key = (result._meta as Record<string, unknown> | undefined)?.[VIEW_META];
+  if (typeof key === 'string') view = key;
   const sc = result.structuredContent as { renderId?: unknown } | undefined;
   if (typeof sc?.renderId !== 'string') return;
   if (listener === undefined) pending = sc.renderId;
@@ -33,7 +39,7 @@ function Widget() {
   const [updated, setUpdated] = useState(false);
   useEffect(() => {
     listener = (renderId) => {
-      void app.callServerTool({ name: PAYLOAD_TOOL, arguments: { renderId } }).then((r) => {
+      void app.callServerTool({ name: PAYLOAD_TOOL, arguments: { renderId, view } }).then((r) => {
         const p = (r.structuredContent as { payload?: UiPayload } | undefined)?.payload;
         if (r.isError === true || p === undefined) setNote('This view expired. Ask again.');
         else setPayload(p);
@@ -50,14 +56,14 @@ function Widget() {
     if (renderId === undefined) return undefined;
     let seen: number | undefined;
     let stopped = false;
-    const version = async () => ((await app.callServerTool({ name: VERSION_TOOL, arguments: {} })).structuredContent as { version?: number } | undefined)?.version;
+    const version = async () => ((await app.callServerTool({ name: VERSION_TOOL, arguments: { view } })).structuredContent as { version?: number } | undefined)?.version;
     const tick = async () => {
       const v = await version().catch(() => undefined);
       if (stopped || v === undefined) return;
       if (seen === undefined) seen = v;
       else if (v !== seen) {
         seen = v;
-        const r = await app.callServerTool({ name: REFRESH_TOOL, arguments: { renderId } });
+        const r = await app.callServerTool({ name: REFRESH_TOOL, arguments: { renderId, view } });
         const p = (r.structuredContent as { payload?: UiPayload } | undefined)?.payload;
         if (!stopped && p !== undefined) {
           setPayload(p);
@@ -74,7 +80,7 @@ function Widget() {
   }, [renderId]);
   if (payload === undefined) return <p className="text-muted-foreground p-3 text-sm">{note}</p>;
   const onAct = async (action: { capability: string }, input: Record<string, unknown>): Promise<ActionOutcome> => {
-    const r = await app.callServerTool({ name: ACT_TOOL, arguments: { capability: action.capability, input } });
+    const r = await app.callServerTool({ name: ACT_TOOL, arguments: { capability: action.capability, input, view } });
     const out = (r.structuredContent as { outcome?: ActionOutcome } | undefined)?.outcome;
     return out ?? { outcome: 'failed', reason: 'No answer from Cordon.', rule: 'mcp:no-answer' };
   };

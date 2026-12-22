@@ -3,7 +3,11 @@
 // redacted payload goes to the app through an app-only tool, keyed by the render, for the same person.
 // Every render and action goes through the proxy with the person's own token, so the two gates and the
 // audit log apply exactly as on the web (surface `mcp`). The app itself has no network.
-import { createHash } from 'node:crypto';
+//
+// Every widget-only tool also needs the open view's key. Cordon puts it in the widget tool result's
+// `_meta`, which hosts hand to the widget and keep out of the model's context, so a model that calls a
+// widget-only tool directly (a host that ignores app-only visibility) is refused: it never had the key.
+import { createHash, randomBytes } from 'node:crypto';
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -16,6 +20,10 @@ export const PAYLOAD_TOOL = 'facet_payload';
 export const ACT_TOOL = 'facet_act';
 export const VERSION_TOOL = 'facet_version';
 export const REFRESH_TOOL = 'facet_refresh';
+/** Where the widget tool's result carries the open view's key (in `_meta`, not shown to the model). */
+export const VIEW_META = 'cordon/view';
+/** An open view's key lives this long after its last use; the widget's change counter keeps it alive while open. */
+export const VIEW_TTL_MS = 30 * 60_000;
 
 /** The app has no network: everything goes through the host's postMessage bridge. */
 export const APP_UI_META = { csp: { connectDomains: [] as string[], resourceDomains: [] as string[] }, prefersBorder: true } as const;
@@ -53,7 +61,25 @@ export class PayloadCache {
   private readonly requests = new Map<string, { owner: string; widget: string; params: Record<string, string>; expires: number }>();
   private readonly latestByWidget = new Map<string, { payload: UiPayload; params: Record<string, string>; expires: number }>();
   private readonly used = new Set<string>();
+  private readonly views = new Map<string, { owner: string; widget: string; expires: number }>();
   constructor(private readonly clock: () => number = Date.now) {}
+  /** A key for the widget the assistant just opened for this person. Only the widget's page gets it. */
+  openView(owner: string, widget: string): string {
+    const now = this.clock();
+    for (const [k, v] of this.views) if (v.expires < now) this.views.delete(k);
+    if (this.views.size > 50_000) this.views.delete(this.views.keys().next().value as string);
+    const key = randomBytes(24).toString('base64url');
+    this.views.set(key, { owner, widget, expires: now + VIEW_TTL_MS });
+    return key;
+  }
+  /** The widget an open view shows, for this person only; each use keeps the view open longer. */
+  view(owner: string, key: string): string | undefined {
+    const hit = this.views.get(key);
+    const now = this.clock();
+    if (hit === undefined || hit.owner !== owner || hit.expires < now) return undefined;
+    hit.expires = now + VIEW_TTL_MS;
+    return hit.widget;
+  }
   /** The last render of a widget for this person, while its capabilities live (for a lifted widget's calls). */
   putLatest(owner: string, widget: string, payload: UiPayload, params: Record<string, string>): void {
     const now = this.clock();
@@ -133,6 +159,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       return {
         content: text(`Showing ${w.title} to the person. Summary for you: ${JSON.stringify(modelView(payload))}`),
         structuredContent: { renderId: payload.renderId, widget: id },
+        _meta: { [VIEW_META]: deps.cache.openView(owner, id) },
       };
     });
     registerAppResource(server, `${w.title} widget`, uri, { description: `The ${w.title} widget`, mimeType: RESOURCE_MIME_TYPE, _meta: { ui: APP_UI_META } }, async () => ({
@@ -140,14 +167,20 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
     }));
   }
 
-  // App-only tools: hosts must not offer them to the model. Even if one did, they only return a payload
-  // already rendered for this person, or pass a capability to the Action Gate, which re-checks everything.
+  // App-only tools: hosts must not offer them to the model. Even if one did, each needs the open view's
+  // key, which only the widget's page received; and they only return a payload already rendered for this
+  // person, or pass a capability to the Action Gate, which re-checks everything.
+  const viewArg = z.string().min(16).max(128).describe('The open view\'s key, from the widget tool result.');
+  const opened = (key: string) => deps.cache.view(owner, key);
+  const notOpen = (): CallToolResult => ({ isError: true, content: text('Only the widget open in this conversation can call this.') });
   registerAppTool(server, PAYLOAD_TOOL, {
     title: 'Cordon payload (widget apps only)',
     description: 'Used by Cordon widget apps. Not for the assistant.',
-    inputSchema: z.object({ renderId: z.string().min(1).max(64) }),
+    inputSchema: z.object({ renderId: z.string().min(1).max(64), view: viewArg }),
     _meta: { ui: { visibility: ['app'] } },
-  }, async ({ renderId }: { renderId: string }) => {
+  }, async ({ renderId, view }: { renderId: string; view: string }) => {
+    const widget = opened(view);
+    if (widget === undefined || deps.cache.request(owner, renderId)?.widget !== widget) return notOpen();
     const payload = deps.cache.take(owner, renderId);
     return payload === undefined
       ? { isError: true, content: text('This view expired; ask again.') }
@@ -157,9 +190,10 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   registerAppTool(server, VERSION_TOOL, {
     title: 'Cordon change counter (widget apps only)',
     description: 'Used by Cordon widget apps to notice that flags, policy or the manifest changed. Not for the assistant.',
-    inputSchema: z.object({}),
+    inputSchema: z.object({ view: viewArg }),
     _meta: { ui: { visibility: ['app'] } },
-  }, async () => {
+  }, async ({ view }: { view: string }) => {
+    if (opened(view) === undefined) return notOpen();
     const res = await deps.proxy.get(token, '/v1/changes');
     const version = (res.body as { version?: unknown }).version;
     return res.status === 200 && typeof version === 'number' ? { content: text('ok'), structuredContent: { version } } : { isError: true, content: text('No change counter.') };
@@ -168,10 +202,13 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   registerAppTool(server, REFRESH_TOOL, {
     title: 'Cordon refresh (widget apps only)',
     description: 'Used by Cordon widget apps to render an open widget again after a change. Not for the assistant.',
-    inputSchema: z.object({ renderId: z.string().min(1).max(64) }),
+    inputSchema: z.object({ renderId: z.string().min(1).max(64), view: viewArg }),
     _meta: { ui: { visibility: ['app'] } },
-  }, async ({ renderId }: { renderId: string }) => {
+  }, async ({ renderId, view }: { renderId: string; view: string }) => {
+    const widget = opened(view);
+    if (widget === undefined) return notOpen();
     const req = deps.cache.request(owner, renderId);
+    if (req !== undefined && req.widget !== widget) return notOpen();
     if (req === undefined) return { isError: true, content: text('This view expired; ask again.') };
     const res = await deps.proxy.call(token, '/v1/render', { widget: req.widget, params: req.params });
     const payload = (res.body as { payload?: UiPayload }).payload;
@@ -183,9 +220,10 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   registerAppTool(server, ACT_TOOL, {
     title: 'Cordon action (widget apps only)',
     description: 'Used by Cordon widget apps when the person confirms an action. Not for the assistant.',
-    inputSchema: z.object({ capability: z.string().min(1).max(4096), input: z.record(z.string(), z.unknown()) }),
+    inputSchema: z.object({ capability: z.string().min(1).max(4096), input: z.record(z.string(), z.unknown()), view: viewArg }),
     _meta: { ui: { visibility: ['app'] } },
-  }, async ({ capability, input }: { capability: string; input: Record<string, unknown> }) => {
+  }, async ({ capability, input, view }: { capability: string; input: Record<string, unknown>; view: string }) => {
+    if (opened(view) === undefined) return notOpen();
     const res = await deps.proxy.call(token, '/v1/actions', { capability, input });
     const out = res.body as { outcome?: string; reason?: string };
     return { content: text(`Action ${out.outcome ?? 'failed'}: ${out.reason ?? ''}`), structuredContent: { outcome: res.body } };
@@ -210,11 +248,15 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
     registerAppTool(server, HTTP_TOOL, {
       title: 'Cordon API bridge (widget apps only)',
       description: 'Used by a company\'s own widget inside the agent to call its API through Cordon. Not for the assistant.',
-      inputSchema: z.object({ method: z.string().min(1).max(10), path: z.string().min(1).max(2000), headers: z.record(z.string(), z.string()).optional(), body: z.string().max(100_000).optional() }),
+      inputSchema: z.object({ method: z.string().min(1).max(10), path: z.string().min(1).max(2000), headers: z.record(z.string(), z.string()).optional(), body: z.string().max(100_000).optional(), view: viewArg }),
       _meta: { ui: { visibility: ['app'] } },
-    }, async ({ method, path, body }: { method: string; path: string; body?: string | undefined }) => {
+    }, async ({ method, path, body, view }: { method: string; path: string; body?: string | undefined; view: string }) => {
+      const open = opened(view);
+      if (open === undefined) return notOpen();
       const t = http(method, path);
       if (t === undefined) return answer(404, { error: 'Cordon does not answer this call inside an agent: the manifest does not map it.' });
+      // The open view decides which part of the company's API its page may reach.
+      if (t.widget !== open) return answer(403, { error: 'This widget cannot reach that part of the API.' });
       const w = deps.manifest.widgets[t.widget];
       if (w === undefined) return answer(404, { error: 'Unknown widget.' });
       if (t.kind === 'list') {

@@ -6,7 +6,8 @@
 //   2. a field the Render Gate withheld is not on the page;
 //   3. a click (React Query mutation) and the store (a filter) work;
 //   4. every request went to Cordon through the MCP bridge, the app's start-up analytics were refused,
-//      and nothing at all reached the network;
+//      and nothing at all reached the network; it asked nothing else of the host, and every call carried
+//      the open view's key (the same call without it, as a model would make it, is refused);
 //   5. with Cordon's network layer left out, the host's CSP still refuses the app's own API calls.
 // It writes report.md and screenshots, and exits with 1 if any check fails.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -50,7 +51,7 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
 // 1 to 4: the lifted widget.
 {
   const gateway = await watchpostCordon();
-  const opened = await openInHost(browser, lifted.html, gateway.answer);
+  const opened = await openInHost(browser, lifted.html, gateway.answer, undefined, gateway.open);
   const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = opened;
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
@@ -74,6 +75,10 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   check('Nothing reached the network', escaped.length === 0 && csp.length === 0, [...escaped, ...csp].join(' | '));
   const host = await opened.hostUse();
   check("It asked nothing of the agent's host beyond Cordon's bridge (no chat message, model context or other tool)", host.length === 0, host.join(' | '));
+  const keyless = await opened.withoutView();
+  const asModel = await gateway.asModel('/v1/teams/northwind/alerts');
+  const refusedModel = asModel.isError === true && !JSON.stringify(asModel).includes('Disk almost full');
+  check("Each call carried the open view's key, and the same call without it (as a model would make it) is refused", keyless.length === 0 && refusedModel, keyless.length > 0 ? `without the key: ${keyless.join(', ')}` : refusedModel ? 'refused' : JSON.stringify(asModel).slice(0, 200));
   await context.close();
   await gateway.close();
 }

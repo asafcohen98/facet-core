@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { installCordonNetwork, routeUrl, type CordonRequest } from './runtime';
+import { HTTP_TOOL, VIEW_META, installCordonNetwork, mcpTransport, routeUrl, type CordonRequest } from './runtime';
 
 const cfg = { apiOrigins: ['https://api.watchpost.example'], relative: true };
 
@@ -63,5 +63,29 @@ describe('installCordonNetwork', () => {
     xhr.send('{}');
     expect(await failed).toBe('error');
     expect(net.blocked).toEqual(['https://telemetry.watchpost.example/x']);
+  });
+
+  it('sends each call with the open view\'s key, once the tool result brings it, and gives up without one', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const bridge = {
+      ontoolresult: undefined as unknown,
+      callServerTool: async (req: { name: string; arguments: Record<string, unknown> }) => {
+        calls.push({ name: req.name, ...req.arguments });
+        return { structuredContent: { status: 200, body: '[]' } };
+      },
+    };
+    let pageSawResult = false;
+    bridge.ontoolresult = () => (pageSawResult = true);
+    const send = mcpTransport(bridge, { waitMs: 50 });
+    const pending = send({ method: 'GET', path: '/v1/teams/northwind/alerts', headers: {} });
+    expect(calls).toEqual([]);
+    (bridge.ontoolresult as (r: unknown) => void)({ structuredContent: { renderId: 'r1' }, _meta: { [VIEW_META]: 'key-for-this-view' } });
+    expect((await pending).status).toBe(200);
+    expect(pageSawResult).toBe(true);
+    expect(calls).toEqual([{ name: HTTP_TOOL, method: 'GET', path: '/v1/teams/northwind/alerts', headers: {}, view: 'key-for-this-view' }]);
+
+    const never = mcpTransport({ callServerTool: bridge.callServerTool }, { waitMs: 20 });
+    expect((await never({ method: 'GET', path: '/v1/x', headers: {} })).status).toBe(502);
+    expect(calls).toHaveLength(1);
   });
 });

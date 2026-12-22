@@ -9,7 +9,7 @@ import { loadManifest } from '@facet/manifest';
 import { buildProxy, createDemoStack } from '@facet/proxy';
 import { describe, expect, it } from 'vitest';
 import { HTTP_TOOL, httpTargets, wrapAt } from './http-bridge';
-import { PayloadCache, httpProxyClient } from './mcp';
+import { PayloadCache, VIEW_META, httpProxyClient } from './mcp';
 import { buildServer } from './server';
 import { connectTestClient, injectFetch } from './testing';
 
@@ -39,6 +39,8 @@ const backend = {
 const { engine, demo } = await createDemoStack({ manifestText, openapiText, backend, flags: { adapter: createMockFlags(DEMO_FLAGS), write: async () => undefined } });
 const proxy = await buildProxy({ engine, demo });
 const mcp = buildServer({}, { deps: { manifest, proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: () => '', http: targets }, allowedOrigins: [] });
+/** Opens the Alerts widget as the assistant would, and returns the key its page gets (in _meta). */
+const openAlerts = async (client: Awaited<ReturnType<typeof connectTestClient>>) => (await client.callTool({ name: 'alerts', arguments: { teamId: 'northwind' } }))._meta?.[VIEW_META] as string;
 const tokenFor = async (userId: string) => ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
 
 describe('httpTargets', () => {
@@ -60,8 +62,9 @@ describe('httpTargets', () => {
 describe('a lifted widget calling its own API through Cordon', () => {
   it('gets the list in its own shape with only what this person may see, and acknowledges through the Action Gate', async () => {
     const client = await connectTestClient(mcp, await tokenFor('sam@northwind'));
+    const view = await openAlerts(client);
     const call = async (method: string, path: string, body?: string) => {
-      const res = await client.callTool({ name: HTTP_TOOL, arguments: { method, path, ...(body === undefined ? {} : { body }) } });
+      const res = await client.callTool({ name: HTTP_TOOL, arguments: { method, path, view, ...(body === undefined ? {} : { body }) } });
       const sc = res.structuredContent as { status: number; body?: string };
       return { status: sc.status, json: sc.body === undefined ? undefined : (JSON.parse(sc.body) as unknown) };
     };
@@ -98,7 +101,8 @@ describe('a lifted widget calling its own API through Cordon', () => {
     const server = buildServer({}, { deps: { manifest: m, proxy: httpProxyClient('http://proxy.test', injectFetch(p)), cache: new PayloadCache(), appHtml: () => '', http: httpTargets(opsFromOpenApi(openapiText), m) }, allowedOrigins: [] });
     const tok = ((await p.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@northwind' } })).json() as { token: string }).token;
     const client = await connectTestClient(server, tok);
-    const call = async (method: string, path: string) => (await client.callTool({ name: HTTP_TOOL, arguments: { method, path } })).structuredContent as { status: number; body?: string };
+    const view = await openAlerts(client);
+    const call = async (method: string, path: string) => (await client.callTool({ name: HTTP_TOOL, arguments: { method, path, view } })).structuredContent as { status: number; body?: string };
     alerts[0]!.status = 'open';
     await call('GET', '/v1/teams/northwind/alerts');
     const res = await call('POST', '/v1/alerts/a1/acknowledge');
@@ -110,7 +114,25 @@ describe('a lifted widget calling its own API through Cordon', () => {
 
   it('refuses a person the widget is not for', async () => {
     const client = await connectTestClient(mcp, await tokenFor('vera@northwind'));
-    const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: 'POST', path: '/v1/alerts/a1/acknowledge' } });
+    const view = await openAlerts(client);
+    const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: 'POST', path: '/v1/alerts/a1/acknowledge', view } });
     expect((res.structuredContent as { status: number }).status).toBe(403);
+  });
+
+  it('answers only the widget\'s own page: a call without the open view\'s key gets nothing', async () => {
+    const sam = await connectTestClient(mcp, await tokenFor('sam@northwind'));
+    const view = await openAlerts(sam);
+    alerts[1]!.status = 'open';
+    for (const args of [{}, { view: 'a-key-the-model-made-up-itself' }]) {
+      const list = await sam.callTool({ name: HTTP_TOOL, arguments: { method: 'GET', path: '/v1/teams/northwind/alerts', ...args } });
+      expect(list.isError).toBe(true);
+      expect(JSON.stringify(list)).not.toContain('Slow checkout');
+      const act = await sam.callTool({ name: HTTP_TOOL, arguments: { method: 'POST', path: '/v1/alerts/a2/acknowledge', ...args } });
+      expect(act.isError).toBe(true);
+    }
+    expect(alerts[1]?.status).toBe('open');
+    // Another person cannot use Sam's key either.
+    const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
+    expect((await vera.callTool({ name: HTTP_TOOL, arguments: { method: 'GET', path: '/v1/teams/northwind/alerts', view } })).isError).toBe(true);
   });
 });
