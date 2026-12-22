@@ -1,0 +1,182 @@
+// Checks a lifted widget the way it will run inside an agent, and says which parts work and which do not:
+// does it render, which API calls it makes and whether Cordon can answer each (by the company's API
+// description and manifest), what each button does, which destinations it tried that only work outside an
+// agent, and whether it fits the agent's frame. The result is a report a person can read and a JSON file
+// the console can show.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+import { FIT_PROFILES, MEASURE_SCRIPT, checkPageFile, judgeFit, type FitMeasure } from '@facet/mcp-apps';
+import type { ApiMap } from './apimap';
+import { DESKTOP, openInHost } from './host';
+import type { CordonRequest, CordonResponse } from './runtime';
+
+export type Level = 'fail' | 'warn' | 'ok';
+
+export interface CallReport {
+  readonly call: string;
+  readonly operationId?: string | undefined;
+  readonly usedBy: readonly string[];
+  readonly answer: 'sample' | 'no-sample' | 'unmapped';
+  readonly status: number;
+}
+
+export interface ButtonReport {
+  readonly label: string;
+  readonly calls: readonly string[];
+  readonly errors: readonly string[];
+  readonly blocked: readonly string[];
+}
+
+export interface Finding {
+  readonly level: Level;
+  readonly area: 'render' | 'data' | 'button' | 'network' | 'fit';
+  readonly message: string;
+}
+
+export interface InspectReport {
+  readonly widget: string;
+  readonly bytes: number;
+  readonly router: string;
+  readonly rendered: { readonly text: number; readonly errors: readonly string[] };
+  readonly calls: readonly CallReport[];
+  readonly buttons: readonly ButtonReport[];
+  readonly blocked: readonly string[];
+  readonly escaped: readonly string[];
+  readonly findings: readonly Finding[];
+  readonly passed: boolean;
+}
+
+/** Sample answers, by "METHOD /path" (query optional) or by operationId. */
+export type Samples = Record<string, { status?: number; body?: unknown; headers?: Record<string, string> }>;
+
+/** Cordon's side during the check: sample answers for calls the manifest maps, a refusal for the rest. */
+export function sampleGateway(samples: Samples, map: ApiMap | undefined) {
+  const calls: CallReport[] = [];
+  const answer = async (req: CordonRequest): Promise<CordonResponse> => {
+    const call = `${req.method} ${req.path}`;
+    const m = map?.(req.method, req.path) ?? { usedBy: ['(no manifest given)'] };
+    if (m.usedBy.length === 0) {
+      calls.push({ call, operationId: m.operationId, usedBy: [], answer: 'unmapped', status: 404 });
+      return { status: 404, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'Cordon has no mapping for this call' }) };
+    }
+    const s = samples[call] ?? samples[`${req.method} ${req.path.split('?')[0] ?? ''}`] ?? (m.operationId === undefined ? undefined : samples[m.operationId]);
+    if (s === undefined) {
+      calls.push({ call, operationId: m.operationId, usedBy: m.usedBy, answer: 'no-sample', status: 501 });
+      return { status: 501, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'No sample answer for this call' }) };
+    }
+    const status = s.status ?? 200;
+    calls.push({ call, operationId: m.operationId, usedBy: m.usedBy, answer: 'sample', status });
+    const body = s.body === undefined ? undefined : typeof s.body === 'string' ? s.body : JSON.stringify(s.body);
+    return { status, headers: { 'content-type': 'application/json', ...(s.headers ?? {}) }, ...(body === undefined ? {} : { body }) };
+  };
+  return { answer, calls };
+}
+
+const uniq = <T,>(xs: readonly T[]) => [...new Set(xs)];
+
+/** Turns what the browser saw into findings. Pure, so it is tested without a browser. */
+export function judge(raw: Omit<InspectReport, 'findings' | 'passed'>, fit: readonly Finding[]): InspectReport {
+  const f: Finding[] = [];
+  if (raw.rendered.text === 0) f.push({ level: 'fail', area: 'render', message: 'Nothing rendered inside the agent.' });
+  for (const e of uniq(raw.rendered.errors)) f.push({ level: 'fail', area: 'render', message: `Error while rendering: ${e}` });
+  const byCall = new Map(raw.calls.map((c) => [c.call, c]));
+  for (const c of byCall.values()) {
+    if (c.answer === 'unmapped') {
+      f.push({ level: 'fail', area: 'data', message: c.operationId === undefined ? `${c.call} is not in your API description, so Cordon cannot answer it.` : `${c.call} (${c.operationId}) is in your API but not in the manifest, so Cordon cannot answer it.` });
+    } else if (c.answer === 'no-sample') {
+      f.push({ level: 'warn', area: 'data', message: `${c.call} maps to ${c.usedBy.join(', ')}, but the check had no sample answer for it, so what follows it was not tested.` });
+    }
+  }
+  for (const b of raw.buttons) {
+    const bad = b.calls.map((c) => byCall.get(c)).filter((c) => c?.answer === 'unmapped');
+    if (bad.length > 0) f.push({ level: 'fail', area: 'button', message: `"${b.label}" will not work inside an agent: it calls ${bad.map((c) => c?.call).join(', ')}, which Cordon cannot answer.` });
+    else if (b.blocked.length > 0) f.push({ level: 'fail', area: 'button', message: `"${b.label}" will not work inside an agent: it reaches ${b.blocked.join(', ')}, outside Cordon.` });
+    else if (b.errors.length > 0) f.push({ level: 'fail', area: 'button', message: `"${b.label}" threw: ${uniq(b.errors).join(' | ')}` });
+    else f.push({ level: 'ok', area: 'button', message: `"${b.label}" works${b.calls.length === 0 ? ' (no API call)' : `: ${uniq(b.calls).join(', ')}`}.` });
+  }
+  for (const d of uniq(raw.blocked)) f.push({ level: 'warn', area: 'network', message: `It tried to reach ${d}, which Cordon refused in the page. Whatever depends on it (analytics, live updates, a third-party API) does not run inside an agent.` });
+  for (const e of uniq(raw.escaped)) f.push({ level: 'fail', area: 'network', message: `A request reached the network: ${e}.` });
+  f.push(...fit);
+  const ok = raw.rendered.text > 0 && raw.rendered.errors.length === 0;
+  if (ok) f.unshift({ level: 'ok', area: 'render', message: `It renders inside the app's own providers (${raw.router === 'none' ? 'no router' : `${raw.router} swapped for a memory router`}).` });
+  const mapped = [...byCall.values()].filter((c) => c.answer === 'sample');
+  if (mapped.length > 0) f.splice(ok ? 1 : 0, 0, { level: 'ok', area: 'data', message: `Cordon answers ${mapped.map((c) => `${c.call} (${c.usedBy.join(', ')})`).join('; ')}.` });
+  return { ...raw, findings: f, passed: !f.some((x) => x.level === 'fail') };
+}
+
+export function reportMarkdown(r: InspectReport): string {
+  const mark = { ok: 'Works', warn: 'Check', fail: 'Fails' } as const;
+  const fails = r.findings.filter((f) => f.level === 'fail').length;
+  return [
+    `# ${r.widget} inside an agent`,
+    '',
+    fails === 0 ? 'Everything the check tried works inside an agent.' : `${String(fails)} thing(s) will not work inside an agent.`,
+    '',
+    `Page: ${String(Math.round(r.bytes / 1024))} KiB, one file.`,
+    '',
+    ...r.findings.map((f) => `- **${mark[f.level]}** (${f.area}) ${f.message}`),
+    '',
+  ].join('\n');
+}
+
+export interface InspectOptions {
+  readonly widget: string;
+  readonly html: string;
+  readonly bytes: number;
+  readonly router: string;
+  readonly samples?: Samples | undefined;
+  readonly map?: ApiMap | undefined;
+  /** Folder for report.md, report.json and screenshots. */
+  readonly out: string;
+  /** At most this many buttons are pressed, each on a fresh page. */
+  readonly maxButtons?: number | undefined;
+}
+
+export async function inspectWidget(opts: InspectOptions): Promise<InspectReport> {
+  mkdirSync(opts.out, { recursive: true });
+  const browser = await chromium.launch();
+  try {
+    const gw = sampleGateway(opts.samples ?? {}, opts.map);
+    const first = await openInHost(browser, opts.html, gw.answer);
+    await first.settle();
+    const text = ((await first.frame.locator('body').innerText().catch(() => '')) ?? '').trim().length;
+    await first.page.locator('iframe[data-check=app]').screenshot({ path: join(opts.out, 'shown.png') });
+    const labels = (await first.frame.locator('button:visible').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))).slice(0, opts.maxButtons ?? 8);
+    const blocked = [...(await first.blocked())];
+    const escaped = [...first.escaped];
+    const errors = [...first.errors];
+    await first.context.close();
+
+    const buttons: ButtonReport[] = [];
+    for (const [i, label] of labels.entries()) {
+      const o = await openInHost(browser, opts.html, gw.answer);
+      await o.settle();
+      const before = gw.calls.length;
+      const blockedBefore = (await o.blocked()).length;
+      const errBefore = o.errors.length;
+      await o.frame.locator('button:visible').nth(i).click({ timeout: 3000 }).catch((e: unknown) => o.errors.push(`could not press it: ${String(e).slice(0, 120)}`));
+      await o.settle();
+      buttons.push({ label: label === '' ? `button ${String(i + 1)}` : label, calls: gw.calls.slice(before).map((c) => c.call), errors: o.errors.slice(errBefore), blocked: (await o.blocked()).slice(blockedBefore) });
+      escaped.push(...o.escaped);
+      await o.context.close();
+    }
+
+    const fit: Finding[] = checkPageFile(opts.html).map((x) => ({ level: x.level, area: 'fit' as const, message: x.message }));
+    for (const p of FIT_PROFILES) {
+      const o = await openInHost(browser, opts.html, sampleGateway(opts.samples ?? {}, opts.map).answer, { ...DESKTOP, width: p.width, theme: p.theme, platform: p.platform, touch: p.touch, maxHeight: p.maxHeight });
+      await o.settle();
+      const m = (await o.frame.evaluate(MEASURE_SCRIPT)) as FitMeasure;
+      for (const x of judgeFit(p, p.label, m)) fit.push({ level: x.level === 'fail' ? 'fail' : 'warn', area: 'fit', message: `${x.where}: ${x.message}` });
+      await o.page.locator('iframe[data-check=app]').screenshot({ path: join(opts.out, `${p.id}.png`) });
+      await o.context.close();
+    }
+
+    const report = judge({ widget: opts.widget, bytes: opts.bytes, router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped }, fit);
+    writeFileSync(join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    writeFileSync(join(opts.out, 'report.md'), reportMarkdown(report));
+    return report;
+  } finally {
+    await browser.close();
+  }
+}

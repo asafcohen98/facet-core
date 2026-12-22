@@ -13,14 +13,16 @@
     "browser-check": "tsx scripts/browser-check.ts"
   },
   "dependencies": {
+    "@facet/manifest": "workspace:*",
+    "@facet/mcp-apps": "workspace:*",
     "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@playwright/test": "1.66.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "8.4.4"
+    "vite": "8.4.4",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@facet-app/watchpost": "workspace:*",
-    "@facet/mcp-apps": "workspace:*",
-    "@playwright/test": "1.66.0",
     "@tanstack/react-query": "5.108.8",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",

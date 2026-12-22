@@ -65,6 +65,17 @@ jobs:
           retention-days: 14
       - name: Watchpost's alerts table (router, React Query, store) lifted into an AI agent, reaching only Cordon
         run: pnpm --filter @facet/extract browser-check --out ../../widget-check
+      - name: The extract command's own check reports what will not work inside an agent (Watchpost's CSV export)
+        run: |
+          set +e
+          pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTable --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+            --api https://api.watchpost.example --title "Watchpost alerts" --out apps/watchpost/dist/cordon/alerts.html \
+            --check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml --samples apps/watchpost/cordon/samples.json --report widget-check/self-check
+          code=$?
+          set -e
+          test "$code" -eq 1
+          jq -e '[.findings[] | select(.level == "fail" and .area == "button") | .message] == ["\"Export CSV\" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer."]' widget-check/self-check/report.json
+          jq -e '[.findings[] | select(.level == "ok") | .message] | any(startswith("\"Acknowledge Disk almost full\" works"))' widget-check/self-check/report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

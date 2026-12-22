@@ -1,0 +1,11 @@
+{
+  "listTeamAlerts": {
+    "body": {
+      "data": [
+        { "id": "a1", "title": "Disk almost full", "severity": "high", "status": "open" },
+        { "id": "a2", "title": "Slow checkout", "severity": "low", "status": "open" }
+      ]
+    }
+  },
+  "acknowledgeAlert": { "status": 204 }
+}

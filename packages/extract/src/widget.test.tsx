@@ -51,6 +51,6 @@ globalThis.__CORDON_NET__ = installCordonNetwork({ apiOrigins: ['https://api.wat
   // Nothing went anywhere but Cordon. The app's analytics call on start-up was refused in the page.
   const net = (globalThis as unknown as { __CORDON_NET__: CordonNetwork }).__CORDON_NET__;
   expect(net.blocked).toEqual(['https://telemetry.watchpost.example/v1/events']);
-  expect(gateway.seen).toContain('POST /v1/teams/northwind/alerts/a1/acknowledge');
-  expect(new Set(gateway.seen)).toEqual(new Set(['GET /v1/teams/northwind/alerts', 'POST /v1/teams/northwind/alerts/a1/acknowledge']));
+  expect(gateway.seen).toContain('POST /v1/alerts/a1/acknowledge');
+  expect(new Set(gateway.seen)).toEqual(new Set(['GET /v1/teams/northwind/alerts', 'POST /v1/alerts/a1/acknowledge']));
 });

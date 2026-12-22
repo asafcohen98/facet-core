@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useParams } from 'react-router';
-import { acknowledge, listAlerts } from './api';
+import { acknowledge, exportCsv, listAlerts } from './api';
 import { useFilters } from './store';
 import { useTheme } from './theme';
 
@@ -13,9 +14,17 @@ export function AlertsTable() {
   const qc = useQueryClient();
   const alerts = useQuery({ queryKey: ['alerts', teamId], queryFn: () => listAlerts(teamId) });
   const ack = useMutation({
-    mutationFn: (id: string) => acknowledge(teamId, id),
+    mutationFn: (id: string) => acknowledge(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', teamId] }),
   });
+
+  const [exported, setExported] = useState('');
+  const onExport = () => {
+    exportCsv(teamId).then(
+      (csv) => setExported(`Exported ${String(csv.split('\n').length - 1)} alerts.`),
+      () => setExported('Export failed.'),
+    );
+  };
 
   if (alerts.isPending) return <p>Loading alerts…</p>;
   if (alerts.isError) return <p role="alert">Could not load alerts.</p>;
@@ -27,6 +36,10 @@ export function AlertsTable() {
         <label>
           <input type="checkbox" checked={highOnly} onChange={toggleHighOnly} /> High only
         </label>
+        <button type="button" onClick={onExport}>
+          Export CSV
+        </button>
+        {exported === '' ? null : <span role="status">{exported}</span>}
       </header>
       <table>
         <thead>

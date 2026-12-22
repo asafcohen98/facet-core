@@ -1,0 +1,49 @@
+# Draft manifest generated from your OpenAPI file by `pnpm manifest:generate`.
+# It is safe as it stands: sensitive-looking fields are masked or hidden, only fields that name a record reach
+# the AI model, each action needs its own permission, and agents need a person's approval for every action.
+# Before going live, decide the 3 item(s) the generator listed.
+version: 1
+approvals:
+  ttlSeconds: 86400
+widgets:
+  alerts:
+    title: Alerts
+    kind: table
+    source:
+      op: listTeamAlerts
+      params:
+        - teamId
+      items: data
+    lookup:
+      op: getAlert
+    requires:
+      permission: alerts:read
+    fields:
+      title:
+        label: Title
+        toModel: true
+      severity:
+        label: Severity
+        format: status
+        toModel: true
+      status:
+        label: Status
+        format: status
+        toModel: true
+      internal_note:
+        label: Internal note
+        show:
+          roles:
+            - admin
+        otherwise: hide
+    actions:
+      acknowledge_alert:
+        label: Acknowledge
+        execute:
+          op: acknowledgeAlert
+        requires:
+          permission: alerts:acknowledge_alert
+        default: allow
+        agents: approval
+        approvers:
+          - admin

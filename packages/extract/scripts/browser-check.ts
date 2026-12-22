@@ -8,14 +8,14 @@
 //      and nothing at all reached the network;
 //   5. with Cordon's network layer left out, the host's CSP still refuses the app's own API calls.
 // It writes report.md and screenshots, and exits with 1 if any check fails.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { chromium, type Frame, type Page } from '@playwright/test';
-import { withHostCsp } from '@facet/mcp-apps';
-import { build, type Rolldown } from 'vite';
+import { chromium, type Page } from '@playwright/test';
+import { watchpostGateway } from '../check/gateway';
 import { extractWidget } from '../src/build';
+import { openInHost } from '../src/host';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const { values } = parseArgs({ options: { out: { type: 'string', default: 'widget-check' } } });
@@ -34,21 +34,6 @@ const lift = (withoutNetworkLayer: boolean) =>
 const lifted = await lift(false);
 const bare = await lift(true);
 
-const built = await build({
-  configFile: false,
-  logLevel: 'warn',
-  root: here('../check'),
-  build: { write: false, minify: false, target: 'es2022', modulePreload: false, rollupOptions: { input: here('../check/host.ts'), output: { format: 'es', codeSplitting: false, entryFileNames: 'host.js' } } },
-});
-let hostJs = '';
-for (const o of (Array.isArray(built) ? built : [built]) as Rolldown.RolldownOutput[]) for (const item of o.output) if (item.type === 'chunk') hostJs += item.code;
-const template = readFileSync(here('../check/index.html'), 'utf8');
-const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-const hostPage = (appHtml: string) =>
-  template
-    .replace('<!--check-config-->', () => `<script>window.__CHECK__ = ${json({ appHtml: withHostCsp(appHtml) })};</script>`)
-    .replace('<!--check-host-script-->', () => `<script type="module">${hostJs.replace(/<\/(script)/gi, '<\\/$1')}</script>`);
-
 interface Check {
   name: string;
   ok: boolean;
@@ -56,41 +41,14 @@ interface Check {
 }
 const checks: Check[] = [];
 const check = (name: string, ok: boolean, detail = '') => checks.push({ name, ok, detail });
-
 const browser = await chromium.launch();
 
-async function open(appHtml: string) {
-  const context = await browser.newContext({ viewport: { width: 760, height: 900 } });
-  const escaped: string[] = [];
-  // Anything that reaches the network is a failure: the page should talk only through the MCP bridge.
-  await context.route('**/*', async (route) => {
-    escaped.push(route.request().url());
-    await route.abort();
-  });
-  const page = await context.newPage();
-  const csp: string[] = [];
-  const errors: string[] = [];
-  page.on('console', (m) => {
-    const t = m.text();
-    if (/Content Security Policy/i.test(t)) csp.push(t.slice(0, 240));
-    else if (m.type() === 'error') errors.push(t.slice(0, 240));
-  });
-  page.on('pageerror', (e) => errors.push(e.message.slice(0, 240)));
-  await page.setContent(hostPage(appHtml), { waitUntil: 'load' });
-  let frame: Frame | undefined;
-  for (let i = 0; i < 50 && frame === undefined; i += 1) {
-    frame = page.frames().find((f) => f !== page.mainFrame());
-    if (frame === undefined) await page.waitForTimeout(100);
-  }
-  if (frame === undefined) throw new Error('the widget frame never appeared');
-  return { context, page, frame, escaped, csp, errors };
-}
-
-const hostState = (page: Page) => page.evaluate(() => (window as unknown as { __CHECK_STATE__: { toolCalls: string[]; seen: string[] } }).__CHECK_STATE__);
+const hostState = async (page: Page) => page.evaluate(() => (window as unknown as { __CHECK_STATE__: { toolCalls: string[] } }).__CHECK_STATE__);
 
 // 1 to 4: the lifted widget.
 {
-  const { context, page, frame, escaped, csp, errors } = await open(lifted.html);
+  const gateway = watchpostGateway();
+  const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = await openInHost(browser, lifted.html, gateway.answer);
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
   check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
@@ -107,8 +65,8 @@ const hostState = (page: Page) => page.evaluate(() => (window as unknown as { __
   check("The app's store works (High only filter)", filtered);
   await page.locator('iframe[data-check=app]').screenshot({ path: join(out, 'after-click.png') });
   const state = await hostState(page);
-  const blocked = await frame.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { blocked: string[] } }).__CORDON_NET__?.blocked ?? []);
-  check('Every API call went to Cordon through the MCP bridge', state.toolCalls.length > 0 && state.toolCalls.every((t) => t === 'facet_http') && state.seen.includes('POST /v1/teams/northwind/alerts/a1/acknowledge'), state.seen.join(', '));
+  const blocked = await readBlocked();
+  check('Every API call went to Cordon through the MCP bridge', state.toolCalls.length > 0 && state.toolCalls.every((t) => t === 'facet_http') && gateway.seen.includes('POST /v1/alerts/a1/acknowledge'), gateway.seen.join(', '));
   check("The app's start-up analytics were refused in the page", blocked.length === 1 && blocked[0] === 'https://telemetry.watchpost.example/v1/events', blocked.join(', '));
   check('Nothing reached the network', escaped.length === 0 && csp.length === 0, [...escaped, ...csp].join(' | '));
   await context.close();
@@ -116,7 +74,7 @@ const hostState = (page: Page) => page.evaluate(() => (window as unknown as { __
 
 // 5: no network layer, so the app calls its API directly; the host's CSP must refuse it.
 {
-  const { context, frame, escaped, csp } = await open(bare.html);
+  const { context, frame, escaped, csp } = await openInHost(browser, bare.html, watchpostGateway().answer);
   const failed = await frame.getByText('Could not load alerts.').waitFor({ timeout: 10_000 }).then(() => true, () => false);
   check("Without Cordon's layer, the host's CSP still refuses the app's own calls", failed && escaped.length === 0 && csp.length > 0, `${String(csp.length)} CSP refusal(s), ${String(escaped.length)} request(s) on the network`);
   await context.close();

@@ -15,7 +15,14 @@ export async function listAlerts(teamId: string): Promise<Alert[]> {
   return ((await res.json()) as { data: Alert[] }).data;
 }
 
-export async function acknowledge(teamId: string, id: string): Promise<void> {
-  const res = await fetch(`${API}/v1/teams/${encodeURIComponent(teamId)}/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST' });
+export async function acknowledge(id: string): Promise<void> {
+  const res = await fetch(`${API}/v1/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST' });
   if (!res.ok) throw new Error(`acknowledge ${String(res.status)}`);
+}
+
+/** A CSV export that the API description does not mention (see openapi.yaml). */
+export async function exportCsv(teamId: string): Promise<string> {
+  const res = await fetch(`${API}/v1/teams/${encodeURIComponent(teamId)}/alerts.csv`);
+  if (!res.ok) throw new Error(`export ${String(res.status)}`);
+  return res.text();
 }

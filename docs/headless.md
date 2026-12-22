@@ -183,6 +183,35 @@ the page, that a click and a filter work, that every request went to Cordon and 
 network, and that without Cordon's layer the CSP still refuses the app's own calls
 (`pnpm --filter @facet/extract browser-check`).
 
+### Check what works before you ship it
+
+Add `--check` and the command opens the page the way an agent would (Chromium, a stand-in MCP host, the
+host's CSP, no network) and reports what works and what will not, in `report.md` and `report.json`:
+
+- whether the widget renders inside your providers, and any error it throws;
+- each API call it makes, and whether Cordon can answer it: which operation of your API description it
+  is (`--openapi`) and which widget or action of your manifest uses it (`--manifest`). A call in neither
+  fails inside an agent;
+- each button, pressed on a fresh page: the calls it makes and whether it works;
+- destinations Cordon refused in the page (analytics, websockets, third-party APIs), so you know what
+  does not run inside an agent;
+- whether it fits the agent's frame on desktop, dark mode and phone (the fit check).
+
+`--samples` gives sample answers by operationId or `METHOD /path`, so the check can follow what happens
+after each call. The command exits with 1 when something will not work.
+
+```bash
+pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTable \
+  --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+  --api https://api.watchpost.example --out apps/watchpost/dist/cordon/alerts.html \
+  --check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml \
+  --samples apps/watchpost/cordon/samples.json
+```
+
+On Watchpost it reports that the list and Acknowledge work, that the start-up analytics do not run inside
+an agent, and that Export CSV will not work, because `alerts.csv` is not in Watchpost's API description
+(the manifest was drafted from it with `pnpm manifest:generate`). CI runs it and expects exactly that.
+
 Not yet: Cordon's MCP server does not answer `facet_http` today. The check uses a stand-in that drops a
 withheld field; the real one maps each call to the manifest's operation and runs it through the Render
 and Action Gates. Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers.

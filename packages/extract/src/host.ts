@@ -1,0 +1,103 @@
+// Opens a lifted widget page in Chromium, inside the stand-in MCP host (check/host.ts) with the host's CSP
+// and no network at all. Node answers Cordon's side of every call, so a check sees each one.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { Browser, BrowserContext, Frame, Page } from '@playwright/test';
+import { withHostCsp } from '@facet/mcp-apps';
+import { build, type Rolldown } from 'vite';
+import type { CordonRequest, CordonResponse } from './runtime';
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+let hostJs: Promise<string> | undefined;
+
+function hostScript(): Promise<string> {
+  hostJs ??= (async () => {
+    const built = await build({
+      configFile: false,
+      logLevel: 'warn',
+      root: here('../check'),
+      build: { write: false, minify: false, target: 'es2022', modulePreload: false, rollupOptions: { input: here('../check/host.ts'), output: { format: 'es', codeSplitting: false, entryFileNames: 'host.js' } } },
+    });
+    let js = '';
+    for (const o of (Array.isArray(built) ? built : [built]) as Rolldown.RolldownOutput[]) for (const item of o.output) if (item.type === 'chunk') js += item.code;
+    return js;
+  })();
+  return hostJs;
+}
+
+export interface HostFrame {
+  readonly width: number;
+  readonly theme: 'light' | 'dark';
+  readonly platform: 'desktop' | 'mobile';
+  readonly touch: boolean;
+  readonly maxHeight: number;
+}
+
+export const DESKTOP: HostFrame = { width: 720, theme: 'light', platform: 'desktop', touch: false, maxHeight: 640 };
+
+export interface Opened {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly frame: Frame;
+  /** Requests that reached the network (each one a failure: the page should use only the MCP bridge). */
+  readonly escaped: string[];
+  /** Content Security Policy refusals the browser reported. */
+  readonly csp: string[];
+  /** Uncaught errors and console errors in the page. */
+  readonly errors: string[];
+  /** The page's own record of what its network layer refused, if it has one. */
+  blocked(): Promise<string[]>;
+  /** Waits until no call has reached Cordon for `quietMs`, at most `maxMs`. */
+  settle(quietMs?: number, maxMs?: number): Promise<void>;
+}
+
+export async function openInHost(browser: Browser, appHtml: string, answer: (req: CordonRequest) => Promise<CordonResponse>, frameSpec: HostFrame = DESKTOP): Promise<Opened> {
+  const js = await hostScript();
+  const template = readFileSync(here('../check/index.html'), 'utf8');
+  const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+  const html = template
+    .replace('<!--check-config-->', () => `<script>window.__CHECK__ = ${json({ ...frameSpec, appHtml: withHostCsp(appHtml) })};</script>`)
+    .replace('<!--check-host-script-->', () => `<script type="module">${js.replace(/<\/(script)/gi, '<\\/$1')}</script>`);
+  const context = await browser.newContext({ viewport: { width: frameSpec.width + 40, height: 900 }, colorScheme: frameSpec.theme, hasTouch: frameSpec.touch });
+  const escaped: string[] = [];
+  await context.route('**/*', async (route) => {
+    escaped.push(route.request().url());
+    await route.abort();
+  });
+  const page = await context.newPage();
+  let last = Date.now();
+  await page.exposeFunction('__cordonAnswer', async (req: CordonRequest) => {
+    last = Date.now();
+    return answer(req);
+  });
+  const csp: string[] = [];
+  const errors: string[] = [];
+  page.on('console', (m) => {
+    const t = m.text();
+    if (/Content Security Policy/i.test(t)) csp.push(t.slice(0, 240));
+    else if (m.type() === 'error') errors.push(t.slice(0, 240));
+  });
+  page.on('pageerror', (e) => errors.push(e.message.slice(0, 240)));
+  await page.setContent(html, { waitUntil: 'load' });
+  let frame: Frame | undefined;
+  for (let i = 0; i < 50 && frame === undefined; i += 1) {
+    frame = page.frames().find((f) => f !== page.mainFrame());
+    if (frame === undefined) await page.waitForTimeout(100);
+  }
+  if (frame === undefined) throw new Error('the widget frame never appeared');
+  const f = frame;
+  return {
+    context,
+    page,
+    frame: f,
+    escaped,
+    csp,
+    errors,
+    blocked: () => f.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { blocked: string[] } }).__CORDON_NET__?.blocked ?? []),
+    settle: async (quietMs = 800, maxMs = 8000) => {
+      const start = Date.now();
+      await page.waitForTimeout(quietMs);
+      while (Date.now() - start < maxMs && Date.now() - last < quietMs) await page.waitForTimeout(100);
+    },
+  };
+}

@@ -24,7 +24,7 @@ export function watchpostGateway() {
     if (req.method === 'GET' && list?.[1] === 'northwind') {
       return json(200, { data: alerts.map(({ internal_note: _withheld, ...shown }) => shown) });
     }
-    const ack = /^\/v1\/teams\/northwind\/alerts\/([^/]+)\/acknowledge$/.exec(req.path);
+    const ack = /^\/v1\/alerts\/([^/]+)\/acknowledge$/.exec(req.path);
     if (req.method === 'POST' && ack !== null) {
       const a = alerts.find((x) => x.id === ack[1]);
       if (a === undefined) return json(404, { error: 'no such alert' });

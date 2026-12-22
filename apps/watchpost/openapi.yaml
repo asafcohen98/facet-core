@@ -1,0 +1,49 @@
+# Watchpost's API (fictional), as its team publishes it. The alerts table uses the list and the
+# acknowledge action. The CSV export the table offers is not described here, on purpose: the extract
+# check should report it as a call Cordon cannot answer.
+openapi: 3.0.3
+info: { title: Watchpost API, version: 1.0.0 }
+servers:
+  - url: https://api.watchpost.example
+paths:
+  /v1/teams/{teamId}/alerts:
+    get:
+      operationId: listTeamAlerts
+      summary: List a team's alerts
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Alert" } }
+  /v1/alerts/{alertId}:
+    get:
+      operationId: getAlert
+      parameters:
+        - { name: alertId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: One alert, content: { application/json: { schema: { $ref: "#/components/schemas/Alert" } } } }
+  /v1/alerts/{alertId}/acknowledge:
+    post:
+      operationId: acknowledgeAlert
+      summary: Acknowledge
+      parameters:
+        - { name: alertId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Acknowledged }
+components:
+  schemas:
+    Alert:
+      type: object
+      required: [id, title, severity, status]
+      properties:
+        id: { type: string }
+        title: { type: string, maxLength: 200 }
+        severity: { type: string, enum: [low, high] }
+        status: { type: string, enum: [open, acknowledged] }
+        internal_note: { type: string }

@@ -1,30 +1,51 @@
-// A stand-in MCP host for the browser check: the lifted widget in a sandboxed frame with the host's CSP,
-// speaking MCP Apps the way Claude does. It answers facet_http with the stand-in gateway, so the check sees
-// every request the widget makes and that none of them leaves the page another way.
+// A stand-in MCP host: the lifted widget in a sandboxed frame with the host's CSP, speaking MCP Apps the
+// way Claude does. Cordon's side of facet_http is answered by the checker (window.__cordonAnswer, exposed
+// from Node), so it sees every request the widget makes.
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
-import { watchpostGateway } from './gateway';
 
-const cfg = (window as unknown as { __CHECK__: { appHtml: string } }).__CHECK__;
-const gateway = watchpostGateway();
-const state = { toolCalls: [] as string[], seen: gateway.seen };
-(window as unknown as { __CHECK_STATE__: typeof state }).__CHECK_STATE__ = state;
+interface HostConfig {
+  appHtml: string;
+  width: number;
+  theme: 'light' | 'dark';
+  platform: 'desktop' | 'mobile';
+  touch: boolean;
+  maxHeight: number;
+}
+interface Answer {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string;
+}
+const w = window as unknown as { __CHECK__: HostConfig; __cordonAnswer: (req: unknown) => Promise<Answer>; __CHECK_STATE__: { toolCalls: string[] } };
+const cfg = w.__CHECK__;
+const state = { toolCalls: [] as string[] };
+w.__CHECK_STATE__ = state;
 
+document.body.style.cssText = `margin:0;padding:0;background:${cfg.theme === 'dark' ? '#262624' : '#ffffff'}`;
 const frame = document.createElement('iframe');
 frame.setAttribute('sandbox', 'allow-scripts');
 frame.setAttribute('data-check', 'app');
-frame.style.cssText = 'display:block;border:0;width:720px;height:480px';
+frame.style.cssText = `display:block;border:0;width:${String(cfg.width)}px;height:160px;background:transparent`;
 document.body.append(frame);
 
 const text = (t: string) => [{ type: 'text' as const, text: t }];
 const bridge = new AppBridge(null, { name: 'cordon-widget-check', version: '1.0.0' }, { serverTools: {}, logging: {} }, {
-  hostContext: { theme: 'light', platform: 'desktop', displayMode: 'inline', availableDisplayModes: ['inline'], containerDimensions: { width: 720, maxHeight: 900 }, locale: 'en-US' },
+  hostContext: {
+    theme: cfg.theme,
+    platform: cfg.platform,
+    displayMode: 'inline',
+    availableDisplayModes: ['inline'],
+    containerDimensions: { width: cfg.width, maxHeight: cfg.maxHeight },
+    deviceCapabilities: { touch: cfg.touch, hover: !cfg.touch },
+    locale: 'en-US',
+  },
 });
 bridge.oncalltool = async (params) => {
   state.toolCalls.push(params.name);
   if (params.name !== 'facet_http') return { isError: true, content: text(`Unknown tool ${params.name}`) };
   const a = (params.arguments ?? {}) as { method?: string; path?: string; headers?: Record<string, string>; body?: string };
-  const res = await gateway.answer({ method: a.method ?? 'GET', path: a.path ?? '/', headers: a.headers ?? {}, body: a.body });
-  return { content: text(`${String(res.status)}`), structuredContent: { status: res.status, headers: res.headers ?? {}, ...(res.body === undefined ? {} : { body: res.body }) } };
+  const res = await w.__cordonAnswer({ method: a.method ?? 'GET', path: a.path ?? '/', headers: a.headers ?? {}, body: a.body });
+  return { content: text(String(res.status)), structuredContent: { status: res.status, headers: res.headers ?? {}, ...(res.body === undefined ? {} : { body: res.body }) } };
 };
 bridge.onsizechange = ({ height }) => {
   if (typeof height === 'number' && height > 0) frame.style.height = `${String(Math.ceil(height))}px`;

@@ -337,25 +337,31 @@ importers:
 
   packages/extract:
     dependencies:
+      '@facet/manifest':
+        specifier: workspace:*
+        version: link:../manifest
+      '@facet/mcp-apps':
+        specifier: workspace:*
+        version: link:../mcp-apps
       '@modelcontextprotocol/ext-apps':
         specifier: 2.2.0
         version: 2.2.0(@modelcontextprotocol/client@2.6.0)(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/server@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@playwright/test':
+        specifier: 1.66.0
+        version: 1.66.0
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
       vite:
         specifier: 8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@facet-app/watchpost':
         specifier: workspace:*
         version: link:../../apps/watchpost
-      '@facet/mcp-apps':
-        specifier: workspace:*
-        version: link:../mcp-apps
-      '@playwright/test':
-        specifier: 1.66.0
-        version: 1.66.0
       '@tanstack/react-query':
         specifier: 5.108.8
         version: 5.108.8(@types/react@19.3.4)(react@19.3.1)
