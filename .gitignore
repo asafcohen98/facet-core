@@ -16,3 +16,5 @@ zap-report/
 packages/mcp-apps/dist/
 dist-sso/
 dist-acme/
+.tmp/
+widget-check/

@@ -1,0 +1,231 @@
+// Runs inside the agent, before any of the app's own code. Every request the app makes to its own API
+// (fetch, XMLHttpRequest and libraries built on them, such as axios) becomes a call to Cordon through the
+// agent's MCP bridge, so the app reaches nothing but Cordon, and Cordon decides what each answer holds.
+// Any other destination (analytics, a third-party API, a websocket) is refused here, and the host's CSP
+// refuses it again if something slips past.
+
+/** A request the app made to its own API, by method and path (with query). */
+export interface CordonRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body?: string | undefined;
+}
+
+/** Cordon's answer, shaped like the app's API answer. */
+export interface CordonResponse {
+  readonly status: number;
+  readonly headers?: Record<string, string> | undefined;
+  readonly body?: string | undefined;
+}
+
+export type CordonTransport = (req: CordonRequest) => Promise<CordonResponse>;
+
+export interface CordonNetworkConfig {
+  /** The app's API origins, such as https://api.watchpost.example. */
+  readonly apiOrigins: readonly string[];
+  /** Whether relative URLs (/api/...) are the app's API too, as in most single-page apps. */
+  readonly relative?: boolean | undefined;
+  /** How to reach Cordon. Inside an agent this is the MCP bridge; tests pass a stand-in. */
+  readonly transport: CordonTransport;
+}
+
+export interface CordonNetwork {
+  /** Requests refused because they were not for the app's API, as origin plus path. */
+  readonly blocked: string[];
+  /** Requests sent to Cordon, as METHOD path. */
+  readonly sent: string[];
+}
+
+/** The MCP App tool that carries the app's API calls to Cordon. */
+export const HTTP_TOOL = 'facet_http';
+
+const ABSOLUTE = /^[a-z][a-z0-9+.-]*:/i;
+
+/** Where a URL goes: the app's API (by path), or refused. */
+export function routeUrl(cfg: Pick<CordonNetworkConfig, 'apiOrigins' | 'relative'>, raw: string): { path: string } | { blocked: string } {
+  if (!ABSOLUTE.test(raw) && !raw.startsWith('//')) {
+    if (cfg.relative === true && raw.startsWith('/')) return { path: raw };
+    return { blocked: raw };
+  }
+  let url: URL;
+  try {
+    url = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
+  } catch {
+    return { blocked: raw };
+  }
+  if (cfg.apiOrigins.includes(url.origin)) return { path: `${url.pathname}${url.search}` };
+  return { blocked: `${url.origin}${url.pathname}` };
+}
+
+function headersOf(h: HeadersInit | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (h === undefined) return out;
+  new Headers(h).forEach((v, k) => {
+    // Credentials never ride along: Cordon signs the person in through the agent's own connection.
+    if (k !== 'authorization' && k !== 'cookie') out[k] = v;
+  });
+  return out;
+}
+
+async function bodyText(body: unknown): Promise<string | undefined> {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body === 'string') return body;
+  if (body instanceof URLSearchParams) return body.toString();
+  if (body instanceof Blob) return body.text();
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return new TextDecoder().decode(body as ArrayBuffer);
+  throw new TypeError('Cordon: this request body type is not supported inside an agent');
+}
+
+export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalThis = globalThis): CordonNetwork {
+  const net: CordonNetwork = { blocked: [], sent: [] };
+  const refuse = (where: string) => {
+    net.blocked.push(where);
+    return new TypeError(`Cordon kept this page from reaching ${where}: inside an agent it talks only to Cordon.`);
+  };
+  const send = async (req: CordonRequest): Promise<CordonResponse> => {
+    net.sent.push(`${req.method} ${req.path}`);
+    return cfg.transport(req);
+  };
+
+  g.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const isReq = typeof Request !== 'undefined' && input instanceof Request;
+    const raw = isReq ? input.url : String(input);
+    const to = routeUrl(cfg, raw);
+    if ('blocked' in to) throw refuse(to.blocked);
+    const method = (init?.method ?? (isReq ? input.method : 'GET')).toUpperCase();
+    const headers = headersOf(init?.headers ?? (isReq ? input.headers : undefined));
+    const body = init?.body !== undefined ? await bodyText(init.body) : isReq && method !== 'GET' && method !== 'HEAD' ? await input.text() : undefined;
+    const res = await send({ method, path: to.path, headers, body });
+    const nullBody = res.status === 204 || res.status === 205 || res.status === 304 || method === 'HEAD';
+    return new Response(nullBody ? null : (res.body ?? ''), { status: res.status, headers: res.headers ?? {} });
+  };
+
+  g.XMLHttpRequest = class CordonXMLHttpRequest extends EventTarget {
+    static readonly UNSENT = 0;
+    static readonly OPENED = 1;
+    static readonly HEADERS_RECEIVED = 2;
+    static readonly LOADING = 3;
+    static readonly DONE = 4;
+    readyState = 0;
+    status = 0;
+    statusText = '';
+    responseText = '';
+    responseType: XMLHttpRequestResponseType = '';
+    responseURL = '';
+    timeout = 0;
+    withCredentials = false;
+    upload = new EventTarget();
+    onreadystatechange: ((ev: Event) => unknown) | null = null;
+    onload: ((ev: Event) => unknown) | null = null;
+    onerror: ((ev: Event) => unknown) | null = null;
+    onabort: ((ev: Event) => unknown) | null = null;
+    onloadend: ((ev: Event) => unknown) | null = null;
+    ontimeout: ((ev: Event) => unknown) | null = null;
+    #method = 'GET';
+    #url = '';
+    #headers: Record<string, string> = {};
+    #resHeaders: Record<string, string> = {};
+    #aborted = false;
+    get response(): unknown {
+      if (this.responseType === 'json') {
+        try {
+          return JSON.parse(this.responseText) as unknown;
+        } catch {
+          return null;
+        }
+      }
+      return this.responseText;
+    }
+    #fire(type: string) {
+      const ev = new Event(type);
+      const handler = (this as unknown as Record<string, ((e: Event) => unknown) | null>)[`on${type}`];
+      if (typeof handler === 'function') handler.call(this, ev);
+      this.dispatchEvent(ev);
+    }
+    #state(n: number) {
+      this.readyState = n;
+      this.#fire('readystatechange');
+    }
+    open(method: string, url: string | URL) {
+      this.#method = method.toUpperCase();
+      this.#url = String(url);
+      this.#state(1);
+    }
+    setRequestHeader(k: string, v: string) {
+      const key = k.toLowerCase();
+      if (key !== 'authorization' && key !== 'cookie') this.#headers[key] = v;
+    }
+    getResponseHeader(k: string): string | null {
+      return this.#resHeaders[k.toLowerCase()] ?? null;
+    }
+    getAllResponseHeaders(): string {
+      return Object.entries(this.#resHeaders).map(([k, v]) => `${k}: ${v}\r\n`).join('');
+    }
+    overrideMimeType() {}
+    abort() {
+      this.#aborted = true;
+      this.#fire('abort');
+      this.#fire('loadend');
+    }
+    send(body?: Document | XMLHttpRequestBodyInit | null) {
+      const to = routeUrl(cfg, this.#url);
+      if ('blocked' in to) {
+        refuse(to.blocked);
+        queueMicrotask(() => {
+          this.#state(4);
+          this.#fire('error');
+          this.#fire('loadend');
+        });
+        return;
+      }
+      void bodyText(body ?? undefined)
+        .then((text) => send({ method: this.#method, path: to.path, headers: this.#headers, body: text }))
+        .then((res) => {
+          if (this.#aborted) return;
+          this.status = res.status;
+          this.responseURL = this.#url;
+          this.#resHeaders = Object.fromEntries(Object.entries(res.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+          this.responseText = res.body ?? '';
+          this.#state(2);
+          this.#state(3);
+          this.#state(4);
+          this.#fire('load');
+          this.#fire('loadend');
+        })
+        .catch(() => {
+          if (this.#aborted) return;
+          this.#state(4);
+          this.#fire('error');
+          this.#fire('loadend');
+        });
+    }
+  } as unknown as typeof XMLHttpRequest;
+
+  // Channels Cordon does not carry yet: refused outright.
+  if (typeof g.navigator !== 'undefined' && 'sendBeacon' in g.navigator) {
+    Object.defineProperty(g.navigator, 'sendBeacon', { configurable: true, value: (url: string | URL) => (refuse(String(url)), false) });
+  }
+  for (const name of ['WebSocket', 'EventSource'] as const) {
+    if (name in g) {
+      Object.defineProperty(g, name, {
+        configurable: true,
+        writable: true,
+        value: function CordonRefused(url: string | URL): never {
+          throw refuse(String(url));
+        },
+      });
+    }
+  }
+  return net;
+}
+
+/** The transport inside an agent: the app's API call goes to Cordon's MCP server as the facet_http tool. */
+export function mcpTransport(bridge: { callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<{ isError?: boolean | undefined; structuredContent?: unknown }> }): CordonTransport {
+  return async (req) => {
+    const res = await bridge.callServerTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }) } });
+    const sc = res.structuredContent as { status?: unknown; headers?: unknown; body?: unknown } | undefined;
+    if (res.isError === true || sc === undefined || typeof sc.status !== 'number') return { status: 502, body: JSON.stringify({ error: 'Cordon did not answer this request' }) };
+    return { status: sc.status, headers: (sc.headers ?? {}) as Record<string, string>, body: typeof sc.body === 'string' ? sc.body : undefined };
+  };
+}

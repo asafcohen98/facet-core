@@ -14,7 +14,7 @@ const htmlSinks = [
 
 export default tseslint.config(
   {
-    ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '**/storybook-static/**', 'playwright-report/**', 'test-results/**', '.semgrep/**'],
+    ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '**/storybook-static/**', '**/.tmp/**', 'widget-check/**', 'playwright-report/**', 'test-results/**', '.semgrep/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.strict,

@@ -1,0 +1,24 @@
+{
+  "name": "@facet-app/watchpost",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watchpost (fictional): an alerts product built the usual way, with a router, React Query and a store. Cordon lifts one of its widgets into an AI agent without changing its code.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.4",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.4"
+  }
+}

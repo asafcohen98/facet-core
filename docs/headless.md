@@ -151,3 +151,38 @@ behind sideways scrolling, fixed-position dialogs the frame cuts off, small tap 
 panel in dark mode, a frame taller than hosts show), with a screenshot of every frame. It exits with 1 when
 something would break, so it can run in the company's CI. The sample payload is any render of the widget,
 such as one saved from a test.
+
+## A widget that depends on the rest of your app (experimental)
+
+A component from a real app rarely stands alone: it reads the router, a React Query client, a store,
+a theme context. `pnpm widget:extract` lifts one such widget into an agent without changing its code.
+It reads the file that mounts your app (`createRoot(...).render(...)`) and keeps its imports, its
+start-up code and every provider. Only two things change:
+
+- **The router.** `BrowserRouter` or `HashRouter` becomes a `MemoryRouter` that opens at the widget's
+  page, and everything inside it becomes one route that shows the widget. A `RouterProvider` gets a
+  memory router with the same route. Inside an agent's frame there is no page address to read.
+- **The network.** Before any of your code runs, Cordon's layer takes over `fetch` and `XMLHttpRequest`
+  (and so axios). A call to your API origin goes to Cordon through the agent's MCP bridge (`facet_http`),
+  without your credentials. Any other destination (analytics, a third-party API, a websocket) is refused
+  in the page, and the host's CSP refuses it again if something slips past.
+
+```bash
+pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTable \
+  --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+  --api https://api.watchpost.example --out apps/watchpost/dist/cordon/alerts.html
+```
+
+It uses your app's own Vite config, and the result is one self-contained page, like any other company
+page that Cordon serves (`CORDON_WIDGET_APPS`).
+
+`apps/watchpost` is a fictional app built the usual way (React Router, React Query, Zustand, a theme
+context, analytics on start-up). CI lifts its alerts table and checks in Chromium, inside a stand-in MCP
+host with the host's CSP, that it renders with data at the team's route, that a withheld field is not on
+the page, that a click and a filter work, that every request went to Cordon and nothing reached the
+network, and that without Cordon's layer the CSP still refuses the app's own calls
+(`pnpm --filter @facet/extract browser-check`).
+
+Not yet: Cordon's MCP server does not answer `facet_http` today. The check uses a stand-in that drops a
+withheld field; the real one maps each call to the manifest's operation and runs it through the Render
+and Action Gates. Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers.

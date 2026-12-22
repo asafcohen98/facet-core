@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { widgetEntry } from './root';
+
+const widget = { file: '/app/src/AlertsTable.tsx', exportName: 'AlertsTable', route: '/teams/northwind/alerts', pattern: '/teams/:teamId/alerts' };
+
+describe('widgetEntry', () => {
+  it('keeps the providers and start-up code, and swaps a browser router for a memory router at the widget', () => {
+    const main = `import { QueryClientProvider } from '@tanstack/react-query';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
+import { App } from './App';
+import { queryClient } from './query';
+import { track } from './telemetry';
+track('app_loaded');
+createRoot(document.getElementById('app')!).render(
+  <QueryClientProvider client={queryClient}>
+    <BrowserRouter basename="/portal">
+      <App />
+    </BrowserRouter>
+  </QueryClientProvider>,
+);`;
+    const e = widgetEntry('/app/src/main.tsx', main, widget, 'virtual:cordon-runtime');
+    expect(e.router).toBe('BrowserRouter');
+    expect(e.mountId).toBe('app');
+    const lines = e.code.split('\n');
+    expect(lines[0]).toBe('import "virtual:cordon-runtime";');
+    expect(e.code).toContain('import { AlertsTable as __CordonWidget } from "/app/src/AlertsTable.tsx";');
+    expect(e.code).toContain('from "react-router-dom";');
+    expect(e.code).toContain('<QueryClientProvider client={queryClient}>');
+    expect(e.code).toContain('<__CordonMemoryRouter initialEntries={["/teams/northwind/alerts"]}><__CordonRoutes><__CordonRoute path="/teams/:teamId/alerts" element={<__CordonWidget />} /></__CordonRoutes></__CordonMemoryRouter>');
+    expect(e.code).not.toContain('<BrowserRouter');
+    expect(e.code).toContain('from "/app/src/query"');
+    expect(e.code).toContain("track('app_loaded');");
+  });
+
+  it('swaps a data router for a memory one', () => {
+    const main = `import { createRoot } from 'react-dom/client';
+import { RouterProvider } from 'react-router';
+import { router } from './router';
+createRoot(document.getElementById('root')!).render(<RouterProvider router={router} />);`;
+    const e = widgetEntry('/app/src/main.tsx', main, widget, 'virtual:cordon-runtime');
+    expect(e.router).toBe('RouterProvider');
+    expect(e.code).toContain('<RouterProvider router={__cordonCreateMemoryRouter([{ path: "/teams/:teamId/alerts", element: <__CordonWidget /> }], { initialEntries: ["/teams/northwind/alerts"] })} />');
+  });
+
+  it('with no router, puts the widget where the app was, inside the providers', () => {
+    const main = `import { createRoot } from 'react-dom/client';
+import { Store } from './store';
+import { App } from './App';
+const root = createRoot(document.getElementById('root')!);
+root.render(
+  <Store>
+    <App />
+  </Store>,
+);`;
+    const e = widgetEntry('/app/src/main.tsx', main, { ...widget, pattern: undefined }, 'virtual:cordon-runtime');
+    expect(e.router).toBe('none');
+    expect(e.code).toMatch(/<Store>\s*<__CordonWidget \/>\s*<\/Store>/);
+  });
+
+  it('says what to do when the file does not mount the app', () => {
+    expect(() => widgetEntry('/app/src/index.ts', 'export const x = 1;', widget, 'r')).toThrow(/found no root.render/);
+  });
+});
