@@ -23,6 +23,8 @@
   },
   "devDependencies": {
     "@facet-app/watchpost": "workspace:*",
+    "@facet/adapters": "workspace:*",
+    "@facet/proxy": "workspace:*",
     "@tanstack/react-query": "5.108.8",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",

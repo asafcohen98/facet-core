@@ -5,7 +5,8 @@
   "description": "MCP Apps adapter: each manifest widget as an MCP App tool, enforced by the proxy",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "build:app": "tsx scripts/build-app.ts",
@@ -15,6 +16,7 @@
     "fit-check": "tsx scripts/fit-check.ts"
   },
   "dependencies": {
+    "@facet/adapters": "workspace:*",
     "@facet/contract": "workspace:*",
     "@facet/manifest": "workspace:*",
     "@facet/ui": "workspace:*",
@@ -31,7 +33,6 @@
   },
   "devDependencies": {
     "@facet-app/test-idp": "workspace:*",
-    "@facet/adapters": "workspace:*",
     "@facet/embed": "workspace:*",
     "@facet/engine": "workspace:*",
     "@facet/oauth-broker": "workspace:*",

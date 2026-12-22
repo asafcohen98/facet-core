@@ -212,6 +212,23 @@ On Watchpost it reports that the list and Acknowledge work, that the start-up an
 an agent, and that Export CSV will not work, because `alerts.csv` is not in Watchpost's API description
 (the manifest was drafted from it with `pnpm manifest:generate`). CI runs it and expects exactly that.
 
-Not yet: Cordon's MCP server does not answer `facet_http` today. The check uses a stand-in that drops a
-withheld field; the real one maps each call to the manifest's operation and runs it through the Render
-and Action Gates. Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers.
+### How Cordon answers the widget's calls
+
+Cordon's MCP server answers `facet_http` when it knows your API description
+(`CORDON_BACKEND_OPENAPI`, the same file the proxy reads). It matches each call to an operation, and
+answers only the operations your manifest uses, for the signed-in person:
+
+- a widget's list operation goes through the Render Gate, and comes back in your API's own shape
+  (wrapped at `source.items` if your API wraps it), with only the fields this person may see: hidden
+  fields absent, masked ones masked, fields the manifest does not list dropped;
+- a widget's record lookup returns that record from the same render;
+- an action's operation goes through the Action Gate with the capability Cordon minted for that record
+  when it rendered the list. Executed answers 204 (or 200 with the result), an approval 202, a block
+  403 with the reason;
+- any other call gets 404, so there is no path from the agent to your API that the manifest does not name.
+
+The browser check runs the lifted Watchpost table against the real chain: proxy, gates and MCP server.
+
+Not yet: Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers, and the
+generator and engine do not yet support records addressed under another record
+(`/teams/{teamId}/alerts/{alertId}`).

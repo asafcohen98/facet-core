@@ -9,6 +9,7 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { modelView, type UiPayload } from '@facet/contract';
 import type { Manifest } from '@facet/manifest';
+import { HTTP_TOOL, listBody, recordOf, wrapAt, type HttpTargets } from './http-bridge';
 
 export const SERVER_INFO = { name: 'cordon', version: '0.7.0' } as const;
 export const PAYLOAD_TOOL = 'facet_payload';
@@ -50,7 +51,28 @@ export function httpProxyClient(baseUrl: string, doFetch: typeof fetch = fetch):
 export class PayloadCache {
   private readonly items = new Map<string, { owner: string; payload: UiPayload; expires: number }>();
   private readonly requests = new Map<string, { owner: string; widget: string; params: Record<string, string>; expires: number }>();
+  private readonly latestByWidget = new Map<string, { payload: UiPayload; params: Record<string, string>; expires: number }>();
+  private readonly used = new Set<string>();
   constructor(private readonly clock: () => number = Date.now) {}
+  /** The last render of a widget for this person, while its capabilities live (for a lifted widget's calls). */
+  putLatest(owner: string, widget: string, payload: UiPayload, params: Record<string, string>): void {
+    const now = this.clock();
+    for (const [k, v] of this.latestByWidget) if (v.expires < now) this.latestByWidget.delete(k);
+    if (this.used.size > 10_000) this.used.clear();
+    this.latestByWidget.set(`${owner}:${widget}`, { payload, params, expires: now + 80_000 });
+  }
+  latest(owner: string, widget: string): { payload: UiPayload; params: Record<string, string> } | undefined {
+    const hit = this.latestByWidget.get(`${owner}:${widget}`);
+    if (hit === undefined || hit.expires < this.clock()) return undefined;
+    return { payload: hit.payload, params: hit.params };
+  }
+  /** Capabilities are single-use: a lifted widget's second press renders again for a fresh one. */
+  markUsed(capability: string): void {
+    this.used.add(capability);
+  }
+  isUsed(capability: string): boolean {
+    return this.used.has(capability);
+  }
   put(owner: string, payload: UiPayload, request?: { widget: string; params: Record<string, string> }): void {
     const now = this.clock();
     for (const [k, v] of this.items) if (v.expires < now) this.items.delete(k);
@@ -76,6 +98,8 @@ export interface FacetMcpDeps {
   readonly cache: PayloadCache;
   /** The page for a widget: Cordon's generic app, or the company's own (see company-apps). */
   readonly appHtml: (widget: string) => string | Promise<string>;
+  /** How the company's API calls map to the manifest, for lifted widgets (facet_http). Omit to leave it off. */
+  readonly http?: HttpTargets | undefined;
 }
 
 const text = (t: string): CallToolResult['content'] => [{ type: 'text', text: t }];
@@ -166,6 +190,80 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
     const out = res.body as { outcome?: string; reason?: string };
     return { content: text(`Action ${out.outcome ?? 'failed'}: ${out.reason ?? ''}`), structuredContent: { outcome: res.body } };
   });
+
+  // A lifted widget's own API calls (see http-bridge). Only calls the manifest maps are answered, each
+  // through the Render or Action Gate with this person's token.
+  const http = deps.http;
+  if (http !== undefined) {
+    const answer = (status: number, json?: unknown): CallToolResult => ({
+      content: text(String(status)),
+      structuredContent: { status, headers: { 'content-type': 'application/json' }, ...(json === undefined ? {} : { body: JSON.stringify(json) }) },
+    });
+    const render = async (widget: string, params: Record<string, string>): Promise<{ status: number; payload?: UiPayload }> => {
+      const res = await deps.proxy.call(token, '/v1/render', { widget, params });
+      const payload = (res.body as { payload?: UiPayload }).payload;
+      if (res.status !== 200 || payload === undefined) return { status: res.status === 200 ? 502 : res.status };
+      deps.cache.put(owner, payload, { widget, params });
+      deps.cache.putLatest(owner, widget, payload, params);
+      return { status: 200, payload };
+    };
+    registerAppTool(server, HTTP_TOOL, {
+      title: 'Cordon API bridge (widget apps only)',
+      description: 'Used by a company\'s own widget inside the agent to call its API through Cordon. Not for the assistant.',
+      inputSchema: z.object({ method: z.string().min(1).max(10), path: z.string().min(1).max(2000), headers: z.record(z.string(), z.string()).optional(), body: z.string().max(100_000).optional() }),
+      _meta: { ui: { visibility: ['app'] } },
+    }, async ({ method, path, body }: { method: string; path: string; body?: string | undefined }) => {
+      const t = http(method, path);
+      if (t === undefined) return answer(404, { error: 'Cordon does not answer this call inside an agent: the manifest does not map it.' });
+      const w = deps.manifest.widgets[t.widget];
+      if (w === undefined) return answer(404, { error: 'Unknown widget.' });
+      if (t.kind === 'list') {
+        const r = await render(t.widget, t.params);
+        if (r.payload === undefined) return answer(r.status, { error: 'Cordon could not render this.' });
+        if (r.payload.kind === 'unavailable') return answer(403, { error: r.payload.reason });
+        return answer(200, listBody(w, r.payload));
+      }
+      if (t.kind === 'record') {
+        const last = deps.cache.latest(owner, t.widget);
+        const row = last?.payload.kind === 'table' || last?.payload.kind === 'detail' ? last.payload.rows.find((x) => x.id === t.recordId) : undefined;
+        return row === undefined ? answer(404, { error: 'Not shown to you.' }) : answer(200, wrapAt(w.lookup?.record, recordOf(w, row)));
+      }
+      // An action: the capability Cordon minted for this record and action when it rendered the list.
+      let input: Record<string, unknown> = {};
+      if (body !== undefined && body.trim() !== '') {
+        try {
+          const parsed: unknown = JSON.parse(body);
+          if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return answer(400, { error: 'The body must be a JSON object.' });
+          input = parsed as Record<string, unknown>;
+        } catch {
+          return answer(400, { error: 'The body must be JSON.' });
+        }
+      }
+      const find = (p: UiPayload | undefined) => (p === undefined || p.kind === 'unavailable' ? undefined : p.rows.find((x) => x.id === t.recordId)?.actions.find((a) => a.id === t.action));
+      let last = deps.cache.latest(owner, t.widget);
+      let cap = find(last?.payload);
+      if (cap === undefined || deps.cache.isUsed(cap.capability)) {
+        // No fresh capability: render again with the same parameters, so the gates decide afresh.
+        const again = await render(t.widget, last?.params ?? {});
+        last = again.payload === undefined ? undefined : { payload: again.payload, params: last?.params ?? {} };
+        cap = find(last?.payload);
+      }
+      if (cap === undefined) return answer(403, { error: `${w.actions[t.action]?.label ?? 'This action'} is not available to you for this record.` });
+      deps.cache.markUsed(cap.capability);
+      const res = await deps.proxy.call(token, '/v1/actions', { capability: cap.capability, input });
+      const out = res.body as { outcome?: string; reason?: string; approvalId?: string; result?: unknown };
+      switch (out.outcome) {
+        case 'executed':
+          return out.result === undefined || out.result === null ? answer(204) : answer(200, out.result);
+        case 'pending_approval':
+          return answer(202, { status: 'pending_approval', reason: out.reason, ...(out.approvalId === undefined ? {} : { approvalId: out.approvalId }) });
+        case 'blocked':
+          return answer(403, { error: out.reason ?? 'Blocked.' });
+        default:
+          return answer(res.status === 200 ? 502 : res.status, { error: out.reason ?? 'The action failed.' });
+      }
+    });
+  }
 
   return server;
 }

@@ -362,6 +362,12 @@ importers:
       '@facet-app/watchpost':
         specifier: workspace:*
         version: link:../../apps/watchpost
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@facet/proxy':
+        specifier: workspace:*
+        version: link:../proxy
       '@tanstack/react-query':
         specifier: 5.108.8
         version: 5.108.8(@types/react@19.3.4)(react@19.3.1)
@@ -407,6 +413,9 @@ importers:
 
   packages/mcp-apps:
     dependencies:
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@facet/contract':
         specifier: workspace:*
         version: link:../contract
@@ -450,9 +459,6 @@ importers:
       '@facet-app/test-idp':
         specifier: workspace:*
         version: link:../../apps/test-idp
-      '@facet/adapters':
-        specifier: workspace:*
-        version: link:../adapters
       '@facet/embed':
         specifier: workspace:*
         version: link:../embed

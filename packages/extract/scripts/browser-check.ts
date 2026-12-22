@@ -1,8 +1,9 @@
 // The browser half of the proof: `pnpm --filter @facet/extract browser-check [--out dir]`. It lifts
 // Watchpost's alerts table with the extractor, opens it in a stand-in MCP host with the host's CSP (no
 // network at all), and checks in Chromium that:
-//   1. the widget renders inside Watchpost's own providers, at the team's route, with Cordon's data;
-//   2. a field Cordon withheld is not on the page;
+//   1. the widget renders inside Watchpost's own providers, at the team's route, with data from the real
+//      Cordon (proxy, Render and Action Gates, MCP server with facet_http);
+//   2. a field the Render Gate withheld is not on the page;
 //   3. a click (React Query mutation) and the store (a filter) work;
 //   4. every request went to Cordon through the MCP bridge, the app's start-up analytics were refused,
 //      and nothing at all reached the network;
@@ -13,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium, type Page } from '@playwright/test';
+import { watchpostCordon } from '../check/cordon';
 import { watchpostGateway } from '../check/gateway';
 import { extractWidget } from '../src/build';
 import { openInHost } from '../src/host';
@@ -47,19 +49,19 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
 
 // 1 to 4: the lifted widget.
 {
-  const gateway = watchpostGateway();
+  const gateway = await watchpostCordon();
   const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = await openInHost(browser, lifted.html, gateway.answer);
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
   check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
   const body = (await frame.locator('body').textContent()) ?? '';
-  check('A field Cordon withheld is not on the page', !body.includes('legacy plan') && !body.includes('Escalated by sales'));
+  check('A field the Render Gate withheld is not on the page', !body.includes('legacy plan') && !body.includes('Escalated by sales'));
   check('Only the widget, not the rest of the app', !body.includes('Settings') && !body.includes('Pick a page'));
   await page.locator('iframe[data-check=app]').screenshot({ path: join(out, 'lifted.png') });
   const button = frame.getByRole('button', { name: 'Acknowledge Disk almost full' });
   if ((await button.count()) > 0) await button.click();
   const acked = await button.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
-  check('A click goes through to Cordon and the list refreshes', acked && (await frame.getByText('acknowledged', { exact: true }).count()) === 1);
+  check('A click goes through the Action Gate and the list refreshes', acked && (await frame.getByText('acknowledged', { exact: true }).count()) === 1 && gateway.backend.alerts[0]?.status === 'acknowledged');
   await frame.getByRole('checkbox').check();
   const filtered = await frame.getByText('Slow checkout', { exact: true }).waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
   check("The app's store works (High only filter)", filtered);
@@ -70,6 +72,7 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   check("The app's start-up analytics were refused in the page", blocked.length === 1 && blocked[0] === 'https://telemetry.watchpost.example/v1/events', blocked.join(', '));
   check('Nothing reached the network', escaped.length === 0 && csp.length === 0, [...escaped, ...csp].join(' | '));
   await context.close();
+  await gateway.close();
 }
 
 // 5: no network layer, so the app calls its API directly; the host's CSP must refuse it.

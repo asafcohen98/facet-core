@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { opsFromOpenApi } from '@facet/adapters';
 import { loadManifest } from '@facet/manifest';
 import { companyAppHtml, parseCompanyApps } from './company-apps';
+import { httpTargets } from './http-bridge';
 import { PayloadCache, httpProxyClient } from './mcp';
 import { createMcpOAuth } from './oauth';
 import { buildServer } from './server';
@@ -19,6 +21,12 @@ const genericApp = (widget: string) => template.replace(CONFIG_SLOT, () => `<scr
 // CORDON_WIDGET_APPS (`invoices=https://app.example.com/cordon/invoices.html,...`) shows the company's own
 // component for those widgets instead of the generic one. Data and actions still come through Cordon.
 const appHtml = companyAppHtml(parseCompanyApps(process.env.CORDON_WIDGET_APPS, Object.keys(manifest.widgets)), genericApp);
+
+// CORDON_BACKEND_OPENAPI (the company API's description, as the proxy reads it) lets a company widget lifted
+// with `pnpm widget:extract` call its own API inside the agent: each call the manifest maps goes through the
+// gates (facet_http); any other call is refused.
+const openapiFile = process.env.CORDON_BACKEND_OPENAPI;
+const http = openapiFile === undefined || openapiFile === '' ? undefined : httpTargets(opsFromOpenApi(readFileSync(openapiFile, 'utf8')), manifest);
 
 // CORDON_MCP_RESOURCE (this endpoint's public URL) turns on per-employee sign-in through Cordon's OAuth
 // broker (CORDON_MCP_AUTH_ISSUER), with this server's exchange client (CORDON_MCP_CLIENT_ID / _SECRET) and
@@ -42,7 +50,7 @@ const oauth = resource === undefined || resource === '' ? undefined : createMcpO
 });
 
 const app = buildServer({ logger: true }, {
-  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache: new PayloadCache(), appHtml },
+  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache: new PayloadCache(), appHtml, http },
   allowedOrigins: env('FACET_MCP_ALLOWED_ORIGINS', 'http://127.0.0.1:5177,http://localhost:5177').split(','),
   ...(oauth === undefined ? {} : { oauth }),
 });

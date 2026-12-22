@@ -1,0 +1,54 @@
+// The real Cordon behind the browser check: Watchpost's drafted manifest (permissions renamed to ones the
+// demo's people hold), the proxy with its Render and Action Gates, and Cordon's MCP server with facet_http.
+// The lifted widget's calls go through all of it, as Sam from Northwind (support), so the check sees what
+// the gates let through, not what a stand-in chose to return.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createMockFlags, DEMO_FLAGS, opsFromOpenApi } from '@facet/adapters';
+import { loadManifest } from '@facet/manifest';
+import { HTTP_TOOL, PayloadCache, buildServer, httpProxyClient, httpTargets } from '@facet/mcp-apps';
+import { connectTestClient, injectFetch } from '@facet/mcp-apps/testing';
+import { buildProxy, createDemoStack } from '@facet/proxy';
+import type { CordonRequest, CordonResponse } from '../src/runtime';
+
+const wp = (p: string) => readFileSync(fileURLToPath(new URL(`../../../apps/watchpost/${p}`, import.meta.url)), 'utf8');
+
+/** Watchpost's API as a backend: one team's alerts, with a note Cordon must keep from support staff. */
+export function watchpostBackend() {
+  const alerts = [
+    { id: 'a1', title: 'Disk almost full', severity: 'high', status: 'open', internal_note: 'Customer is on a legacy plan' },
+    { id: 'a2', title: 'Slow checkout', severity: 'low', status: 'open', internal_note: 'Escalated by sales' },
+  ];
+  return {
+    alerts,
+    read: async (op: string, params: Readonly<Record<string, string>>) => {
+      if (op === 'listTeamAlerts') return params.teamId === 'northwind' ? { data: alerts } : { data: [] };
+      return alerts.find((a) => a.id === params.id);
+    },
+    execute: async (_op: string, input: Readonly<Record<string, unknown>>) => {
+      const a = alerts.find((x) => x.id === input.id);
+      if (a !== undefined) a.status = 'acknowledged';
+      return { ok: true, status: 204, body: undefined };
+    },
+  };
+}
+
+export async function watchpostCordon(userId = 'sam@northwind') {
+  const openapiText = wp('openapi.yaml');
+  const manifestText = wp('cordon/manifest.yaml').replace('alerts:read', 'invoices:read').replace('alerts:acknowledge_alert', 'refunds:create');
+  const manifest = loadManifest(manifestText);
+  const backend = watchpostBackend();
+  const { engine, demo } = await createDemoStack({ manifestText, openapiText, backend, flags: { adapter: createMockFlags(DEMO_FLAGS), write: async () => undefined } });
+  const proxy = await buildProxy({ engine, demo });
+  const mcp = buildServer({}, { deps: { manifest, proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: () => '', http: httpTargets(opsFromOpenApi(openapiText), manifest) }, allowedOrigins: [] });
+  const token = ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
+  const client = await connectTestClient(mcp, token);
+  const seen: string[] = [];
+  const answer = async (req: CordonRequest): Promise<CordonResponse> => {
+    seen.push(`${req.method} ${req.path}`);
+    const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: req.method, path: req.path, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }) } });
+    const sc = res.structuredContent as { status: number; headers?: Record<string, string>; body?: string };
+    return { status: sc.status, headers: sc.headers ?? {}, body: sc.body };
+  };
+  return { answer, seen, backend, close: async () => { await client.close(); await mcp.close(); await proxy.close(); } };
+}
