@@ -91,8 +91,9 @@ const hostState = (page: Page) => page.evaluate(() => (window as unknown as { __
 // 1 to 4: the lifted widget.
 {
   const { context, page, frame, escaped, csp, errors } = await open(lifted.html);
-  const shown = await frame.getByText('Disk almost full').waitFor({ timeout: 10_000 }).then(() => true, () => false);
-  check('Renders with Cordon data inside its own providers', shown && (await frame.getByText('Alerts for northwind').count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
+  // Exact text: the row's title also appears inside its Acknowledge button.
+  const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
   const body = (await frame.locator('body').textContent()) ?? '';
   check('A field Cordon withheld is not on the page', !body.includes('legacy plan') && !body.includes('Escalated by sales'));
   check('Only the widget, not the rest of the app', !body.includes('Settings') && !body.includes('Pick a page'));
@@ -102,7 +103,7 @@ const hostState = (page: Page) => page.evaluate(() => (window as unknown as { __
   const acked = await button.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
   check('A click goes through to Cordon and the list refreshes', acked && (await frame.getByText('acknowledged', { exact: true }).count()) === 1);
   await frame.getByRole('checkbox').check();
-  const filtered = await frame.getByText('Slow checkout').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
+  const filtered = await frame.getByText('Slow checkout', { exact: true }).waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
   check("The app's store works (High only filter)", filtered);
   await page.locator('iframe[data-check=app]').screenshot({ path: join(out, 'after-click.png') });
   const state = await hostState(page);
