@@ -4,7 +4,7 @@ export const API = 'https://api.watchpost.example';
 export interface Alert {
   id: string;
   title: string;
-  severity: 'low' | 'high';
+  severity: 'low' | 'medium' | 'high';
   status: 'open' | 'acknowledged';
   internal_note?: string;
 }

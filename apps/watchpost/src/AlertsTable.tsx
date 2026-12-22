@@ -26,49 +26,70 @@ export function AlertsTable() {
     );
   };
 
-  if (alerts.isPending) return <p>Loading alerts…</p>;
-  if (alerts.isError) return <p role="alert">Could not load alerts.</p>;
+  if (alerts.isPending) return <p className="wp-empty">Loading alerts…</p>;
+  if (alerts.isError) return <p role="alert" className="wp-empty wp-error">Could not load alerts.</p>;
   const rows = alerts.data.filter((a) => !highOnly || a.severity === 'high');
+  const open = alerts.data.filter((a) => a.status === 'open').length;
   return (
-    <section data-watchpost-widget="alerts" style={{ borderTop: `2px solid ${theme.accent}` }}>
-      <header>
-        <h2>Alerts for {teamId}</h2>
-        <label>
-          <input type="checkbox" checked={highOnly} onChange={toggleHighOnly} /> High only
-        </label>
-        <button type="button" onClick={onExport}>
-          Export CSV
-        </button>
-        {exported === '' ? null : <span role="status">{exported}</span>}
+    <section data-watchpost-widget="alerts" className="wp-card" style={{ borderTopColor: theme.accent }}>
+      <header className="wp-head">
+        <h2>
+          Alerts for {teamId}
+          <span className="wp-count">{open} open</span>
+        </h2>
+        <div className="wp-tools">
+          <label className="wp-toggle">
+            <input type="checkbox" checked={highOnly} onChange={toggleHighOnly} /> High only
+          </label>
+          <button type="button" className="wp-btn" onClick={onExport}>
+            Export CSV
+          </button>
+        </div>
       </header>
-      <table>
-        <thead>
-          <tr>
-            <th>Alert</th>
-            <th>Severity</th>
-            <th>Status</th>
-            <th>Note</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((a) => (
-            <tr key={a.id}>
-              <td>{a.title}</td>
-              <td>{a.severity}</td>
-              <td>{a.status}</td>
-              <td>{a.internal_note ?? '—'}</td>
-              <td>
-                {a.status === 'open' ? (
-                  <button type="button" disabled={ack.isPending} onClick={() => ack.mutate(a.id)}>
-                    Acknowledge {a.title}
-                  </button>
-                ) : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {rows.length === 0 ? (
+        <p className="wp-empty">No alerts to show.</p>
+      ) : (
+        <div className="wp-table-wrap">
+          <table className="wp-table">
+            <thead>
+              <tr>
+                <th>Alert</th>
+                <th>Severity</th>
+                <th>Status</th>
+                <th className="wp-col-note">Note</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <td className="wp-title">{a.title}</td>
+                  <td>
+                    <span className={`wp-pill wp-sev-${a.severity}`}>{a.severity}</span>
+                  </td>
+                  <td>
+                    <span className={a.status === 'open' ? 'wp-status wp-status-open' : 'wp-status'}>{a.status}</span>
+                  </td>
+                  <td className="wp-col-note wp-note">{a.internal_note ?? '—'}</td>
+                  <td className="wp-action">
+                    {a.status === 'open' ? (
+                      <button type="button" className="wp-btn wp-btn-primary" aria-label={`Acknowledge ${a.title}`} disabled={ack.isPending} onClick={() => ack.mutate(a.id)}>
+                        Acknowledge
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {exported === '' && !ack.isError ? null : (
+        <footer className="wp-foot">
+          {exported === '' ? null : <span role="status">{exported}</span>}
+          {ack.isError ? <span role="alert" className="wp-error">Could not acknowledge that alert.</span> : null}
+        </footer>
+      )}
     </section>
   );
 }

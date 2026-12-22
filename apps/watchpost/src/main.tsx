@@ -6,6 +6,7 @@ import { App } from './App';
 import { queryClient } from './query';
 import { track } from './telemetry';
 import { ThemeProvider } from './theme';
+import './styles.css';
 
 track('app_loaded');
 
