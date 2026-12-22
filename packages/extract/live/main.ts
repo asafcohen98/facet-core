@@ -37,7 +37,8 @@ setInterval(() => {
 }, 20 * 60_000).unref();
 
 const app = buildServer({ logger: true }, {
-  deps: { manifest, proxy: proxyClient, cache: new PayloadCache(), appHtml: () => html, http },
+  // CORDON_VIEW_SECRET: the same on every instance, so a widget opened on one can call another.
+  deps: { manifest, proxy: proxyClient, cache: new PayloadCache(Date.now, process.env.CORDON_VIEW_SECRET), appHtml: () => html, http },
   allowedOrigins: [],
   anonymous: (req) => {
     const as = (req.query as { as?: unknown } | undefined)?.as;

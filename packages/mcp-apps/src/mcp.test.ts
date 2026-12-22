@@ -7,7 +7,7 @@ import type { ActionOutcome, UiView } from '@facet/contract';
 import { loadManifest } from '@facet/manifest';
 import { buildProxy, createDemoStack } from '@facet/proxy';
 import { describe, expect, it } from 'vitest';
-import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, VIEW_META, httpProxyClient } from './mcp';
+import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, VIEW_META, VIEW_TTL_MS, httpProxyClient, ownerOf } from './mcp';
 
 /** The open view's key: in the tool result's _meta, for the widget's page and not the model. */
 const viewOf = (r: { _meta?: Record<string, unknown> | undefined }) => r._meta?.[VIEW_META] as string;
@@ -42,7 +42,7 @@ describe('MCP Apps adapter', () => {
     expect(modelText).not.toContain('eyJ');
     const renderId = (r.structuredContent as { renderId: string }).renderId;
     const view = viewOf(r);
-    expect(view).toMatch(/^[\w-]{32}$/);
+    expect(view).toMatch(/^[\w-]+\.[0-9a-z]+\.[\w-]{43}$/);
     expect(modelText + JSON.stringify(r.structuredContent)).not.toContain(view);
     const p = await client.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view } });
     const payload = (p.structuredContent as { payload: UiView }).payload;
@@ -83,15 +83,26 @@ describe('MCP Apps adapter', () => {
     expect(leaked(await sam.callTool({ name: PAYLOAD_TOOL, arguments: { renderId, view: viewOf(r) } }))).toBe(true);
   });
 
-  it('closes a view that has not been used for a while', () => {
+  it('signs open views\' keys, so another instance with the same secret accepts them, and nobody else does', () => {
     let now = 0;
-    const cache = new PayloadCache(() => now);
-    const key = cache.openView('sam', 'invoices');
-    now += 29 * 60_000;
-    expect(cache.view('sam', key)).toBe('invoices');
-    expect(cache.view('vera', key)).toBeUndefined();
-    now += 31 * 60_000;
-    expect(cache.view('sam', key)).toBeUndefined();
+    const a = new PayloadCache(() => now, 'shared-secret');
+    const b = new PayloadCache(() => now, 'shared-secret');
+    const key = a.openView('sam', 'invoices');
+    expect(b.view('sam', key)).toBe('invoices');
+    expect(b.view('vera', key)).toBeUndefined();
+    expect(new PayloadCache(() => now, 'another-secret').view('sam', key)).toBeUndefined();
+    // The widget is part of what is signed: renaming it breaks the key.
+    const [, exp, sig] = key.split('.');
+    expect(b.view('sam', `${Buffer.from('credits').toString('base64url')}.${exp ?? ''}.${sig ?? ''}`)).toBeUndefined();
+    now += VIEW_TTL_MS + 1;
+    expect(b.view('sam', key)).toBeUndefined();
+  });
+
+  it('knows a person by who the token names, so a refreshed token keeps their open views', () => {
+    const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+    expect(ownerOf(jwt({ iss: 'idp', sub: 'sam@northwind', iat: 1 }))).toBe(ownerOf(jwt({ iss: 'idp', sub: 'sam@northwind', iat: 2 })));
+    expect(ownerOf(jwt({ iss: 'idp', sub: 'sam@northwind' }))).not.toBe(ownerOf(jwt({ iss: 'other', sub: 'sam@northwind' })));
+    expect(ownerOf('opaque-token')).toMatch(/^token:/);
   });
 });
 

@@ -49,8 +49,11 @@ const oauth = resource === undefined || resource === '' ? undefined : createMcpO
   proxyAudience: required('CORDON_MCP_PROXY_AUDIENCE'),
 });
 
+// CORDON_VIEW_SECRET signs open views' keys; give every instance the same one, so a widget opened on one
+// instance can call another.
+const cache = new PayloadCache(Date.now, process.env.CORDON_VIEW_SECRET);
 const app = buildServer({ logger: true }, {
-  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache: new PayloadCache(), appHtml, http },
+  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache, appHtml, http },
   allowedOrigins: env('FACET_MCP_ALLOWED_ORIGINS', 'http://127.0.0.1:5177,http://localhost:5177').split(','),
   ...(oauth === undefined ? {} : { oauth }),
 });

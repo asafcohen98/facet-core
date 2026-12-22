@@ -7,7 +7,7 @@
 // Every widget-only tool also needs the open view's key. Cordon puts it in the widget tool result's
 // `_meta`, which hosts hand to the widget and keep out of the model's context, so a model that calls a
 // widget-only tool directly (a host that ignores app-only visibility) is refused: it never had the key.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -22,8 +22,8 @@ export const VERSION_TOOL = 'facet_version';
 export const REFRESH_TOOL = 'facet_refresh';
 /** Where the widget tool's result carries the open view's key (in `_meta`, not shown to the model). */
 export const VIEW_META = 'cordon/view';
-/** An open view's key lives this long after its last use; the widget's change counter keeps it alive while open. */
-export const VIEW_TTL_MS = 30 * 60_000;
+/** How long an open view's key works. */
+export const VIEW_TTL_MS = 8 * 60 * 60_000;
 
 /** The app has no network: everything goes through the host's postMessage bridge. */
 export const APP_UI_META = { csp: { connectDomains: [] as string[], resourceDomains: [] as string[] }, prefersBorder: true } as const;
@@ -61,24 +61,31 @@ export class PayloadCache {
   private readonly requests = new Map<string, { owner: string; widget: string; params: Record<string, string>; expires: number }>();
   private readonly latestByWidget = new Map<string, { payload: UiPayload; params: Record<string, string>; expires: number }>();
   private readonly used = new Set<string>();
-  private readonly views = new Map<string, { owner: string; widget: string; expires: number }>();
-  constructor(private readonly clock: () => number = Date.now) {}
+  private readonly viewSecret: Buffer;
+  /**
+   * `viewSecret` signs open views' keys, so any instance of the server can check a key another one made.
+   * Give every instance the same one (CORDON_VIEW_SECRET); without it each process makes its own.
+   */
+  constructor(private readonly clock: () => number = Date.now, viewSecret?: string) {
+    this.viewSecret = viewSecret === undefined || viewSecret === '' ? randomBytes(32) : Buffer.from(viewSecret, 'utf8');
+  }
+  private viewSig(owner: string, widget: string, expires: string): Buffer {
+    return createHmac('sha256', this.viewSecret).update(`cordon-view\n${owner}\n${widget}\n${expires}`).digest();
+  }
   /** A key for the widget the assistant just opened for this person. Only the widget's page gets it. */
   openView(owner: string, widget: string): string {
-    const now = this.clock();
-    for (const [k, v] of this.views) if (v.expires < now) this.views.delete(k);
-    if (this.views.size > 50_000) this.views.delete(this.views.keys().next().value as string);
-    const key = randomBytes(24).toString('base64url');
-    this.views.set(key, { owner, widget, expires: now + VIEW_TTL_MS });
-    return key;
+    const expires = (this.clock() + VIEW_TTL_MS).toString(36);
+    return `${Buffer.from(widget, 'utf8').toString('base64url')}.${expires}.${this.viewSig(owner, widget, expires).toString('base64url')}`;
   }
-  /** The widget an open view shows, for this person only; each use keeps the view open longer. */
+  /** The widget an open view shows, if the key is this person's and still good. */
   view(owner: string, key: string): string | undefined {
-    const hit = this.views.get(key);
-    const now = this.clock();
-    if (hit === undefined || hit.owner !== owner || hit.expires < now) return undefined;
-    hit.expires = now + VIEW_TTL_MS;
-    return hit.widget;
+    const [w, expires, sig, extra] = key.split('.');
+    if (w === undefined || expires === undefined || sig === undefined || extra !== undefined) return undefined;
+    if (!/^[0-9a-z]{1,12}$/.test(expires) || parseInt(expires, 36) < this.clock()) return undefined;
+    const widget = Buffer.from(w, 'base64url').toString('utf8');
+    const given = Buffer.from(sig, 'base64url');
+    const want = this.viewSig(owner, widget, expires);
+    return given.length === want.length && timingSafeEqual(given, want) ? widget : undefined;
   }
   /** The last render of a widget for this person, while its capabilities live (for a lifted widget's calls). */
   putLatest(owner: string, widget: string, payload: UiPayload, params: Record<string, string>): void {
@@ -129,7 +136,24 @@ export interface FacetMcpDeps {
 }
 
 const text = (t: string): CallToolResult['content'] => [{ type: 'text', text: t }];
-const ownerOf = (token: string) => createHash('sha256').update(token).digest('hex');
+/**
+ * Whose cache entries and open views these are: the person the token names (issuer and subject), so a
+ * refreshed token, or another instance of this server, still finds them. The proxy verifies the token on
+ * every render and action; a token it does not accept gets nothing, whatever it names. A token that is
+ * not a JWT counts as itself.
+ */
+export function ownerOf(token: string): string {
+  const parts = token.split('.');
+  if (parts.length === 3) {
+    try {
+      const claims = JSON.parse(Buffer.from(parts[1] ?? '', 'base64url').toString('utf8')) as { iss?: unknown; sub?: unknown };
+      if (typeof claims.sub === 'string' && claims.sub !== '') return `jwt:${typeof claims.iss === 'string' ? claims.iss : ''}\n${claims.sub}`;
+    } catch {
+      // not a JWT: fall through
+    }
+  }
+  return `token:${createHash('sha256').update(token).digest('hex')}`;
+}
 
 export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServer {
   const owner = ownerOf(token);
@@ -170,7 +194,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   // App-only tools: hosts must not offer them to the model. Even if one did, each needs the open view's
   // key, which only the widget's page received; and they only return a payload already rendered for this
   // person, or pass a capability to the Action Gate, which re-checks everything.
-  const viewArg = z.string().min(16).max(128).describe('The open view\'s key, from the widget tool result.');
+  const viewArg = z.string().min(16).max(400).describe('The open view\'s key, from the widget tool result.');
   const opened = (key: string) => deps.cache.view(owner, key);
   const notOpen = (): CallToolResult => ({ isError: true, content: text('Only the widget open in this conversation can call this.') });
   registerAppTool(server, PAYLOAD_TOOL, {

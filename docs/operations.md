@@ -56,6 +56,7 @@ Everything defaults to the self-contained demo. A company sets these:
 | Flags | `CORDON_FLAG_PROVIDER=openfeature` (flagd: `FLAGD_HOST`, `FLAGD_PORT`, or `CORDON_FLAGD_FILE`) or `http` (`CORDON_FLAGS_HTTP_URL`, `CORDON_FLAGS_HTTP_TOKEN` or `CORDON_FLAGS_HTTP_HMAC_SECRET`) |
 | Timing | `CORDON_PROVIDER_TIMEOUT_MS` (default 150), `CORDON_RENDER_CACHE_TTL_MS` (default 15000; the Action Gate never uses the cache) |
 | Backend | `CORDON_BACKEND_URL`, `CORDON_BACKEND_OPENAPI` or `CORDON_BACKEND_OPS`, `CORDON_BACKEND_AUTH=cordon-jwt` (with `CORDON_BACKEND_AUDIENCE`) / `service-key` / `client-credentials` / `none`, `CORDON_BACKEND_TOKEN_URL`, `CORDON_BACKEND_CLIENT_ID`, `CORDON_BACKEND_CLIENT_SECRET`, `CORDON_BACKEND_SCOPE`, `CORDON_BACKEND_TENANT_HEADER`, `CORDON_BACKEND_USER_HEADER` |
+| Agents (MCP) | `CORDON_VIEW_SECRET`: signs the key each open widget gets; set the same value on every instance of the MCP server, so a widget opened on one instance can call another |
 | Storage | `FACET_STORE=postgres` + `DATABASE_URL`; `FACET_CAPABILITIES=redis` + `REDIS_URL` |
 | Signing | `CORDON_SIGNING_KEY` (path to the private key, public key beside it as `.pub.pem`), `CORDON_SIGNING_ALSO_ACCEPT` (comma-separated public key files) |
 | Limits | `CORDON_RATE_LIMIT_PER_MINUTE` (default 600), `CORDON_ACTION_RATE_LIMIT_PER_MINUTE` (default 60), per caller and per instance; 0 turns them off. `CORDON_TRUST_PROXY=1` (or the load balancer's addresses) behind an ingress |
