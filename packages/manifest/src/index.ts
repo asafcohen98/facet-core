@@ -8,18 +8,23 @@ import { z } from 'zod';
 const KEY = /^[a-z][a-z0-9_]{0,59}$/;
 const PERMISSION = /^[a-z][a-z0-9_.:-]{0,99}$/;
 const key = z.string().regex(KEY, { error: 'lowercase letters, digits and "_", starting with a letter' });
-const op = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,59}$/, { error: 'an operation name: letters, digits and "_"' });
+/** A name the company's API uses for a field, parameter or input: camelCase and snake_case both. */
+const PROP = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
+const prop = z.string().regex(PROP, { error: 'letters, digits and "_", as the API names it' });
+/** A dot path into a response, e.g. `data` or `result.items`. */
+const responsePath = z.string().regex(/^(?!.*(?:^|\.)(?:__proto__|constructor|prototype)(?:\.|$))[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,4}$/);
+const op = z.string().regex(/^[A-Za-z][A-Za-z0-9_./-]{0,119}$/, { error: 'an operation name: letters, digits, "_", ".", "/" and "-"' });
 const ruleId = z.string().regex(/^[a-z][a-z0-9_-]{0,59}$/, { error: 'lowercase letters, digits, "_" and "-"' });
 const text = (max: number) => z.string().trim().min(1).max(max);
 const roles = z.array(key).min(1).max(20);
 
 /** A value in a condition: a literal, or a path into the evaluation scope (`record.amount_paid`). */
-export const Operand = z.union([z.number(), z.string().max(200), z.boolean(), z.strictObject({ from: z.string().regex(/^(input|record|flags|user)\.[a-z0-9_.]+$/) })]);
+export const Operand = z.union([z.number(), z.string().max(200), z.boolean(), z.strictObject({ from: z.string().regex(/^(input|record|flags|user)\.[A-Za-z0-9_.]+$/) })]);
 export type Operand = z.infer<typeof Operand>;
 
 export const Condition = z.union([
   z.strictObject({
-    field: z.string().regex(/^(input|record|flags|user)\.[a-z0-9_.]+$/, { error: 'a path under input., record., flags. or user.' }),
+    field: z.string().regex(/^(input|record|flags|user)\.[A-Za-z0-9_.]+$/, { error: 'a path under input., record., flags. or user.' }),
     op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in']),
     value: z.union([Operand, z.array(z.union([z.number(), z.string().max(200)])).max(50)]),
   }),
@@ -53,7 +58,7 @@ export const InputSpec = z.strictObject({
   required: z.boolean().default(true),
   min: z.number().optional(),
   /** A literal, or a record field resolved at render (shown as the max) and re-checked at action time. */
-  max: z.union([z.number(), z.strictObject({ from: z.string().regex(/^record\.[a-z0-9_.]+$/) })]).optional(),
+  max: z.union([z.number(), z.strictObject({ from: z.string().regex(/^record\.[A-Za-z0-9_.]+$/) })]).optional(),
   maxLength: z.number().int().min(1).max(10_000).optional(),
 });
 export type InputSpec = z.infer<typeof InputSpec>;
@@ -87,7 +92,7 @@ export const ActionSpec = z.strictObject({
   label: text(120),
   execute: z.strictObject({ op }),
   requires: Requires.default({}),
-  input: z.record(key, InputSpec).default({}),
+  input: z.record(prop, InputSpec).default({}),
   /** First match wins. */
   rules: z.array(Rule).max(20).default([]),
   default: z.enum(['allow', 'approval', 'block']).default('block'),
@@ -104,14 +109,16 @@ export type ActionSpec = z.infer<typeof ActionSpec>;
 export const WidgetSpec = z.strictObject({
   title: text(120),
   kind: z.enum(['table', 'detail']),
-  source: z.strictObject({ op, params: z.array(key).max(10).default([]) }),
+  /** `items`: where the list sits in a response that wraps it, such as `data` in `{ "data": [...] }`. */
+  source: z.strictObject({ op, params: z.array(prop).max(10).default([]), items: responsePath.optional() }),
   /** Reads one record by id; the Action Gate uses it to re-read the record before every action. */
-  lookup: z.strictObject({ op }).optional(),
-  recordId: key.default('id'),
+  /** `record`: where the record sits in a response that wraps it, such as `data` in `{ "data": {...} }`. */
+  lookup: z.strictObject({ op, record: responsePath.optional() }).optional(),
+  recordId: prop.default('id'),
   /** Backend fields deliberately kept inside the proxy (never sent). The contract check fails on any field the backend returns that is neither mapped nor withheld. */
-  withheld: z.array(key).max(200).default([]),
+  withheld: z.array(prop).max(1000).default([]),
   requires: Requires.default({}),
-  fields: z.record(key, FieldSpec),
+  fields: z.record(prop, FieldSpec),
   actions: z.record(key, ActionSpec).default({}),
 });
 export type WidgetSpec = z.infer<typeof WidgetSpec>;

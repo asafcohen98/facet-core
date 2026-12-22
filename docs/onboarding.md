@@ -65,6 +65,46 @@ The command lists what only you can decide, usually a dozen lines:
 It also lists what it left out, such as an action whose body is not a simple form, so you can add it by
 hand.
 
+A large API makes a large draft. To start from one part of it, name the paths to keep:
+
+```bash
+pnpm manifest:generate stripe.json --only /v1/invoices --out config/manifest.yaml
+```
+
+### Tried on real APIs
+
+`scripts/eval-manifest-generator.ts` runs the generator on public OpenAPI files (from APIs.guru's
+`openapi-directory` package) and checks every draft against its own file. On 18 of them each draft
+loads and passes the contract check:
+
+| API | Operations | Screens | Actions |
+| --- | ---: | ---: | ---: |
+| Stripe | 452 | 98 | 96 |
+| GitHub | 845 | 169 | 55 |
+| Jira | 499 | 106 | 56 |
+| GitLab | 358 | 40 | 10 |
+| Zoom | 373 | 113 | 15 |
+| Box | 258 | 51 | 23 |
+| SendGrid | 334 | 68 | 20 |
+| DocuSign | 402 | 84 | 2 |
+| Asana | 167 | 27 | 6 |
+| DigitalOcean | 290 | 51 | 7 |
+| Mailchimp | 272 | 64 | 0 |
+| Netlify | 120 | 31 | 36 |
+| Vercel | 112 | 22 | 8 |
+| Slack | 174 | 9 | 0 |
+| NetBox | 844 | 99 | 0 |
+| Notion | 13 | 4 | 0 |
+| Trello | 324 | 0 | 0 |
+| Okta | 19 | 0 | 0 |
+
+What it can't draft yet:
+
+- screens for an API whose file describes no responses (Trello, Okta): there are no fields to show;
+- actions that sit outside the record's own path, as in RPC-style APIs (Slack's `chat.update`) or
+  Mailchimp's `/actions/...` paths;
+- actions whose body is form-encoded (Stripe): the command lists them, and Cordon sends JSON today.
+
 ## 4. Your API trusts Cordon, call by call (1 hour)
 
 ```bash

@@ -275,6 +275,7 @@ export function createEngine(d: EngineDeps): Engine {
     const tb = performance.now();
     try {
       data = await d.backend.read(w.source.op, params, backendCtx(principal, renderId));
+      if (w.source.items !== undefined) data = readPath(data, w.source.items) ?? [];
     } catch (e) {
       backendMs += performance.now() - tb;
       if (e instanceof BackendError && e.code === 'not_found') return finish(unavailable(req.widget, w.title, renderId, 'Nothing found.'), 'unavailable', 'backend:not-found', {}, 'Not found.');
@@ -506,6 +507,7 @@ export function createEngine(d: EngineDeps): Engine {
     const tb = performance.now();
     try {
       rec = await d.backend.read(w.lookup.op, { id: cap.recordId }, backendCtx(principal, cap.jti));
+      if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return deny(cap.widget, 'backend:record-not-found', 'That record no longer exists.', bound, 404);
     } finally {
@@ -585,6 +587,7 @@ export function createEngine(d: EngineDeps): Engine {
     let rec: unknown;
     try {
       rec = await d.backend.read(w.lookup.op, { id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id));
+      if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return refuse('backend:record-not-found', 'That record no longer exists.', 404);
     }

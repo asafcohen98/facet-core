@@ -11,6 +11,8 @@ import { BackendError, type BackendContext } from './types';
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+/** An operationId as APIs write them: `listInvoices`, `repos/list-for-org`, `GET_alerts-alert_id`. */
+const OP_NAME = /^[A-Za-z][A-Za-z0-9_./-]{0,119}$/;
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
@@ -22,7 +24,8 @@ function deref(spec: Json, v: unknown): Json | undefined {
     const ref = cur.$ref;
     if (!ref.startsWith('#/')) return undefined;
     let node: unknown = spec;
-    for (const part of ref.slice(2).split('/')) node = obj(node)?.[part.replace(/~1/g, '/').replace(/~0/g, '~')];
+    // A reference can step through arrays too (`.../allOf/0/properties/...`).
+    for (const part of ref.slice(2).split('/')) node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[part.replace(/~1/g, '/').replace(/~0/g, '~')] : undefined;
     cur = obj(node);
   }
   return cur;
@@ -45,11 +48,14 @@ export function opsFromOpenApi(specText: string): Record<string, RestOp> {
       const op = obj(pathItem[m]);
       const id = op?.operationId;
       if (op === undefined || typeof id !== 'string') continue;
-      if (!NAME.test(id)) throw new Error(`operationId ${id} is not a plain name`);
+      // An operationId no manifest can name is left out rather than failing the whole backend.
+      if (!OP_NAME.test(id)) continue;
       if (Object.hasOwn(ops, id)) throw new Error(`operationId ${id} appears twice`);
       const params = [...shared, ...(Array.isArray(op.parameters) ? op.parameters : [])].map((p) => deref(spec, p)).filter((p): p is Json => p !== undefined);
       const query = params.filter((p) => p.in === 'query' && typeof p.name === 'string').map((p) => p.name as string);
-      const schema = deref(spec, obj(obj(obj(deref(spec, op.requestBody)?.content)?.['application/json'])?.schema));
+      const content = obj(deref(spec, op.requestBody)?.content);
+      const media = content === undefined ? undefined : (content['application/json'] ?? Object.entries(content).find(([t]) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t))?.[1]);
+      const schema = deref(spec, obj(obj(media)?.schema));
       const body = schema === undefined ? undefined : Object.keys(obj(schema.properties) ?? {});
       ops[id] = { method: m.toUpperCase() as RestOp['method'], path, ...(query.length === 0 ? {} : { query }), ...(body === undefined ? {} : { body }) };
     }
@@ -58,7 +64,7 @@ export function opsFromOpenApi(specText: string): Record<string, RestOp> {
 }
 
 const OpsFile = z.strictObject({
-  ops: z.record(z.string().regex(NAME), z.strictObject({
+  ops: z.record(z.string().regex(OP_NAME), z.strictObject({
     method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
     path: z.string().regex(/^\/[A-Za-z0-9_\-./{}]*$/),
     query: z.array(z.string().regex(NAME)).max(30).optional(),

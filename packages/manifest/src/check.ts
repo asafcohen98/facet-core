@@ -11,35 +11,74 @@ export interface Finding {
   readonly message: string;
 }
 
-type Schema = { $ref?: string; type?: string | string[]; items?: Schema; properties?: Record<string, Schema>; required?: string[] };
-interface Operation { parameters?: { name: string; in: string; $ref?: string }[]; requestBody?: { content?: Record<string, { schema?: Schema }> }; responses?: Record<string, { content?: Record<string, { schema?: Schema }> }> }
-interface OpenApi { paths?: Record<string, Record<string, unknown>>; components?: { schemas?: Record<string, Schema> } }
+type Schema = { allOf?: Schema[]; $ref?: string; type?: string | string[]; items?: Schema; properties?: Record<string, Schema>; required?: string[] };
+interface Param { name: string; in: string; $ref?: string }
+interface Operation { parameters?: Param[]; requestBody?: undefined | { $ref?: string; content?: Record<string, { schema?: Schema }> }; responses?: Record<string, { $ref?: string; content?: Record<string, { schema?: Schema }> }> }
+interface OpenApi { paths?: Record<string, Record<string, unknown>>; components?: Record<string, Record<string, unknown> | undefined> }
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'];
+
+/** Follows a local reference anywhere under `#/components/` (parameters, request bodies, responses, schemas). */
+function deref<T extends { $ref?: string }>(doc: OpenApi, v: T | undefined, depth = 0): T | undefined {
+  if (v?.$ref === undefined || depth > 10) return v;
+  if (!v.$ref.startsWith('#/')) return undefined;
+  let node: unknown = doc;
+  for (const part of v.$ref.slice(2).split('/')) node = (node as Record<string, unknown> | undefined)?.[part.replace(/~1/g, '/').replace(/~0/g, '~')];
+  return deref(doc, node as T | undefined, depth + 1);
+}
 
 function operations(doc: OpenApi): Map<string, Operation> {
   const out = new Map<string, Operation>();
   for (const item of Object.values(doc.paths ?? {})) {
+    // Parameters shared by every operation on a path count as the operation's own.
+    const shared = Array.isArray(item.parameters) ? (item.parameters as Param[]) : [];
     for (const m of METHODS) {
       const op = item[m] as (Operation & { operationId?: unknown }) | undefined;
-      if (op !== undefined && typeof op.operationId === 'string') out.set(op.operationId, op);
+      if (op === undefined || typeof op.operationId !== 'string') continue;
+      const parameters = [...shared, ...(op.parameters ?? [])].map((p) => deref(doc, p)).filter((p): p is Param => typeof p?.name === 'string');
+      out.set(op.operationId, { ...op, parameters, ...(op.requestBody === undefined ? {} : { requestBody: deref(doc, op.requestBody) }) });
     }
   }
   return out;
 }
 
+/** A schema with its reference followed and one level of allOf merged, as generated SDK schemas use it. */
 function resolve(doc: OpenApi, s: Schema | undefined, depth = 0): Schema | undefined {
-  if (s?.$ref === undefined || depth > 10) return s;
-  const m = /^#\/components\/schemas\/([^/]+)$/.exec(s.$ref);
-  return m?.[1] === undefined ? undefined : resolve(doc, doc.components?.schemas?.[m[1]], depth + 1);
+  const out = deref(doc, s);
+  if (out?.allOf === undefined || out.properties !== undefined || depth > 5) return out;
+  const properties: Record<string, Schema> = {};
+  const required: string[] = [];
+  for (const part of out.allOf) {
+    const r = resolve(doc, part, depth + 1);
+    Object.assign(properties, r?.properties ?? {});
+    required.push(...(r?.required ?? []));
+  }
+  return Object.keys(properties).length === 0 ? out : { ...out, type: 'object', properties, required };
 }
 
-const json = (c: Record<string, { schema?: Schema }> | undefined) => c?.['application/json']?.schema;
+/** Field names a manifest can name: the same rule as the manifest's own. */
+const NAMEABLE = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 
-/** The object a read op returns, one record (array items for a list). */
-function recordSchema(doc: OpenApi, op: Operation): Schema | undefined {
+const json = (c: Record<string, { schema?: Schema }> | undefined) => jsonMedia(c)?.schema as Schema | undefined;
+/** The JSON body of a request or response: `application/json`, or the first JSON-like media type (any type, or `application/vnd.x+json`). */
+export function jsonMedia(content: unknown): { schema?: unknown } | undefined {
+  if (typeof content !== 'object' || content === null) return undefined;
+  const c = content as Record<string, { schema?: unknown }>;
+  const k = Object.hasOwn(c, 'application/json') ? 'application/json' : Object.keys(c).find((t) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t));
+  return k === undefined ? undefined : c[k];
+}
+
+
+const at = (doc: OpenApi, s: Schema | undefined, path: string | undefined): Schema | undefined => {
+  let cur = resolve(doc, s);
+  for (const k of path === undefined ? [] : path.split('.')) cur = resolve(doc, cur?.properties?.[k]);
+  return cur;
+};
+
+/** The object a read op returns, one record (array items for a list), under `path` when the response wraps it. */
+function recordSchema(doc: OpenApi, op: Operation, path?: string): Schema | undefined {
   const ok = Object.entries(op.responses ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
-  const s = resolve(doc, json(ok?.content));
+  const s = at(doc, json(deref(doc, ok)?.content), path);
   return s?.type === 'array' ? resolve(doc, s.items) : s;
 }
 
@@ -63,7 +102,7 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
     if (source !== undefined) {
       const names = new Set((source.parameters ?? []).map((p) => p.name));
       for (const p of w.source.params) if (!names.has(p)) err(`${at}.source.params`, `${w.source.op} takes no parameter ${p}`);
-      const rec = recordSchema(doc, source);
+      const rec = recordSchema(doc, source, w.source.items);
       const props = rec?.properties;
       if (props === undefined) err(`${at}.source`, `${w.source.op} does not describe the records it returns`);
       else {
@@ -72,7 +111,10 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
         if (!Object.hasOwn(props, w.recordId)) err(`${at}.recordId`, `${w.source.op} does not return ${w.recordId}`);
         const known = new Set([...Object.keys(w.fields), ...w.withheld, w.recordId]);
         for (const f of Object.keys(props)) {
-          if (!known.has(f)) err(`${at}.fields`, `${w.source.op} returns ${f}, which the manifest neither maps nor withholds: decide who may see it`);
+          if (known.has(f)) continue;
+          // A name no manifest can write is never sent either, so it is a note, not a failure.
+          if (!NAMEABLE.test(f)) out.push({ level: 'warning', path: `${at}.fields`, message: `${w.source.op} returns "${f}", a name the manifest can't map; it is never sent` });
+          else err(`${at}.fields`, `${w.source.op} returns ${f}, which the manifest neither maps nor withholds: decide who may see it`);
         }
       }
     }

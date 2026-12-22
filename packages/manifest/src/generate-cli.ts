@@ -1,4 +1,4 @@
-// pnpm manifest:generate <openapi.yaml|json> [--out manifest.yaml]: a first manifest from the company's
+// pnpm manifest:generate <openapi.yaml|json> [--out manifest.yaml] [--only invoices,refunds]: a first manifest from the company's
 // own OpenAPI file. Writes the draft, then lists what a person must decide and what it left out, and runs
 // the contract check on the draft. Exits 1 if the draft fails the check.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -6,14 +6,14 @@ import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { generateManifest } from './generate';
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', short: 'o' } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string', short: 'o' }, only: { type: 'string' } } });
 const input = positionals[0];
 if (input === undefined) {
-  process.stderr.write('usage: manifest:generate <openapi.yaml> [--out manifest.yaml]\n');
+  process.stderr.write('usage: manifest:generate <openapi.yaml|json> [--out manifest.yaml] [--only invoices,refunds]\n');
   process.exit(2);
 }
 const started = performance.now();
-const draft = generateManifest(parse(readFileSync(input, 'utf8'), { maxAliasCount: 0 }));
+const draft = generateManifest(parse(readFileSync(input, 'utf8'), { maxAliasCount: 0 }), values.only === undefined ? {} : { only: values.only.split(',') });
 if (values.out === undefined) process.stdout.write(draft.yaml);
 else writeFileSync(values.out, draft.yaml);
 const say = (s: string) => process.stderr.write(`${s}\n`);

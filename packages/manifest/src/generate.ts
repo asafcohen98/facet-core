@@ -5,13 +5,13 @@
 // its own permission, and every action through an AI agent waits for a person's approval. What only the
 // company can decide (its role and permission names, its business rules) comes back as a review list.
 import { stringify } from 'yaml';
-import { checkManifest, type Finding } from './check';
+import { checkManifest, jsonMedia, type Finding } from './check';
 import { loadManifest } from './index';
 
 type Json = Record<string, unknown>;
-interface Schema { $ref?: string; type?: string | string[]; items?: Schema; properties?: Record<string, Schema>; required?: string[]; format?: string; enum?: unknown[]; minimum?: number; maximum?: number; exclusiveMinimum?: number | boolean; maxLength?: number; description?: string }
+interface Schema { allOf?: Schema[]; $ref?: string; type?: string | string[]; items?: Schema; properties?: Record<string, Schema>; required?: string[]; format?: string; enum?: unknown[]; minimum?: number; maximum?: number; exclusiveMinimum?: number | boolean; maxLength?: number; description?: string }
 interface Param { name: string; in: string; required?: boolean; schema?: Schema }
-interface Op { id: string; method: string; path: string; params: Param[]; summary: string | undefined; body: Schema | undefined; response: Schema | undefined; responseIsArray: boolean; recordKey: string | undefined }
+interface Op { id: string; method: string; path: string; params: Param[]; summary: string | undefined; body: Schema | undefined; response: Schema | undefined; responseIsArray: boolean; recordKey: string | undefined; within: string | undefined; formOnly: boolean }
 
 export interface ReviewItem {
   /** Where in the draft, e.g. `widgets.invoices.fields.card_last4`. */
@@ -30,7 +30,12 @@ export interface GeneratedManifest {
 }
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
-const KEY = /^[a-z][a-z0-9_]{0,59}$/;
+/** Field, parameter and input names the manifest takes as the API writes them. */
+const PROP = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
+const OP = /^[A-Za-z][A-Za-z0-9_./-]{0,119}$/;
+/** Query parameters that page or sort a list: Cordon shows the first page, so they are not filters. */
+const PAGING = /^(page|per_?page|page_?size|page_?token|page_?number|limit|offset|cursor|starting_?after|ending_?before|start_?at|max_?results|sort|sort_?by|order|order_?by|direction|fields|expand|include|count|start|size|after|before|next|prev)$/i;
+const WRAPPERS = ['data', 'items', 'results', 'records', 'entries', 'values', 'list', 'objects'];
 const obj = (v: unknown): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
 
 function deref(spec: Json, v: unknown): Schema | undefined {
@@ -39,10 +44,18 @@ function deref(spec: Json, v: unknown): Schema | undefined {
     const ref = cur.$ref;
     if (!ref.startsWith('#/')) return undefined;
     let node: unknown = spec;
-    for (const part of ref.slice(2).split('/')) node = obj(node)?.[part.replace(/~1/g, '/').replace(/~0/g, '~')];
+    // A reference can step through arrays too (`.../allOf/0/properties/...`).
+    for (const part of ref.slice(2).split('/')) node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[part.replace(/~1/g, '/').replace(/~0/g, '~')] : undefined;
     cur = obj(node);
   }
-  return cur as Schema | undefined;
+  const out = cur as Schema | undefined;
+  if (out?.allOf !== undefined && out.properties === undefined) {
+    // One level of allOf, as generated SDK schemas use it: the record is every part's properties together.
+    const properties: Record<string, Schema> = {};
+    for (const part of out.allOf) Object.assign(properties, deref(spec, part)?.properties ?? {});
+    return Object.keys(properties).length === 0 ? out : { ...out, type: 'object', properties };
+  }
+  return out;
 }
 const refName = (v: unknown): string | undefined => {
   const r = obj(v)?.$ref;
@@ -69,10 +82,11 @@ const STATUS = /^(status|state|stage|severity|priority|phase)$/;
 const IDENTITY = /^(number|name|title|status|state|severity|priority|customer|subject|stage|type|kind)$/;
 const NEVER = /(password|secret|token|api_key|private_key|hash)/;
 const MASK = /(email|phone|mobile)/;
-const RESTRICT = /(card|last4|iban|account_number|routing|ssn|tax|note|internal|address|ip_address|source_ip|^ip$|dob|birth|salary|national_id)/;
+const RESTRICT = /(card|last4|iban|account_number|routing_number|ssn|tax_id|tax_number|vat_number|(^|_)notes?$|internal|address|ip_address|source_ip|^ip$|dob|birth|salary|national_id)/;
 
-function fieldFor(name: string, s: Schema): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
-  const spec: Json = { label: label(name) };
+function fieldFor(raw: string, s: Schema): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
+  const name = snake(raw);
+  const spec: Json = { label: label(raw) };
   const t = typesOf(s);
   if ((t.includes('number') || t.includes('integer')) && MONEY.test(name)) spec.format = 'currency';
   else if (s.format === 'date' || s.format === 'date-time') spec.format = 'date';
@@ -87,7 +101,8 @@ function fieldFor(name: string, s: Schema): { spec: Json; sensitive: 'mask' | 'h
   return { spec, sensitive };
 }
 
-function readOps(spec: Json): Op[] {
+function readOps(spec: Json, only: readonly string[]): Op[] {
+  const wanted = only.map((t) => t.toLowerCase()).filter((t) => t !== '');
   const out: Op[] = [];
   for (const [path, item] of Object.entries(obj(spec.paths) ?? {})) {
     const pi = obj(item);
@@ -95,17 +110,38 @@ function readOps(spec: Json): Op[] {
     const shared = (Array.isArray(pi.parameters) ? pi.parameters : []).map((p) => deref(spec, p) as unknown as Param);
     for (const m of METHODS) {
       const op = obj(pi[m]);
-      if (op === undefined || typeof op.operationId !== 'string') continue;
+      if (op === undefined || typeof op.operationId !== 'string' || !OP.test(op.operationId)) continue;
+      const tags = Array.isArray(op.tags) ? op.tags.filter((t): t is string => typeof t === 'string') : [];
+      if (wanted.length > 0 && !wanted.some((t) => path.toLowerCase().includes(t) || op.operationId?.toString().toLowerCase().includes(t) || tags.some((g) => g.toLowerCase() === t))) continue;
       const params = [...shared, ...(Array.isArray(op.parameters) ? op.parameters : []).map((p) => deref(spec, p) as unknown as Param)].filter((p) => typeof p?.name === 'string');
-      const bodyRaw = obj(obj(obj(deref(spec, op.requestBody) as unknown)?.content)?.['application/json'])?.schema;
+      const bodyContent = obj(obj(deref(spec, op.requestBody) as unknown)?.content);
+      const bodyRaw = jsonMedia(bodyContent)?.schema;
+      // Some APIs (Stripe's, for one) take form fields only; Cordon sends JSON, so those inputs are not drafted.
+      const formOnly = bodyRaw === undefined && obj(bodyContent?.['application/x-www-form-urlencoded']) !== undefined;
       const ok = Object.entries(obj(op.responses) ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
-      const resRaw = obj(obj(obj(deref(spec, ok) as unknown)?.content)?.['application/json'])?.schema;
+      const resRaw = jsonMedia(obj(deref(spec, ok) as unknown)?.content)?.schema;
       const res = deref(spec, resRaw);
-      const isArray = typesOf(res).includes('array');
-      const itemRaw = isArray ? res?.items : resRaw;
+      let isArray = typesOf(res).includes('array');
+      let itemRaw: unknown = isArray ? res?.items : resRaw;
+      let within: string | undefined;
+      if (!isArray && res?.properties !== undefined) {
+        // A list or a record inside a wrapper: `{ "data": [...] }`, `{ "ok": true, "channels": [...] }`, `{ "data": {...} }`.
+        const props = Object.entries(res.properties).map(([k, v]) => [k, v, deref(spec, v)] as const);
+        const lists = props.filter(([, , v]) => typesOf(v).includes('array') && deref(spec, v?.items)?.properties !== undefined);
+        const list = lists.find(([k]) => WRAPPERS.includes(k)) ?? (lists.length === 1 ? lists[0] : undefined);
+        const wrapped = props.find(([k, , v]) => k === 'data' && v?.properties !== undefined);
+        if (list !== undefined && PROP.test(list[0])) {
+          within = list[0];
+          isArray = true;
+          itemRaw = list[2]?.items;
+        } else if (wrapped !== undefined && props.length <= 3) {
+          within = wrapped[0];
+          itemRaw = wrapped[1];
+        }
+      }
       const item = deref(spec, itemRaw);
       const recordKey = item?.properties === undefined ? undefined : (refName(itemRaw) ?? Object.keys(item.properties).sort().join(','));
-      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: deref(spec, bodyRaw), response: item, responseIsArray: isArray, recordKey });
+      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: deref(spec, bodyRaw), response: item, responseIsArray: isArray, recordKey, within, formOnly });
     }
   }
   return out;
@@ -117,13 +153,25 @@ const isDecision = (op: Op) => {
   return op.method === 'get' && Array.isArray(d?.enum) && ['allow', 'approval', 'block'].some((v) => d.enum?.includes(v));
 };
 
+export interface GenerateOptions {
+  /** Draft only these parts of the API: a path piece, an operationId piece or a tag (any one matches). */
+  readonly only?: readonly string[];
+}
+
 /** Builds the draft manifest. Throws when the file is not an OpenAPI document. */
-export function generateManifest(openapi: unknown): GeneratedManifest {
+export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): GeneratedManifest {
   const spec = obj(openapi);
   if (spec === undefined || obj(spec.paths) === undefined) throw new Error('not an OpenAPI document: no paths');
-  const ops = readOps(spec);
+  const ops = readOps(spec, opts.only ?? []);
   const review: ReviewItem[] = [];
   const skipped: ReviewItem[] = [];
+  // Decisions that repeat on every widget and action are gathered into one line each.
+  const permissions: string[] = [];
+  const restricted: string[] = [];
+  const approvedForAgents: string[] = [];
+  const neverForAgents: string[] = [];
+  const nested: string[] = [];
+  const secrets: string[] = [];
   const used = new Set<string>();
   const widgets: Json = {};
   const groups = new Map<string, Op[]>();
@@ -145,53 +193,69 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
     while (Object.hasOwn(widgets, wid)) wid = `${wid}_2`;
     const at = `widgets.${wid}`;
     const props = record.properties;
-    const recordId = Object.hasOwn(props, 'id') ? 'id' : lookup !== undefined && Object.hasOwn(props, pathParams(lookup)[0]?.name ?? '') ? (pathParams(lookup)[0]?.name ?? 'id') : Object.keys(props).find((p) => /(^|_)id$/.test(p) && KEY.test(p));
+    const lookupParam = lookup === undefined ? undefined : pathParams(lookup)[0]?.name;
+    const idField = ['id', lookupParam, 'uuid', 'key', 'gid', 'slug'].find((k): k is string => k !== undefined && Object.hasOwn(props, k) && isScalar(deref(spec, props[k])))
+      ?? Object.keys(props).find((p) => /(^|_)id$|Id$/.test(p) && PROP.test(p) && isScalar(deref(spec, props[p])));
+    // Without an id the widget still shows its records, keyed by their first plain field, with no actions.
+    const recordId = idField ?? Object.keys(props).find((p) => PROP.test(p) && !NEVER.test(snake(p)) && isScalar(deref(spec, props[p])));
+    if (recordId === undefined) { skipped.push({ path: source.id, message: 'returns records with no plain field to tell them apart' }); continue; }
 
     const params: string[] = [];
-    for (const p of source.params.filter((x) => x.in === 'query' || x.in === 'path')) {
-      if (KEY.test(p.name)) params.push(p.name);
-      else review.push({ path: `${at}.source`, message: `${source.id} takes ${p.name}, which a widget parameter cannot be named; add it by hand under a lowercase name if people need to filter by it` });
+    const extra: string[] = [];
+    const filters = source.params.filter((x) => x.in === 'path' || (x.in === 'query' && !PAGING.test(x.name)));
+    for (const p of [...filters.filter((x) => x.in === 'path' || x.required === true), ...filters.filter((x) => x.in === 'query' && x.required !== true)]) {
+      if (!PROP.test(p.name)) review.push({ path: `${at}.source`, message: `${source.id} takes ${p.name}, which a widget parameter cannot be named; add it by hand if people need to filter by it` });
+      else if (params.length >= 10) extra.push(p.name);
+      else params.push(p.name);
     }
+    if (extra.length > 0) review.push({ path: `${at}.source.params`, message: `${source.id} takes ${String(extra.length)} more filters than the 10 a widget takes (${extra.slice(0, 5).join(', ')}${extra.length > 5 ? ', …' : ''}); keep the ones people use` });
 
     const fields: Json = {};
     const withheld: string[] = [];
     const sensitive: string[] = [];
     for (const [name, raw] of Object.entries(props)) {
-      if (name === recordId) continue;
+      if (name === recordId && idField !== undefined) continue;
       const s = deref(spec, raw) ?? {};
-      if (!KEY.test(name)) { review.push({ path: `${at}.fields`, message: `${name} can't be a field name; it stays inside Cordon until you map it` }); continue; }
-      if (NEVER.test(name)) { withheld.push(name); review.push({ path: `${at}.withheld`, message: `${name} looks like a secret, so it is withheld and never sent` }); continue; }
-      if (!isScalar(s)) { withheld.push(name); review.push({ path: `${at}.withheld`, message: `${name} is ${typesOf(s).join(' or ') || 'nested data'}, which the widgets don't show, so it is withheld` }); continue; }
+      if (!PROP.test(name)) { review.push({ path: `${at}.fields`, message: `${name} can't be a field name; it stays inside Cordon until you map it` }); continue; }
+      if (NEVER.test(snake(name))) { withheld.push(name); secrets.push(`${wid}.${name}`); continue; }
+      if (!isScalar(s)) { withheld.push(name); nested.push(`${wid}.${name}`); continue; }
       const f = fieldFor(name, s);
       fields[name] = f.spec;
       if (f.sensitive !== undefined) sensitive.push(`${name} (${f.sensitive === 'mask' ? 'masked' : 'hidden'})`);
     }
-    if (sensitive.length > 0) review.push({ path: `${at}.fields`, message: `Only the role "admin" sees ${sensitive.join(', ')}. Replace "admin" with your own role names, or loosen it` });
+    restricted.push(...sensitive.map((f) => `${wid}.${f}`));
     if (Object.keys(fields).length === 0) { skipped.push({ path: source.id, message: 'returns no field the widgets can show' }); continue; }
 
     const widget: Json = {
       title: label(wid),
       kind: list === undefined ? 'detail' : 'table',
-      source: { op: source.id, ...(params.length === 0 ? {} : { params }) },
-      ...(lookup === undefined ? {} : { lookup: { op: lookup.id } }),
-      ...(recordId === undefined || recordId === 'id' ? {} : { recordId }),
+      source: { op: source.id, ...(params.length === 0 ? {} : { params }), ...(source.within === undefined ? {} : { items: source.within }) },
+      ...(lookup === undefined ? {} : { lookup: { op: lookup.id, ...(lookup.within === undefined ? {} : { record: lookup.within }) } }),
+      ...(recordId === 'id' ? {} : { recordId }),
       ...(withheld.length === 0 ? {} : { withheld }),
       requires: { permission: `${wid}:read` },
       fields,
     };
     used.add(source.id);
     if (lookup !== undefined) used.add(lookup.id);
-    review.push({ path: `${at}.requires`, message: `Who sees ${label(wid).toLowerCase()} is the permission "${wid}:read". Rename it to the permission your API already checks` });
-    if (recordId === undefined) review.push({ path: at, message: `${source.id} returns no id field, so this widget has no actions` });
+    permissions.push(`${wid}:read`);
+    if (idField === undefined) review.push({ path: at, message: `${source.id} returns no id field, so this widget has no actions` });
 
     // Actions: writes on one record, under the record's own path.
     const recordPath = lookup?.path;
     const actions: Json = {};
-    if (recordPath !== undefined && recordId !== undefined) {
+    if (recordPath !== undefined && idField !== undefined) {
       const writes = ops.filter((o) => o.method !== 'get' && (o.path === recordPath || o.path.startsWith(`${recordPath}/`)));
       const decisions = ops.filter((o) => isDecision(o) && o.path.startsWith(`${recordPath}/`));
       for (const w of writes) {
-        const aid = snake(w.id);
+        // Name an action by what it does to the record: `/invoices/{id}/finalize` is finalize, a POST or PATCH on
+        // the record itself is update, a DELETE is delete. Fall back to the operationId when two would clash.
+        // A readable operationId (`createRefund`, `resolveAlert`) names it best; generated ones
+        // (`PostInvoicesInvoicePay`, `repos/update`) give way to the path.
+        const readable = /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(w.id) && w.id.length <= 32 && !/^(get|post|put|patch|delete)[A-Z]/.test(w.id);
+        const tail = w.path.slice(recordPath.length).split('/').filter((x) => x !== '' && !x.startsWith('{'));
+        const verb = readable ? snake(w.id) : tail.length > 0 ? snake(tail.join('_')) : w.method === 'delete' ? 'delete' : 'update';
+        const aid = Object.hasOwn(actions, verb) ? snake(w.id) : verb;
         const aat = `${at}.actions.${aid}`;
         const input: Json = {};
         const bodyProps = w.body?.properties ?? {};
@@ -201,7 +265,7 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
           const s = deref(spec, raw) ?? {};
           const t = typesOf(s);
           const num = t.includes('number') || t.includes('integer');
-          if (!KEY.test(name) || !(num || t.includes('string'))) {
+          if (!PROP.test(name) || !(num || t.includes('string'))) {
             if (required.has(name)) unusable = `requires ${name}, which a button form can't send (${t.join(' or ') || 'unknown type'})`;
             else review.push({ path: `${aat}.input`, message: `${name} is left out: a button form can't send it` });
             continue;
@@ -211,12 +275,13 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
           const min = typeof s.minimum === 'number' ? s.minimum : typeof s.exclusiveMinimum === 'number' ? s.exclusiveMinimum : undefined;
           if (num && min !== undefined) spec2.min = min;
           if (num && typeof s.maximum === 'number') spec2.max = s.maximum;
-          if (!num && typeof s.maxLength === 'number') spec2.maxLength = s.maxLength;
-          if (num && MONEY.test(name) && min === undefined) spec2.min = 0.01;
+          if (!num && typeof s.maxLength === 'number' && s.maxLength >= 1) spec2.maxLength = Math.min(s.maxLength, 10_000);
+          if (num && MONEY.test(snake(name)) && min === undefined) spec2.min = 0.01;
           if (s.enum !== undefined) review.push({ path: `${aat}.input.${name}`, message: `${name} takes one of ${s.enum.map(String).join(', ')}; people type it, so add a rule if a wrong value matters` });
           input[name] = spec2;
         }
         if (unusable !== undefined) { skipped.push({ path: w.id, message: unusable }); continue; }
+        if (w.formOnly) review.push({ path: aat, message: `${w.id} takes form fields, and Cordon sends JSON, so its inputs were not drafted. Check that your API accepts JSON here, or leave this action out` });
         const destructive = w.method === 'delete';
         const rules: Json[] = [];
         const del = decisions.length === 1 ? decisions[0] : decisions.find((d) => words(d.id).some((x) => x.length > 3 && words(w.id).some((y) => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))));
@@ -225,15 +290,15 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
           used.add(del.id);
           review.push({ path: `${aat}.rules`, message: `Your backend's ${del.id} answers allow, approval or block before each ${label(w.id)}. Check that it belongs to this action` });
         }
-        const money = Object.keys(input).find((k) => MONEY.test(k) && (input[k] as Json).type === 'number');
+        const money = Object.keys(input).find((k) => MONEY.test(snake(k)) && (input[k] as Json).type === 'number');
         if (money !== undefined) {
-          const cap = Object.keys(fields).find((f) => /(refundable|remaining|available|balance|outstanding|due)/.test(f));
+          const cap = Object.keys(fields).find((f) => /(refundable|remaining|available|balance|outstanding|due)/.test(snake(f)));
           review.push({ path: `${aat}.rules`, message: `Set a limit on ${money}${cap === undefined ? '' : ` (for example, no more than record.${cap})`} and an amount above which a manager approves` });
         }
         actions[aid] = {
-          label: w.summary !== undefined && w.summary.length <= 40 ? w.summary : label(w.id),
+          label: w.summary !== undefined && w.summary.length <= 40 ? w.summary : label(aid),
           execute: { op: w.id },
-          requires: { permission: `${wid}:${aid}` },
+          requires: { permission: `${wid}:${aid}`.slice(0, 100) },
           ...(Object.keys(input).length === 0 ? {} : { input }),
           ...(rules.length === 0 ? {} : { rules }),
           default: destructive ? 'approval' : 'allow',
@@ -241,8 +306,8 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
           approvers: ['admin'],
         };
         used.add(w.id);
-        review.push({ path: `${aat}.requires`, message: `${label(w.id)} needs the permission "${wid}:${aid}". Rename it to yours; until your API grants it, nobody sees the button` });
-        review.push({ path: `${aat}.agents`, message: `${destructive ? `${label(w.id)} is never offered to AI agents, and people need an approval` : `${label(w.id)} through an AI agent waits for an approval`}. Approvals go to the role "admin": replace it with yours` });
+        permissions.push(`${wid}:${aid}`.slice(0, 100));
+        (destructive ? neverForAgents : approvedForAgents).push(`${wid}.${aid}`);
       }
       for (const d of decisions) if (!used.has(d.id)) review.push({ path: d.id, message: 'looks like a decision endpoint, but no action clearly matches it; attach it to one as a delegate rule' });
     }
@@ -254,6 +319,16 @@ export function generateManifest(openapi: unknown): GeneratedManifest {
     if (used.has(o.id) || skipped.some((s) => s.path === o.id)) continue;
     skipped.push({ path: o.id, message: o.method === 'get' ? (o.recordKey === undefined ? 'does not describe the records it returns' : 'another read of records already shown') : 'is not an action on one record (it is not under a record\'s own path)' });
   }
+
+  const some = (xs: readonly string[]) => (xs.length <= 6 ? xs.join(', ') : `${xs.slice(0, 6).join(', ')} and ${String(xs.length - 6)} more`);
+  const summary: ReviewItem[] = [];
+  if (permissions.length > 0) summary.push({ path: 'requires.permission', message: `Rename the ${String(permissions.length)} drafted permissions (${some(permissions)}) to the ones your API already grants. Until you do, nobody sees those widgets and buttons` });
+  if (restricted.length > 0) summary.push({ path: 'fields.show', message: `Only the role "admin" sees ${String(restricted.length)} sensitive-looking fields (${some(restricted)}). Replace "admin" with your own role names, or loosen it` });
+  if (approvedForAgents.length > 0) summary.push({ path: 'actions.agents', message: `Through an AI agent, ${String(approvedForAgents.length)} actions wait for an approval by "admin" (${some(approvedForAgents)}). Name your approver role, and loosen the ones you trust` });
+  if (neverForAgents.length > 0) summary.push({ path: 'actions.agents', message: `${String(neverForAgents.length)} deletes are never offered to AI agents and need an approval (${some(neverForAgents)})` });
+  if (secrets.length > 0) summary.push({ path: 'withheld', message: `${String(secrets.length)} fields look like secrets and are never sent (${some(secrets)})` });
+  if (nested.length > 0) summary.push({ path: 'withheld', message: `${String(nested.length)} fields hold nested data the widgets don't show, so they stay inside Cordon (${some(nested)})` });
+  review.unshift(...summary);
 
   const doc = { version: 1, approvals: { ttlSeconds: 86_400 }, widgets };
   const header = [

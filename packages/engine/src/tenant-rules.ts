@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 const key = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
-const ref = z.string().regex(/^[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}$/);
+const ref = z.string().regex(/^[a-z][a-z0-9_]{0,63}\.[A-Za-z_][A-Za-z0-9_]{0,79}$/);
 
 export const TenantActionRules = z.strictObject({
   /** Off for this organisation. */
