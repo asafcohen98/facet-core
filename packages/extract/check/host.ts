@@ -82,7 +82,7 @@ bridge.ondownloadfile = async () => {
 bridge.oninitialized = () => {
   void (async () => {
     await bridge.sendToolInput({ arguments: {} });
-    await bridge.sendToolResult(await opening);
+    await bridge.sendToolResult((await opening) as Parameters<AppBridge['sendToolResult']>[0]);
   })();
 };
 bridge.onsizechange = ({ height }) => {
