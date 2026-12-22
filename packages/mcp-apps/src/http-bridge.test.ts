@@ -89,6 +89,25 @@ describe('a lifted widget calling its own API through Cordon', () => {
     expect((await call('GET', '/v1/alerts/zz')).status).toBe(404);
   });
 
+  it('sends an action to a person for approval unless the manifest says the lifted widget may run it', async () => {
+    const strict = manifestText.replace(/\n\s*lifted: allow/, '');
+    expect(strict).not.toContain('lifted:');
+    const s = await createDemoStack({ manifestText: strict, openapiText, backend, flags: { adapter: createMockFlags(DEMO_FLAGS), write: async () => undefined } });
+    const p = await buildProxy({ engine: s.engine, demo: s.demo });
+    const m = loadManifest(strict);
+    const server = buildServer({}, { deps: { manifest: m, proxy: httpProxyClient('http://proxy.test', injectFetch(p)), cache: new PayloadCache(), appHtml: () => '', http: httpTargets(opsFromOpenApi(openapiText), m) }, allowedOrigins: [] });
+    const tok = ((await p.inject({ method: 'POST', url: '/demo/token', payload: { userId: 'sam@northwind' } })).json() as { token: string }).token;
+    const client = await connectTestClient(server, tok);
+    const call = async (method: string, path: string) => (await client.callTool({ name: HTTP_TOOL, arguments: { method, path } })).structuredContent as { status: number; body?: string };
+    alerts[0]!.status = 'open';
+    await call('GET', '/v1/teams/northwind/alerts');
+    const res = await call('POST', '/v1/alerts/a1/acknowledge');
+    // Cordon cannot tell Sam's click from a call the agent's model made, so it waits for a person.
+    expect(res.status).toBe(202);
+    expect(JSON.parse(res.body ?? '{}')).toMatchObject({ status: 'pending_approval' });
+    expect(alerts[0]?.status).toBe('open');
+  });
+
   it('refuses a person the widget is not for', async () => {
     const client = await connectTestClient(mcp, await tokenFor('vera@northwind'));
     const res = await client.callTool({ name: HTTP_TOOL, arguments: { method: 'POST', path: '/v1/alerts/a1/acknowledge' } });

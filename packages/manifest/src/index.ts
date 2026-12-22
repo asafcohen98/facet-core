@@ -103,6 +103,14 @@ export const ActionSpec = z.strictObject({
    * anything the rules would allow, `never` keeps the action off agents entirely.
    */
   agents: z.enum(['allow', 'approval', 'never']).default('allow'),
+  /**
+   * When the company's own widget, lifted into an agent (`pnpm widget:extract`), runs this action by
+   * calling its API (facet_http). Cordon cannot tell a person's click there from a call the agent's
+   * model made, so `approval` (the default) adds a person's approval to anything the rules would allow.
+   * `allow` runs the person's own rules (and `agents`), as on the company's site: set it only for actions
+   * that are safe for the assistant to run on its own.
+   */
+  lifted: z.enum(['approval', 'allow']).default('approval'),
 });
 export type ActionSpec = z.infer<typeof ActionSpec>;
 

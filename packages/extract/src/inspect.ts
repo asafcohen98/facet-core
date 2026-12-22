@@ -30,7 +30,7 @@ export interface ButtonReport {
 
 export interface Finding {
   readonly level: Level;
-  readonly area: 'render' | 'data' | 'button' | 'network' | 'fit';
+  readonly area: 'render' | 'data' | 'button' | 'network' | 'host' | 'fit';
   readonly message: string;
 }
 
@@ -43,6 +43,8 @@ export interface InspectReport {
   readonly buttons: readonly ButtonReport[];
   readonly blocked: readonly string[];
   readonly escaped: readonly string[];
+  /** What the page asked of the host beyond Cordon's bridge. */
+  readonly hostUse: readonly string[];
   readonly findings: readonly Finding[];
   readonly passed: boolean;
 }
@@ -100,6 +102,15 @@ export function judge(raw: Omit<InspectReport, 'findings' | 'passed'>, fit: read
   }
   for (const d of uniq(raw.blocked)) f.push({ level: 'warn', area: 'network', message: `It tried to reach ${d}, which Cordon refused in the page. Whatever depends on it (analytics, live updates, a third-party API) does not run inside an agent.` });
   for (const e of uniq(raw.escaped)) f.push({ level: 'fail', area: 'network', message: `A request reached the network: ${e}.` });
+  // The network is closed, but the page can still talk to the agent's host. Whatever reaches the chat or the
+  // model's context is outside Cordon's gates, so a widget should do none of it.
+  for (const h of uniq(raw.hostUse)) {
+    const kind = h.split(/[: ]/)[0] ?? h;
+    const toModel = kind === 'ui/message' || kind === 'ui/update-model-context' || kind === 'sampling/createMessage' || kind === 'tools/call';
+    f.push(toModel
+      ? { level: 'fail', area: 'host', message: `It used ${h}. That puts text in front of the agent's model outside Cordon's gates (it could carry what the person sees, or instructions). Remove it, or find which dependency does it.` }
+      : { level: 'warn', area: 'host', message: `It used ${h}. The host asks the person first, but check that the widget means to.` });
+  }
   f.push(...fit);
   const ok = raw.rendered.text > 0 && raw.rendered.errors.length === 0;
   if (ok) f.unshift({ level: 'ok', area: 'render', message: `It renders inside the app's own providers (${raw.router === 'none' ? 'no router' : `${raw.router} swapped for a memory router`}).` });
@@ -148,6 +159,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
     const labels = (await first.frame.locator('button:visible').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))).slice(0, opts.maxButtons ?? 8);
     const blocked = [...(await first.blocked())];
     const escaped = [...first.escaped];
+    const hostUse = [...(await first.hostUse())];
     const errors = [...first.errors];
     await first.context.close();
 
@@ -162,6 +174,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
       await o.settle();
       buttons.push({ label: label === '' ? `button ${String(i + 1)}` : label, calls: gw.calls.slice(before).map((c) => c.call), errors: o.errors.slice(errBefore), blocked: (await o.blocked()).slice(blockedBefore) });
       escaped.push(...o.escaped);
+      hostUse.push(...(await o.hostUse()));
       await o.context.close();
     }
 
@@ -175,7 +188,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
       await o.context.close();
     }
 
-    const report = judge({ widget: opts.widget, bytes: opts.bytes, router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped }, fit);
+    const report = judge({ widget: opts.widget, bytes: opts.bytes, router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped, hostUse }, fit);
     writeFileSync(join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(opts.out, 'report.md'), reportMarkdown(report));
     return report;

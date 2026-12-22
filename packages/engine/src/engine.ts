@@ -63,6 +63,11 @@ export interface ActRequest {
   readonly capability: string;
   readonly input: unknown;
   readonly surface: string;
+  /**
+   * The call came from a company widget lifted into an agent, through its own API (facet_http). It only
+   * ever tightens: the action's `lifted` setting decides whether a person approves first.
+   */
+  readonly lifted?: boolean | undefined;
 }
 
 interface Ctx {
@@ -424,7 +429,7 @@ export function createEngine(d: EngineDeps): Engine {
    * What the organisation's own rules and the agent setting make of the manifest's verdict. They only
    * ever turn an allow into an approval (or a block when nobody could approve), never the reverse.
    */
-  function narrowed(widget: string, aid: string, a: ActionSpec, ruled: Verdict, own: TenantActionRules | undefined, agents: 'allow' | 'approval' | 'never', p: Principal, input: Readonly<Record<string, unknown>>): Verdict {
+  function narrowed(widget: string, aid: string, a: ActionSpec, ruled: Verdict, own: TenantActionRules | undefined, agents: 'allow' | 'approval' | 'never', p: Principal, input: Readonly<Record<string, unknown>>, lifted = false): Verdict {
     if (ruled.decision !== 'allow') return ruled;
     const approvers = a.approvers ?? a.rules.flatMap((r) => (r.approvers === undefined ? [] : [...r.approvers]));
     const toApproval = (rule: string, reason: string): Verdict => (approvers.length > 0
@@ -437,6 +442,11 @@ export function createEngine(d: EngineDeps): Engine {
     }
     if (p.agent !== undefined && agents === 'approval') {
       return toApproval(a.agents === 'approval' ? ruleRef(widget, aid, 'agents') : tenantRef(p.tenantId, widget, aid, 'agents'), 'Done through an AI assistant, so a person approves it first.');
+    }
+    // A lifted widget's call cannot be told apart from one the agent's model made, so a person approves it
+    // unless the manifest says this action is safe to run that way.
+    if (lifted && a.lifted === 'approval') {
+      return toApproval(ruleRef(widget, aid, 'lifted'), 'Done from the company\'s widget inside an AI assistant, so a person approves it first.');
     }
     return ruled;
   }
@@ -515,7 +525,7 @@ export function createEngine(d: EngineDeps): Engine {
     }
     const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
     // An agent never gets more than its person: what the rules allow, agents: approval sends to a human.
-    const verdict: Verdict = narrowed(cap.widget, cap.action, a, ruled, own, agents, principal, v.input);
+    const verdict: Verdict = narrowed(cap.widget, cap.action, a, ruled, own, agents, principal, v.input, req.lifted === true);
     const ctxExtra = { input: v.input as Record<string, Json> };
     if (verdict.decision === 'block') return deny(cap.widget, verdict.rule, verdict.reason, { ...bound, context: ctxExtra } as Partial<AuditEvent>);
 

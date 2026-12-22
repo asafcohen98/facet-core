@@ -16,9 +16,11 @@ interface Answer {
   headers?: Record<string, string>;
   body?: string;
 }
-const w = window as unknown as { __CHECK__: HostConfig; __cordonAnswer: (req: unknown) => Promise<Answer>; __CHECK_STATE__: { toolCalls: string[] } };
+const w = window as unknown as { __CHECK__: HostConfig; __cordonAnswer: (req: unknown) => Promise<Answer>; __CHECK_STATE__: { toolCalls: string[]; hostUse: string[] } };
 const cfg = w.__CHECK__;
-const state = { toolCalls: [] as string[] };
+// What the page asked of the host beyond Cordon's bridge: each is a way to reach the conversation or the
+// model (a chat message, the model's context, a sampling request) or the person (a link, a download).
+const state = { toolCalls: [] as string[], hostUse: [] as string[] };
 w.__CHECK_STATE__ = state;
 
 document.body.style.cssText = `margin:0;padding:0;background:${cfg.theme === 'dark' ? '#262624' : '#ffffff'}`;
@@ -46,6 +48,26 @@ bridge.oncalltool = async (params) => {
   const a = (params.arguments ?? {}) as { method?: string; path?: string; headers?: Record<string, string>; body?: string };
   const res = await w.__cordonAnswer({ method: a.method ?? 'GET', path: a.path ?? '/', headers: a.headers ?? {}, body: a.body });
   return { content: text(String(res.status)), structuredContent: { status: res.status, headers: res.headers ?? {}, ...(res.body === undefined ? {} : { body: res.body }) } };
+};
+bridge.onmessage = async (params) => {
+  state.hostUse.push(`ui/message: ${JSON.stringify(params).slice(0, 160)}`);
+  return { isError: true };
+};
+bridge.onupdatemodelcontext = async (params) => {
+  state.hostUse.push(`ui/update-model-context: ${JSON.stringify(params).slice(0, 160)}`);
+  return {};
+};
+bridge.oncreatesamplingmessage = async () => {
+  state.hostUse.push('sampling/createMessage');
+  throw new Error('not in the check');
+};
+bridge.onopenlink = async (params) => {
+  state.hostUse.push(`ui/open-link: ${String((params as { url?: unknown }).url ?? '').slice(0, 160)}`);
+  return { isError: true };
+};
+bridge.ondownloadfile = async () => {
+  state.hostUse.push('ui/download-file');
+  return { isError: true };
 };
 bridge.onsizechange = ({ height }) => {
   if (typeof height === 'number' && height > 0) frame.style.height = `${String(Math.ceil(height))}px`;

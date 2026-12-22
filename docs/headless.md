@@ -229,6 +229,22 @@ answers only the operations your manifest uses, for the signed-in person:
 
 The browser check runs the lifted Watchpost table against the real chain: proxy, gates and MCP server.
 
+Cordon cannot tell a person's click in the lifted widget from a call the agent's model made to the same
+bridge, so an action through `facet_http` waits for a person's approval unless the manifest says the
+action is safe to run that way:
+
+```yaml
+actions:
+  acknowledge_alert:
+    execute: { op: acknowledgeAlert }
+    lifted: allow   # default: approval
+```
+
+The check also fails a widget that talks to the agent's host beyond Cordon's bridge: a chat message, an
+update to the model's context, a sampling request or another tool, any of which would put text in front
+of the model outside the gates. Links and downloads are flagged.
+
+
 Not yet: Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers, and the
 generator and engine do not yet support records addressed under another record
 (`/teams/{teamId}/alerts/{alertId}`).

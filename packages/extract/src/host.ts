@@ -47,6 +47,8 @@ export interface Opened {
   readonly errors: string[];
   /** The page's own record of what its network layer refused, if it has one. */
   blocked(): Promise<string[]>;
+  /** Tools other than facet_http, and host features (chat message, model context, sampling, links). */
+  hostUse(): Promise<string[]>;
   /** Waits until no call has reached Cordon for `quietMs`, at most `maxMs`. */
   settle(quietMs?: number, maxMs?: number): Promise<void>;
 }
@@ -94,6 +96,10 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
     csp,
     errors,
     blocked: () => f.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { blocked: string[] } }).__CORDON_NET__?.blocked ?? []),
+    hostUse: () => page.evaluate(() => {
+      const st = (window as unknown as { __CHECK_STATE__: { toolCalls: string[]; hostUse: string[] } }).__CHECK_STATE__;
+      return [...st.toolCalls.filter((t) => t !== 'facet_http').map((t) => `tools/call ${t}`), ...st.hostUse];
+    }),
     settle: async (quietMs = 800, maxMs = 8000) => {
       const start = Date.now();
       await page.waitForTimeout(quietMs);

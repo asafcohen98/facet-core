@@ -48,6 +48,7 @@ describe('the self-check', () => {
         ],
         blocked: ['https://telemetry.watchpost.example/v1/events'],
         escaped: [],
+        hostUse: [],
       },
       [],
     );
@@ -64,12 +65,18 @@ describe('the self-check', () => {
   });
 
   it('reports a call no button made on its own', () => {
-    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 5, errors: [] }, calls: [{ call: 'GET /v1/me', usedBy: [], answer: 'unmapped', status: 404 }], buttons: [], blocked: [], escaped: [] }, []);
+    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 5, errors: [] }, calls: [{ call: 'GET /v1/me', usedBy: [], answer: 'unmapped', status: 404 }], buttons: [], blocked: [], escaped: [], hostUse: [] }, []);
     expect(r.findings.filter((f) => f.level === 'fail').map((f) => f.message)).toEqual(['GET /v1/me is not in your API description, so Cordon cannot answer it.']);
   });
 
+  it('fails a widget that talks to the chat or the model, and flags links', () => {
+    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 5, errors: [] }, calls: [], buttons: [], blocked: [], escaped: [], hostUse: ['ui/message: {"role":"user"}', 'ui/update-model-context: {}', 'tools/call delete_everything', 'ui/open-link: https://example.com'] }, []);
+    expect(r.passed).toBe(false);
+    expect(r.findings.filter((f) => f.area === 'host').map((f) => f.level)).toEqual(['fail', 'fail', 'fail', 'warn']);
+  });
+
   it('fails a page that renders nothing', () => {
-    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 0, errors: ['boom'] }, calls: [], buttons: [], blocked: [], escaped: ['https://x.example/'] }, []);
+    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 0, errors: ['boom'] }, calls: [], buttons: [], blocked: [], escaped: ['https://x.example/'], hostUse: [] }, []);
     expect(r.passed).toBe(false);
     expect(r.findings.map((f) => f.message)).toEqual(['Nothing rendered inside the agent.', 'Error while rendering: boom', 'A request reached the network: https://x.example/.']);
   });

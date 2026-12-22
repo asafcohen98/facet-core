@@ -50,7 +50,8 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
 // 1 to 4: the lifted widget.
 {
   const gateway = await watchpostCordon();
-  const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = await openInHost(browser, lifted.html, gateway.answer);
+  const opened = await openInHost(browser, lifted.html, gateway.answer);
+  const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = opened;
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
   check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
@@ -71,6 +72,8 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   check('Every API call went to Cordon through the MCP bridge', state.toolCalls.length > 0 && state.toolCalls.every((t) => t === 'facet_http') && gateway.seen.includes('POST /v1/alerts/a1/acknowledge'), gateway.seen.join(', '));
   check("The app's start-up analytics were refused in the page", blocked.length === 1 && blocked[0] === 'https://telemetry.watchpost.example/v1/events', blocked.join(', '));
   check('Nothing reached the network', escaped.length === 0 && csp.length === 0, [...escaped, ...csp].join(' | '));
+  const host = await opened.hostUse();
+  check("It asked nothing of the agent's host beyond Cordon's bridge (no chat message, model context or other tool)", host.length === 0, host.join(' | '));
   await context.close();
   await gateway.close();
 }

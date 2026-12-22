@@ -117,12 +117,13 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
   });
 
   // ---------- Action Gate ----------
-  app.post<{ Body: { capability: string; input?: unknown } }>('/v1/actions', {
+  app.post<{ Body: { capability: string; input?: unknown; lifted?: boolean } }>('/v1/actions', {
     ...(limits === undefined ? {} : { config: { rateLimit: { max: limits.actionsPerMinute, timeWindow: 60_000, keyGenerator: (req: FastifyRequest) => `act:${callerKey(req)}` } } }),
     schema: {
       body: {
         type: 'object', additionalProperties: false, required: ['capability'],
-        properties: { capability: { type: 'string', maxLength: 4096 }, input: { type: 'object', maxProperties: 20 } },
+        // `lifted` only ever adds an approval (see ActRequest), so any caller may set it.
+        properties: { capability: { type: 'string', maxLength: 4096 }, input: { type: 'object', maxProperties: 20 }, lifted: { type: 'boolean' } },
       },
     },
     // A malformed body (say, a backend op named directly) is still an attempt: the engine refuses it and logs it.
@@ -131,7 +132,7 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     const token = bearer(req);
     if (token === undefined) return unauthorized(reply);
     const valid = req.validationError === undefined;
-    const r = await o.engine.act({ token, capability: valid ? req.body.capability : '', input: valid ? (req.body.input ?? {}) : {}, surface: surfaceOf(req) });
+    const r = await o.engine.act({ token, capability: valid ? req.body.capability : '', input: valid ? (req.body.input ?? {}) : {}, surface: surfaceOf(req), lifted: valid && req.body.lifted === true });
     const { status, ...body } = r;
     return reply.code(status).send(body);
   });

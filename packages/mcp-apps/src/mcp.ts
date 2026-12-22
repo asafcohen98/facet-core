@@ -250,7 +250,7 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       }
       if (cap === undefined) return answer(403, { error: `${w.actions[t.action]?.label ?? 'This action'} is not available to you for this record.` });
       deps.cache.markUsed(cap.capability);
-      const res = await deps.proxy.call(token, '/v1/actions', { capability: cap.capability, input });
+      const res = await deps.proxy.call(token, '/v1/actions', { capability: cap.capability, input, lifted: true });
       const out = res.body as { outcome?: string; reason?: string; approvalId?: string; result?: unknown };
       switch (out.outcome) {
         case 'executed':

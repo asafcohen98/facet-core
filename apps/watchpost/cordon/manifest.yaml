@@ -45,5 +45,8 @@ widgets:
           permission: alerts:acknowledge_alert
         default: allow
         agents: approval
+        # Watchpost's choice, not the generator's: acknowledging an alert is safe to run from its own
+        # widget inside an agent without a second person. Without this line, a person approves first.
+        lifted: allow
         approvers:
           - admin
