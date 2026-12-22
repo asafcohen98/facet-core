@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM", "DOM.Iterable"] },
-  "include": ["src", "check", "scripts", "*.ts"]
+  "include": ["src", "check", "scripts", "live", "*.ts"]
 }

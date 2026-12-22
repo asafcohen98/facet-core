@@ -5,16 +5,21 @@
 #   acme    Acme, the fictional vendor: Acme Billing's sign-in, API, policy and flag endpoints, and app
 #   auth    Cordon's OAuth broker: people sign in from Claude or another MCP client
 #   mcp     Cordon's MCP server: the screens and actions, as tools and MCP Apps
+#   watchpost  Watchpost (fictional) live in an assistant: its own alerts table lifted by the extractor,
+#              its API answered through Cordon's gates; a connector with no sign-in (demo people only)
 # Vercel sends requests to $PORT (set PORT=8080 on both projects).
 FROM node:22-bookworm-slim AS build
 ENV CI=1 PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
 WORKDIR /app
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@facet/proxy..." --filter "@facet-app/console..." --filter "@facet-app/acme..." --filter "@facet/oauth-broker..." --filter "@facet/mcp-apps..." \
+RUN pnpm install --frozen-lockfile --filter "@facet/proxy..." --filter "@facet-app/console..." --filter "@facet-app/acme..." --filter "@facet/oauth-broker..." --filter "@facet/mcp-apps..." --filter "@facet/extract..." \
   && pnpm --filter @facet-app/console exec vite build \
   && pnpm --filter @facet-app/acme build \
-  && pnpm --filter @facet/mcp-apps build:app
+  && pnpm --filter @facet/mcp-apps build:app \
+  && pnpm --filter @facet/extract exec tsx src/cli.ts --app ../../apps/watchpost --widget src/AlertsTable.tsx#AlertsTable \
+       --route /teams/northwind/alerts --pattern /teams/:teamId/alerts --api https://api.watchpost.example \
+       --title "Watchpost alerts" --out ../../apps/watchpost/dist/cordon/alerts.html
 
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production FACET_HOST=0.0.0.0 ACME_HOST=0.0.0.0 CORDON_BROKER_HOST=0.0.0.0 MCP_HOST=0.0.0.0 CORDON_CONSOLE_DIR=/app/apps/console/dist \
@@ -22,4 +27,4 @@ ENV NODE_ENV=production FACET_HOST=0.0.0.0 ACME_HOST=0.0.0.0 CORDON_BROKER_HOST=
 WORKDIR /app
 COPY --from=build --chown=root:root /app /app
 USER node
-CMD ["sh", "-c", "case \"$VERCEL_APP\" in acme) exec /app/apps/acme/node_modules/.bin/tsx /app/apps/acme/src/main.ts ;; auth) exec /app/packages/oauth-broker/node_modules/.bin/tsx /app/packages/oauth-broker/src/main.ts ;; mcp) exec /app/packages/mcp-apps/node_modules/.bin/tsx /app/packages/mcp-apps/src/main.ts ;; *) exec /app/packages/proxy/node_modules/.bin/tsx /app/packages/proxy/src/main.ts ;; esac"]
+CMD ["sh", "-c", "case \"$VERCEL_APP\" in acme) exec /app/apps/acme/node_modules/.bin/tsx /app/apps/acme/src/main.ts ;; auth) exec /app/packages/oauth-broker/node_modules/.bin/tsx /app/packages/oauth-broker/src/main.ts ;; mcp) exec /app/packages/mcp-apps/node_modules/.bin/tsx /app/packages/mcp-apps/src/main.ts ;; watchpost) exec /app/packages/extract/node_modules/.bin/tsx /app/packages/extract/live/main.ts ;; *) exec /app/packages/proxy/node_modules/.bin/tsx /app/packages/proxy/src/main.ts ;; esac"]

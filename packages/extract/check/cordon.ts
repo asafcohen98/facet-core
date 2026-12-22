@@ -14,12 +14,19 @@ import type { CordonResponse } from '../src/runtime';
 
 const wp = (p: string) => readFileSync(fileURLToPath(new URL(`../../../apps/watchpost/${p}`, import.meta.url)), 'utf8');
 
+export interface Alert {
+  id: string;
+  title: string;
+  severity: string;
+  status: string;
+  internal_note: string;
+}
+
 /** Watchpost's API as a backend: one team's alerts, with a note Cordon must keep from support staff. */
-export function watchpostBackend() {
-  const alerts = [
-    { id: 'a1', title: 'Disk almost full', severity: 'high', status: 'open', internal_note: 'Customer is on a legacy plan' },
-    { id: 'a2', title: 'Slow checkout', severity: 'low', status: 'open', internal_note: 'Escalated by sales' },
-  ];
+export function watchpostBackend(alerts: Alert[] = [
+  { id: 'a1', title: 'Disk almost full', severity: 'high', status: 'open', internal_note: 'Customer is on a legacy plan' },
+  { id: 'a2', title: 'Slow checkout', severity: 'low', status: 'open', internal_note: 'Escalated by sales' },
+]) {
   return {
     alerts,
     read: async (op: string, params: Readonly<Record<string, string>>) => {
@@ -34,15 +41,25 @@ export function watchpostBackend() {
   };
 }
 
-export async function watchpostCordon(userId = 'sam@northwind') {
+/**
+ * Watchpost behind Cordon, in one process: its drafted manifest (permissions renamed to ones the demo's
+ * people hold), the proxy with its Render and Action Gates over the given backend, and what Cordon's MCP
+ * server needs to answer the lifted widget's calls.
+ */
+export async function watchpostStack(backend: ReturnType<typeof watchpostBackend> = watchpostBackend()) {
   const openapiText = wp('openapi.yaml');
   const manifestText = wp('cordon/manifest.yaml').replace('alerts:read', 'invoices:read').replace('alerts:acknowledge_alert', 'refunds:create');
   const manifest = loadManifest(manifestText);
-  const backend = watchpostBackend();
   const { engine, demo } = await createDemoStack({ manifestText, openapiText, backend, flags: { adapter: createMockFlags(DEMO_FLAGS), write: async () => undefined } });
   const proxy = await buildProxy({ engine, demo });
-  const mcp = buildServer({}, { deps: { manifest, proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: () => '', http: httpTargets(opsFromOpenApi(openapiText), manifest) }, allowedOrigins: [] });
-  const token = ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
+  const tokenFor = async (userId: string) => ((await proxy.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
+  return { manifest, proxy, backend, tokenFor, proxyClient: httpProxyClient('http://proxy.internal', injectFetch(proxy)), http: httpTargets(opsFromOpenApi(openapiText), manifest) };
+}
+
+export async function watchpostCordon(userId = 'sam@northwind') {
+  const { manifest, proxy, backend, tokenFor, proxyClient, http } = await watchpostStack();
+  const mcp = buildServer({}, { deps: { manifest, proxy: proxyClient, cache: new PayloadCache(), appHtml: () => '', http }, allowedOrigins: [] });
+  const token = await tokenFor(userId);
   const client = await connectTestClient(mcp, token);
   const seen: string[] = [];
   // The assistant calls the widget's tool, as in Claude; the result's _meta carries the open view's key.

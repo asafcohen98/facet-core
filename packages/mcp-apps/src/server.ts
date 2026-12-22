@@ -29,6 +29,11 @@ export interface McpEndpointOptions {
    * reference-host setups).
    */
   readonly oauth?: McpOAuth;
+  /**
+   * Demo only, never with `oauth`: the token for a caller who sent none, so a public demo can be added to
+   * an assistant as a connector with no sign-in. It names a fictional person; the proxy still checks it.
+   */
+  readonly anonymous?: (req: FastifyRequest) => string | undefined;
 }
 
 /** `Authorization: Bearer <token>` → token. The token is the person's own, from the company's IdP. */
@@ -110,7 +115,7 @@ export function buildServer(opts: FastifyServerOptions = {}, mcp?: McpEndpointOp
       // DNS-rebinding and cross-site protection: a browser may call only from an allowed origin.
       if (origin !== undefined && !allowed.has(origin)) return reply.code(403).send({ error: 'origin_not_allowed' });
       // The proxy verifies the token on every render and action (the company's IdP decides who this is).
-      const given = bearer(req.headers.authorization);
+      const given = bearer(req.headers.authorization) ?? (oauth === undefined ? mcp.anonymous?.(req) : undefined);
       const challenge = (error?: string) => oauth === undefined
         ? 'Bearer realm="facet-mcp"'
         : `Bearer resource_metadata="${oauth.metadataUrl}", scope="cordon"${error === undefined ? '' : `, error="${error}"`}`;
