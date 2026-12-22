@@ -81,7 +81,10 @@ export function judge(raw: Omit<InspectReport, 'findings' | 'passed'>, fit: read
   if (raw.rendered.text === 0) f.push({ level: 'fail', area: 'render', message: 'Nothing rendered inside the agent.' });
   for (const e of uniq(raw.rendered.errors)) f.push({ level: 'fail', area: 'render', message: `Error while rendering: ${e}` });
   const byCall = new Map(raw.calls.map((c) => [c.call, c]));
+  // A call that a button makes is reported once, with the button, which says what stops working.
+  const fromButtons = new Set(raw.buttons.flatMap((b) => b.calls));
   for (const c of byCall.values()) {
+    if (c.answer === 'unmapped' && fromButtons.has(c.call)) continue;
     if (c.answer === 'unmapped') {
       f.push({ level: 'fail', area: 'data', message: c.operationId === undefined ? `${c.call} is not in your API description, so Cordon cannot answer it.` : `${c.call} (${c.operationId}) is in your API but not in the manifest, so Cordon cannot answer it.` });
     } else if (c.answer === 'no-sample') {

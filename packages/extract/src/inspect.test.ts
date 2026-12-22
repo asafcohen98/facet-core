@@ -53,17 +53,19 @@ describe('the self-check', () => {
     );
     expect(r.passed).toBe(false);
     const fails = r.findings.filter((f) => f.level === 'fail').map((f) => f.message);
-    expect(fails).toEqual([
-      'GET /v1/teams/northwind/alerts.csv is not in your API description, so Cordon cannot answer it.',
-      '"Export CSV" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer.',
-    ]);
+    expect(fails).toEqual(['"Export CSV" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer.']);
     expect(r.findings.filter((f) => f.level === 'ok').map((f) => f.message)).toEqual([
       "It renders inside the app's own providers (BrowserRouter swapped for a memory router).",
       'Cordon answers GET /v1/teams/northwind/alerts (widget alerts (list)); POST /v1/alerts/a1/acknowledge (action alerts.acknowledge_alert).',
       '"Acknowledge Disk almost full" works: POST /v1/alerts/a1/acknowledge, GET /v1/teams/northwind/alerts.',
     ]);
     expect(r.findings.find((f) => f.area === 'network')?.level).toBe('warn');
-    expect(reportMarkdown(r)).toContain('2 thing(s) will not work inside an agent.');
+    expect(reportMarkdown(r)).toContain('1 thing(s) will not work inside an agent.');
+  });
+
+  it('reports a call no button made on its own', () => {
+    const r = judge({ widget: 'w', bytes: 1, router: 'none', rendered: { text: 5, errors: [] }, calls: [{ call: 'GET /v1/me', usedBy: [], answer: 'unmapped', status: 404 }], buttons: [], blocked: [], escaped: [] }, []);
+    expect(r.findings.filter((f) => f.level === 'fail').map((f) => f.message)).toEqual(['GET /v1/me is not in your API description, so Cordon cannot answer it.']);
   });
 
   it('fails a page that renders nothing', () => {
