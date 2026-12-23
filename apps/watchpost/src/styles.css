@@ -56,8 +56,30 @@ html, body { margin: 0; background: transparent; }
 .wp-head h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
 .wp-count { color: var(--wp-muted); font-weight: 400; margin-left: 6px; }
 .wp-tools { display: flex; align-items: center; gap: 12px; margin-left: auto; }
-.wp-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--wp-muted); cursor: pointer; }
-.wp-toggle input { accent-color: var(--wp-accent); width: 16px; height: 16px; margin: 0; }
+.wp-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  color: var(--wp-muted);
+  cursor: pointer;
+}
+/* The real checkbox covers the whole label, so the tap target is the label, and draws nothing itself. */
+.wp-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.wp-box {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--wp-muted);
+  border-radius: 4px;
+  background: var(--wp-surface);
+  flex: none;
+}
+.wp-toggle input:checked + .wp-box {
+  border-color: var(--wp-accent);
+  background: var(--wp-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat;
+}
 
 .wp-btn {
   font: inherit;
@@ -74,7 +96,7 @@ html, body { margin: 0; background: transparent; }
 .wp-btn-primary { background: var(--wp-accent); border-color: var(--wp-accent); color: var(--wp-accent-ink); }
 .wp-btn-primary:hover { background: var(--wp-accent); filter: brightness(1.08); }
 .wp-btn:disabled { opacity: 0.55; cursor: progress; }
-.wp-btn:focus-visible, .wp-toggle input:focus-visible { outline: 2px solid var(--wp-accent); outline-offset: 2px; }
+.wp-btn:focus-visible, .wp-toggle input:focus-visible + .wp-box { outline: 2px solid var(--wp-accent); outline-offset: 2px; }
 
 .wp-table-wrap { overflow-x: auto; }
 .wp-table { width: 100%; border-collapse: collapse; }
@@ -117,4 +139,27 @@ html, body { margin: 0; background: transparent; }
   .wp-col-note { display: none; }
   .wp-table th, .wp-table td { padding-left: 12px; padding-right: 12px; }
   .wp-head { padding: 12px; }
+}
+
+/* A phone: each alert as two lines (title, then severity and status) with its button at the right, so
+   nothing scrolls sideways. The header row stays for screen readers. */
+@media (max-width: 420px) {
+  .wp-table, .wp-table tbody { display: block; }
+  .wp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wp-table tr {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    grid-template-areas: "title title title action" "sev status . action";
+    align-items: center;
+    gap: 4px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--wp-line);
+  }
+  .wp-table tr:last-child { border-bottom: 0; }
+  .wp-table td { padding: 0; border: 0; }
+  .wp-table td.wp-title { grid-area: title; }
+  .wp-table td.wp-sev-cell { grid-area: sev; }
+  .wp-table td.wp-status-cell { grid-area: status; font-size: 13px; }
+  .wp-table td.wp-action { grid-area: action; }
+  .wp-tools { margin-left: 0; }
 }

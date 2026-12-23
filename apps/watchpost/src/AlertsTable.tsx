@@ -39,7 +39,9 @@ export function AlertsTable() {
         </h2>
         <div className="wp-tools">
           <label className="wp-toggle">
-            <input type="checkbox" checked={highOnly} onChange={toggleHighOnly} /> High only
+            <input type="checkbox" checked={highOnly} onChange={toggleHighOnly} />
+            <span className="wp-box" aria-hidden="true" />
+            High only
           </label>
           <button type="button" className="wp-btn" onClick={onExport}>
             Export CSV
@@ -64,10 +66,10 @@ export function AlertsTable() {
               {rows.map((a) => (
                 <tr key={a.id}>
                   <td className="wp-title">{a.title}</td>
-                  <td>
+                  <td className="wp-sev-cell">
                     <span className={`wp-pill wp-sev-${a.severity}`}>{a.severity}</span>
                   </td>
-                  <td>
+                  <td className="wp-status-cell">
                     <span className={a.status === 'open' ? 'wp-status wp-status-open' : 'wp-status'}>{a.status}</span>
                   </td>
                   <td className="wp-col-note wp-note">{a.internal_note ?? '—'}</td>
