@@ -52,15 +52,27 @@ export const FieldSpec = z.strictObject({
 });
 export type FieldSpec = z.infer<typeof FieldSpec>;
 
-export const InputSpec = z.strictObject({
-  type: z.enum(['number', 'string']),
-  label: text(120),
-  required: z.boolean().default(true),
-  min: z.number().optional(),
-  /** A literal, or a record field resolved at render (shown as the max) and re-checked at action time. */
-  max: z.union([z.number(), z.strictObject({ from: z.string().regex(/^record\.[A-Za-z0-9_.]+$/) })]).optional(),
-  maxLength: z.number().int().min(1).max(10_000).optional(),
-});
+export const InputSpec = z
+  .strictObject({
+    /** `choice` is one of `options` (a picker, re-checked at action time); `boolean` is a yes / no switch. */
+    type: z.enum(['number', 'string', 'choice', 'boolean']),
+    label: text(120),
+    required: z.boolean().default(true),
+    min: z.number().optional(),
+    /** A literal, or a record field resolved at render (shown as the max) and re-checked at action time. */
+    max: z.union([z.number(), z.strictObject({ from: z.string().regex(/^record\.[A-Za-z0-9_.]+$/) })]).optional(),
+    maxLength: z.number().int().min(1).max(10_000).optional(),
+    /** The values a `choice` accepts, in the order the picker shows them. */
+    options: z.array(z.string().min(1).max(120)).min(1).max(50).optional(),
+  })
+  .superRefine((s, ctx) => {
+    if (s.type === 'choice') {
+      if (s.options === undefined) ctx.addIssue({ code: 'custom', path: ['options'], message: 'a choice needs its options' });
+      else if (new Set(s.options).size !== s.options.length) ctx.addIssue({ code: 'custom', path: ['options'], message: 'options must not repeat' });
+    } else if (s.options !== undefined) ctx.addIssue({ code: 'custom', path: ['options'], message: 'only a choice takes options' });
+    if (s.type !== 'number' && (s.min !== undefined || s.max !== undefined)) ctx.addIssue({ code: 'custom', path: ['type'], message: 'min and max apply to a number' });
+    if (s.type !== 'string' && s.maxLength !== undefined) ctx.addIssue({ code: 'custom', path: ['maxLength'], message: 'maxLength applies to a string' });
+  });
 export type InputSpec = z.infer<typeof InputSpec>;
 
 export const WhenRule = z.strictObject({

@@ -40,4 +40,14 @@ describe('manifest contract check', () => {
       'widgets.invoices.actions.refund.input: createRefund requires currency, which the action never sends',
     ]);
   });
+
+  it('names a picker option the backend does not take, and a switch the backend takes as text', () => {
+    const drifted = spec((s) => s
+      .replace('kind: { type: string, enum: [goodwill, outage, billing_error], description', 'kind: { type: string, enum: [goodwill, outage], description')
+      .replace('notify_customer: { type: boolean, description', 'notify_customer: { type: string, description'));
+    expect(messages(drifted)).toEqual([
+      'widgets.credits.actions.issue_credit.input.kind: issueCredit does not take billing_error for kind',
+      'widgets.credits.actions.issue_credit.input.notify_customer: issueCredit expects notify_customer as string, the manifest sends a boolean',
+    ]);
+  });
 });

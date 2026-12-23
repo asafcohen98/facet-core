@@ -110,6 +110,8 @@ components:
       properties:
         amount: { type: number, maximum: 1000 }
         reason: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [goodwill, outage, billing_error], description: Why the credit is given. Goodwill if left out. }
+        notify_customer: { type: boolean, description: Email the customer about the credit. }
     CreditGrant:
       type: object
       properties:
@@ -117,6 +119,8 @@ components:
         customer: { type: string }
         amount: { type: number }
         reason: { type: string }
+        kind: { type: string, enum: [goodwill, outage, billing_error] }
+        notifyCustomer: { type: boolean }
         by: { type: string }
         at: { type: string, format: date-time }
         balance: { type: number }

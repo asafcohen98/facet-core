@@ -4,7 +4,7 @@
 // static service key with the tenant in a header. Writes carrying an Idempotency-Key run once.
 import { timingSafeEqual, createHash } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import { BackendError, type CordonCaller, type MockBilling } from '@facet/adapters';
+import { BackendError, CREDIT_KINDS, type CordonCaller, type MockBilling } from '@facet/adapters';
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const TENANT = /^[a-z][a-z0-9-]{0,39}$/;
@@ -87,10 +87,10 @@ export function buildBillingApi(opts: BillingApiOptions): FastifyInstance {
       read('checkRefundVelocity', { id: req.params.id, ...(req.query.amount === undefined ? {} : { amount: String(req.query.amount) }) }, req, reply));
     r.get<{ Params: { customer: string } }>('/customers/:customer/credits', async (req, reply) => read('getCredits', { customer: req.params.customer }, req, reply));
     r.get<{ Params: { id: string } }>('/credit-accounts/:id', async (req, reply) => read('getCreditAccount', { id: req.params.id }, req, reply));
-    r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown } }>('/credit-accounts/:id/grants', {
-      schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 } }, required: ['amount', 'reason'] } },
+    r.post<{ Params: { id: string }; Body: { amount?: unknown; reason?: unknown; kind?: unknown; notify_customer?: unknown } }>('/credit-accounts/:id/grants', {
+      schema: { body: { type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, reason: { type: 'string', maxLength: 200 }, kind: { type: 'string', enum: [...CREDIT_KINDS] }, notify_customer: { type: 'boolean' } }, required: ['amount', 'reason'] } },
     }, async (req, reply) => {
-      const res = await once(req, () => opts.billing.execute('issueCredit', { id: req.params.id, amount: req.body.amount, reason: req.body.reason }, ctx(req)));
+      const res = await once(req, () => opts.billing.execute('issueCredit', { id: req.params.id, amount: req.body.amount, reason: req.body.reason, ...(req.body.kind === undefined ? {} : { kind: req.body.kind }), ...(req.body.notify_customer === undefined ? {} : { notify_customer: req.body.notify_customer }) }, ctx(req)));
       if ('replayed' in res) reply.header('idempotent-replayed', 'true');
       return reply.code(res.status).send(res.body);
     });

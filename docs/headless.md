@@ -10,6 +10,9 @@ or anything else. You keep them. Cordon only changes where they get their data a
 - **The click** goes through Cordon's Action Gate with `act(rowId, actionId, input)`, which checks
   everything again and returns `executed`, `pending_approval`, `blocked` or `failed`.
 
+Each action lists its `inputs`: `number`, `string`, `choice` (one of `options`; show a picker) or
+`boolean` (show a switch and send `true` or `false`). The Action Gate refuses any other value.
+
 Your component holds no access rules. The rules live in the manifest, and the same manifest drives the
 ready-made widgets and AI agents.
 

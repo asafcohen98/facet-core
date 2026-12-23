@@ -75,7 +75,17 @@ widgets:
         input:
           amount: { type: number, label: Amount (USD), min: 1, max: 1000 }
           reason: { type: string, label: Reason, maxLength: 200 }
+          kind: { type: choice, label: Kind, options: [goodwill, outage, billing_error] }
+          notify_customer: { type: boolean, label: Email the customer, required: false }
         rules:
+          - id: goodwill-credit
+            when:
+              - { field: input.kind, op: eq, value: goodwill }
+              - { field: input.amount, op: gt, value: 50 }
+              - { notRoles: [finance_manager] }
+            decision: approval
+            approvers: [finance_manager]
+            reason: Goodwill credits over $50 need a finance manager's approval.
           - id: big-credit
             when:
               - { field: input.amount, op: gt, value: 100 }

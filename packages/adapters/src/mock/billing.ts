@@ -31,10 +31,17 @@ export interface CreditGrant {
   customer: string;
   amount: number;
   reason: string;
+  /** Why the credit is given: goodwill, outage or billing_error. */
+  kind: CreditKind;
+  /** Whether the customer is emailed about it. */
+  notifyCustomer: boolean;
   by: string;
   at: string;
   balance: number;
 }
+
+export const CREDIT_KINDS = ['goodwill', 'outage', 'billing_error'] as const;
+export type CreditKind = (typeof CREDIT_KINDS)[number];
 
 /** The billing team's own ceiling on one credit grant, whatever Cordon's rules say. */
 export const MAX_CREDIT_GRANT = 1000;
@@ -158,9 +165,12 @@ export function createMockBilling(opts: { clock?: () => number; ids?: () => stri
         const amount = input.amount;
         if (typeof amount !== 'number' || !(amount > 0)) return { ok: false, status: 422, body: { error: 'amount must be positive' } };
         if (amount > MAX_CREDIT_GRANT) return { ok: false, status: 422, body: { error: `one credit grant is at most ${String(MAX_CREDIT_GRANT)}` } };
+        const kind = input.kind ?? 'goodwill';
+        if (typeof kind !== 'string' || !(CREDIT_KINDS as readonly string[]).includes(kind)) return { ok: false, status: 422, body: { error: `kind must be one of ${CREDIT_KINDS.join(', ')}` } };
+        if (input.notify_customer !== undefined && typeof input.notify_customer !== 'boolean') return { ok: false, status: 422, body: { error: 'notify_customer must be true or false' } };
         const balance = Math.round(((b.credits[customer] ?? 0) + amount) * 100) / 100;
         b.credits[customer] = balance;
-        const g: CreditGrant = { id: `cg_${String(b.grants.length + 1).padStart(4, '0')}`, customer, amount, reason: typeof input.reason === 'string' ? input.reason : '', by: ctx.userId, at: new Date(now()).toISOString(), balance };
+        const g: CreditGrant = { id: `cg_${String(b.grants.length + 1).padStart(4, '0')}`, customer, amount, reason: typeof input.reason === 'string' ? input.reason : '', kind: kind as CreditKind, notifyCustomer: input.notify_customer === true, by: ctx.userId, at: new Date(now()).toISOString(), balance };
         b.grants.push(g);
         return { ok: true, status: 201, body: copy(g) };
       }

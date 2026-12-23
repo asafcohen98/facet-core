@@ -59,6 +59,17 @@ describe('loadManifest', () => {
     expect(() => loadManifest(base.replace('otherwise: mask', 'otherwize: mask'))).toThrow(ManifestError);
   });
 
+  it('accepts a choice with its options and a boolean, and rejects them half-specified', () => {
+    const withInputs = (lines: string) => base.replace('          amount: { type: number, label: Amount, min: 0.01 }', `          amount: { type: number, label: Amount, min: 0.01 }\n${lines}`);
+    const m = loadManifest(withInputs('          kind: { type: choice, label: Kind, options: [goodwill, outage] }\n          notify: { type: boolean, label: Notify, required: false }'));
+    expect(m.widgets.invoices?.actions.refund?.input.kind).toEqual({ type: 'choice', label: 'Kind', required: true, options: ['goodwill', 'outage'] });
+    expect(m.widgets.invoices?.actions.refund?.input.notify).toEqual({ type: 'boolean', label: 'Notify', required: false });
+    expect(() => loadManifest(withInputs('          kind: { type: choice, label: Kind }'))).toThrow(ManifestError);
+    expect(() => loadManifest(withInputs('          kind: { type: choice, label: Kind, options: [a, a] }'))).toThrow(ManifestError);
+    expect(() => loadManifest(withInputs('          kind: { type: string, label: Kind, options: [a] }'))).toThrow(ManifestError);
+    expect(() => loadManifest(withInputs('          notify: { type: boolean, label: Notify, max: 3 }'))).toThrow(ManifestError);
+  });
+
   it('rejects an approval rule without approvers', () => {
     expect(() => loadManifest(base.replace('            approvers: [finance_manager]\n', ''))).toThrow(/approvers/);
   });

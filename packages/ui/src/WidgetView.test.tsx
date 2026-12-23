@@ -35,4 +35,23 @@ describe('WidgetView', () => {
     expect(await screen.findByText('Sent for approval')).toBeTruthy();
     expect(onAct.mock.calls[0]?.[1]).toEqual({ amount: 740 });
   });
+
+  it('shows a choice as a picker and a boolean as a switch, and sends them typed', async () => {
+    const credit: UiPayload = { ...payload, rows: [{ ...payload.rows[0]!, actions: [{
+      id: 'issue_credit', label: 'Issue credit', capability: 'cap', expiresAt: '2026-12-21T09:01:30Z', notes: [],
+      inputs: [
+        { name: 'kind', label: 'Kind', type: 'choice', required: true, options: ['goodwill', 'billing_error'] },
+        { name: 'notify_customer', label: 'Email the customer', type: 'boolean', required: false },
+      ],
+    }] }] };
+    const onAct = vi.fn().mockResolvedValue({ outcome: 'executed', result: {} });
+    render(<WidgetView payload={credit} onAct={onAct} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Issue credit' }));
+    expect(screen.getByRole('option', { name: 'billing error' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'billing_error' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Email the customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm issue credit' }));
+    await screen.findByText('Done');
+    expect(onAct.mock.calls[0]?.[1]).toEqual({ kind: 'billing_error', notify_customer: true });
+  });
 });

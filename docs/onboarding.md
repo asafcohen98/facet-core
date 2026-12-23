@@ -62,6 +62,11 @@ The command lists what only you can decide, usually a dozen lines:
 - limits and approval amounts on money fields;
 - which actions agents may take without an approval.
 
+An action's inputs follow your API's request body: numbers and text become fields, a string your API
+limits to a short list (`enum`) becomes a picker, and a boolean becomes a switch. The Action Gate
+accepts only the listed values and true or false, whatever the agent or the page sends, and the
+contract check fails if the manifest offers a value your API does not take.
+
 It also lists what it left out, such as an action whose body is not a simple form, so you can add it by
 hand.
 
@@ -75,7 +80,7 @@ pnpm manifest:generate stripe.json --only /v1/invoices --out config/manifest.yam
 
 `scripts/eval-manifest-generator.ts` runs the generator on public OpenAPI files (from APIs.guru's
 `openapi-directory` package) and checks every draft against its own file. On 18 of them each draft
-loads and passes the contract check:
+loads and passes the contract check. Across them the drafts hold 29 pickers and 51 switches:
 
 | API | Operations | Screens | Actions |
 | --- | ---: | ---: | ---: |
@@ -85,7 +90,7 @@ loads and passes the contract check:
 | GitLab | 358 | 40 | 10 |
 | Zoom | 373 | 113 | 15 |
 | Box | 258 | 51 | 23 |
-| SendGrid | 334 | 68 | 20 |
+| SendGrid | 334 | 68 | 21 |
 | DocuSign | 402 | 84 | 2 |
 | Asana | 167 | 27 | 6 |
 | DigitalOcean | 290 | 51 | 7 |

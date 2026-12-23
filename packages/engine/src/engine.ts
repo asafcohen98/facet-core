@@ -352,6 +352,7 @@ export function createEngine(d: EngineDeps): Engine {
             ...(s.min === undefined ? {} : { min: s.min }),
             ...(typeof max === 'number' ? { max } : {}),
             ...(s.maxLength === undefined ? {} : { maxLength: s.maxLength }),
+            ...(s.options === undefined ? {} : { options: [...s.options] }),
           };
         });
         const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId, ...(principal.agent === undefined ? {} : { agent: principal.agent }) }, now());
@@ -374,9 +375,9 @@ export function createEngine(d: EngineDeps): Engine {
 
   const blocked = (rule: string, reason: string, status = 403): ActResult => ({ outcome: 'blocked', rule, reason, status });
 
-  function validateInput(a: ActionSpec, raw: unknown): { ok: true; input: Record<string, string | number> } | { ok: false; rule: string; reason: string } {
+  function validateInput(a: ActionSpec, raw: unknown): { ok: true; input: Record<string, string | number | boolean> } | { ok: false; rule: string; reason: string } {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, rule: 'input:invalid', reason: 'The input must be an object.' };
-    const input: Record<string, string | number> = {};
+    const input: Record<string, string | number | boolean> = {};
     for (const k of Object.keys(raw)) if (!Object.hasOwn(a.input, k)) return { ok: false, rule: 'input:unknown-field', reason: `"${k.slice(0, 40)}" is not an input of this action.` };
     for (const [k, s] of Object.entries(a.input)) {
       const v = (raw as Record<string, unknown>)[k];
@@ -388,6 +389,12 @@ export function createEngine(d: EngineDeps): Engine {
         if (typeof v !== 'number' || !Number.isFinite(v)) return { ok: false, rule: 'input:invalid', reason: `${s.label} must be a number.` };
         if (s.min !== undefined && v < s.min) return { ok: false, rule: 'input:min', reason: `${s.label} must be at least ${String(s.min)}.` };
         if (typeof s.max === 'number' && v > s.max) return { ok: false, rule: 'input:max', reason: `${s.label} must be at most ${String(s.max)}.` };
+        input[k] = v;
+      } else if (s.type === 'boolean') {
+        if (typeof v !== 'boolean') return { ok: false, rule: 'input:invalid', reason: `${s.label} must be yes or no.` };
+        input[k] = v;
+      } else if (s.type === 'choice') {
+        if (typeof v !== 'string' || !(s.options ?? []).includes(v)) return { ok: false, rule: 'input:not-an-option', reason: `${s.label} must be one of the listed options.` };
         input[k] = v;
       } else {
         if (typeof v !== 'string') return { ok: false, rule: 'input:invalid', reason: `${s.label} must be text.` };

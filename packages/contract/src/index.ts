@@ -23,11 +23,13 @@ export type UiField = z.infer<typeof UiField>;
 export const UiInput = z.strictObject({
   name: z.string().min(1).max(60),
   label: z.string().min(1).max(120),
-  type: z.enum(['number', 'string']),
+  type: z.enum(['number', 'string', 'choice', 'boolean']),
   required: z.boolean(),
   min: z.number().optional(),
   max: z.number().optional(),
   maxLength: z.number().int().optional(),
+  /** For a `choice`: the only values the Action Gate accepts. */
+  options: z.array(z.string().min(1).max(120)).max(50).optional(),
 });
 export type UiInput = z.infer<typeof UiInput>;
 

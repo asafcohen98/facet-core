@@ -217,17 +217,19 @@ test('the credits widget has its own action: Support issues a small credit, a bi
   await signIn(page, 'sam@northwind');
   await page.getByRole('button', { name: 'Account credits' }).click();
   await expect(page.getByRole('cell', { name: '$300.00' })).toBeVisible();
-  const issue = async (amount: string, reason: string) => {
+  const issue = async (amount: string, reason: string, kind: string, notify = false) => {
     await page.getByRole('button', { name: 'Issue credit' }).click();
     await page.getByLabel('Amount (USD)').fill(amount);
     await page.getByLabel('Reason').fill(reason);
+    await page.getByLabel('Kind').selectOption(kind);
+    if (notify) await page.getByRole('switch', { name: 'Email the customer' }).click();
     await page.getByRole('button', { name: 'Confirm issue credit' }).click();
   };
-  await issue('40', 'Downtime on Dec 19');
+  await issue('40', 'Downtime on Dec 19', 'outage', true);
   await expect(page.getByRole('dialog').getByText('Done')).toBeVisible();
   await closeDialog(page);
   await expect(page.getByRole('cell', { name: '$340.00' })).toBeVisible();
-  await issue('250', 'Charged twice in November');
+  await issue('250', 'Charged twice in November', 'billing_error');
   await expect(page.getByText('Sent for approval')).toBeVisible();
   await expect(page.getByRole('dialog')).toContainText("Credits over $100 need a finance manager's approval.");
   await closeDialog(page);

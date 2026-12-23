@@ -49,7 +49,7 @@ export const BILLING_REST_OPS = {
   getInvoice: { method: 'GET', path: '/invoices/{id}' },
   getCredits: { method: 'GET', path: '/customers/{customer}/credits' },
   getCreditAccount: { method: 'GET', path: '/credit-accounts/{id}' },
-  issueCredit: { method: 'POST', path: '/credit-accounts/{id}/grants', body: ['amount', 'reason'] },
+  issueCredit: { method: 'POST', path: '/credit-accounts/{id}/grants', body: ['amount', 'reason', 'kind', 'notify_customer'] },
   checkRefundVelocity: { method: 'GET', path: '/invoices/{id}/refund-check', query: ['amount'] },
   createRefund: { method: 'POST', path: '/invoices/{id}/refunds', body: ['amount', 'reason'] },
 } as const;

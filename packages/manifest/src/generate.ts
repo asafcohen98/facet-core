@@ -265,19 +265,25 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
           const s = deref(spec, raw) ?? {};
           const t = typesOf(s);
           const num = t.includes('number') || t.includes('integer');
-          if (!PROP.test(name) || !(num || t.includes('string'))) {
+          const bool = !num && !t.includes('string') && t.includes('boolean');
+          if (!PROP.test(name) || !(num || bool || t.includes('string'))) {
             if (required.has(name)) unusable = `requires ${name}, which a button form can't send (${t.join(' or ') || 'unknown type'})`;
             else review.push({ path: `${aat}.input`, message: `${name} is left out: a button form can't send it` });
             continue;
           }
-          const spec2: Json = { type: num ? 'number' : 'string', label: label(name) };
+          // A string the API restricts to a short list becomes a picker, which the Action Gate re-checks.
+          const options = !num && !bool && Array.isArray(s.enum) && s.enum.length > 0 && s.enum.length <= 50 && s.enum.every((v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 120)
+            ? [...new Set(s.enum as string[])]
+            : undefined;
+          const spec2: Json = { type: num ? 'number' : bool ? 'boolean' : options !== undefined ? 'choice' : 'string', label: label(name) };
+          if (options !== undefined) spec2.options = options;
           if (!required.has(name)) spec2.required = false;
           const min = typeof s.minimum === 'number' ? s.minimum : typeof s.exclusiveMinimum === 'number' ? s.exclusiveMinimum : undefined;
           if (num && min !== undefined) spec2.min = min;
           if (num && typeof s.maximum === 'number') spec2.max = s.maximum;
-          if (!num && typeof s.maxLength === 'number' && s.maxLength >= 1) spec2.maxLength = Math.min(s.maxLength, 10_000);
+          if (!num && !bool && options === undefined && typeof s.maxLength === 'number' && s.maxLength >= 1) spec2.maxLength = Math.min(s.maxLength, 10_000);
           if (num && MONEY.test(snake(name)) && min === undefined) spec2.min = 0.01;
-          if (s.enum !== undefined) review.push({ path: `${aat}.input.${name}`, message: `${name} takes one of ${s.enum.map(String).join(', ')}; people type it, so add a rule if a wrong value matters` });
+          if (s.enum !== undefined && options === undefined && !bool) review.push({ path: `${aat}.input.${name}`, message: `${name} takes one of ${s.enum.map(String).join(', ')}; people type it, so add a rule if a wrong value matters` });
           input[name] = spec2;
         }
         if (unusable !== undefined) { skipped.push({ path: w.id, message: unusable }); continue; }

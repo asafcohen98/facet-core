@@ -8,8 +8,8 @@ import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
-import { Input } from './components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/misc';
+import { Input, NativeSelect } from './components/ui/input';
+import { Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/misc';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -121,6 +121,7 @@ function ActionDialog({ action, subject, onClose, onAct, onChanged }: { action: 
     const input: Record<string, unknown> = {};
     for (const i of action.inputs) {
       const raw = values[i.name];
+      if (i.type === 'boolean') { input[i.name] = raw === 'true'; continue; }
       if (raw === undefined || raw === '') continue;
       input[i.name] = i.type === 'number' ? Number(raw) : raw;
     }
@@ -140,7 +141,20 @@ function ActionDialog({ action, subject, onClose, onAct, onChanged }: { action: 
           <DialogDescription>Cordon re-checks your role, the feature flags and the rules on the server when you confirm.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
-          {action.inputs.map((i) => (
+          {action.inputs.map((i) => i.type === 'boolean' ? (
+            <label key={i.name} className="flex items-center justify-between gap-3 text-sm">
+              <span className="font-medium">{i.label}</span>
+              <Switch checked={values[i.name] === 'true'} onCheckedChange={(c) => setValues((v) => ({ ...v, [i.name]: String(c) }))} aria-label={i.label} />
+            </label>
+          ) : i.type === 'choice' ? (
+            <label key={i.name} className="grid gap-1 text-sm">
+              <span className="font-medium">{i.label}</span>
+              <NativeSelect value={values[i.name] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))} aria-label={i.label}>
+                <option value="">{i.required ? 'Choose…' : 'None'}</option>
+                {(i.options ?? []).map((o) => <option key={o} value={o}>{o.replace(/_/g, ' ')}</option>)}
+              </NativeSelect>
+            </label>
+          ) : (
             <label key={i.name} className="grid gap-1 text-sm">
               <span className="font-medium">{i.label}{i.max === undefined ? '' : ` (up to ${i.type === 'number' ? usd.format(i.max) : String(i.max)})`}</span>
               <Input

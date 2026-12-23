@@ -21,6 +21,10 @@ describe('manifest generator', () => {
     expect(m.widgets.credits).toMatchObject({ kind: 'detail', source: { op: 'getCredits', params: ['customer'] }, lookup: { op: 'getCreditAccount' } });
     expect(m.widgets.invoices?.actions.create_refund?.rules).toEqual([{ id: 'check-refund-velocity', delegate: { op: 'checkRefundVelocity' }, approvers: ['admin'] }]);
     expect(m.widgets.credits?.actions.issue_credit?.input.amount).toMatchObject({ type: 'number', max: 1000 });
+    // A string with a short enum becomes a picker, a boolean a switch: no "people type it" review note.
+    expect(m.widgets.credits?.actions.issue_credit?.input.kind).toEqual({ type: 'choice', label: 'Kind', required: false, options: ['goodwill', 'outage', 'billing_error'] });
+    expect(m.widgets.credits?.actions.issue_credit?.input.notify_customer).toEqual({ type: 'boolean', label: 'Notify customer', required: false });
+    expect(billing.review.map((r) => r.message).join(' ')).not.toMatch(/kind takes one of/);
   });
 
   it('starts safe: sensitive fields restricted, little reaches the model, every action gated and approved for agents', () => {

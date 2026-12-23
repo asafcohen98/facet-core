@@ -11,7 +11,7 @@ export interface Finding {
   readonly message: string;
 }
 
-type Schema = { allOf?: Schema[]; $ref?: string; type?: string | string[]; items?: Schema; properties?: Record<string, Schema>; required?: string[] };
+type Schema = { allOf?: Schema[]; $ref?: string; type?: string | string[]; enum?: unknown[]; items?: Schema; properties?: Record<string, Schema>; required?: string[] };
 interface Param { name: string; in: string; $ref?: string }
 interface Operation { parameters?: Param[]; requestBody?: undefined | { $ref?: string; content?: Record<string, { schema?: Schema }> }; responses?: Record<string, { $ref?: string; content?: Record<string, { schema?: Schema }> }> }
 interface OpenApi { paths?: Record<string, Record<string, unknown>>; components?: Record<string, Record<string, unknown> | undefined> }
@@ -130,9 +130,16 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
           const p = props[name];
           if (p === undefined) err(`${aat}.input.${name}`, `${a.execute.op} does not accept ${name}`);
           else {
-            const t = typeOf(resolve(doc, p));
-            const ok = spec.type === 'number' ? t.some((x) => x === 'number' || x === 'integer') : t.includes('string');
-            if (t.length > 0 && !ok) err(`${aat}.input.${name}`, `${a.execute.op} expects ${name} as ${t.join(' or ')}, the manifest sends a ${spec.type}`);
+            const ps = resolve(doc, p);
+            const t = typeOf(ps);
+            const ok = spec.type === 'number' ? t.some((x) => x === 'number' || x === 'integer') : spec.type === 'boolean' ? t.includes('boolean') : t.includes('string');
+            if (t.length > 0 && !ok) err(`${aat}.input.${name}`, `${a.execute.op} expects ${name} as ${t.join(' or ')}, the manifest sends a ${spec.type === 'choice' ? 'string' : spec.type}`);
+            // A choice may only offer values the API takes: an option outside the API's enum would fail at the backend.
+            if (spec.type === 'choice' && Array.isArray(ps?.enum)) {
+              const takes = new Set(ps.enum.map(String));
+              const extra = (spec.options ?? []).filter((o) => !takes.has(o));
+              if (extra.length > 0) err(`${aat}.input.${name}`, `${a.execute.op} does not take ${extra.join(', ')} for ${name}`);
+            }
           }
         }
         for (const r of body?.required ?? []) if (!Object.hasOwn(a.input, r)) err(`${aat}.input`, `${a.execute.op} requires ${r}, which the action never sends`);
