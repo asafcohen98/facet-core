@@ -1,0 +1,165 @@
+{
+  "widget": "Watchpost alerts",
+  "bytes": 501797,
+  "router": "BrowserRouter",
+  "rendered": {
+    "text": 153,
+    "errors": []
+  },
+  "calls": [
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts.csv",
+      "usedBy": [],
+      "answer": "unmapped",
+      "status": 404
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    },
+    {
+      "call": "POST /v1/alerts/a1/acknowledge",
+      "operationId": "acknowledgeAlert",
+      "usedBy": [
+        "action alerts.acknowledge_alert"
+      ],
+      "answer": "sample",
+      "status": 204
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    },
+    {
+      "call": "POST /v1/alerts/a2/acknowledge",
+      "operationId": "acknowledgeAlert",
+      "usedBy": [
+        "action alerts.acknowledge_alert"
+      ],
+      "answer": "sample",
+      "status": 204
+    },
+    {
+      "call": "GET /v1/teams/northwind/alerts",
+      "operationId": "listTeamAlerts",
+      "usedBy": [
+        "widget alerts (list)"
+      ],
+      "answer": "sample",
+      "status": 200
+    }
+  ],
+  "buttons": [
+    {
+      "label": "Export CSV",
+      "calls": [
+        "GET /v1/teams/northwind/alerts.csv"
+      ],
+      "errors": [],
+      "blocked": []
+    },
+    {
+      "label": "Acknowledge Disk almost full",
+      "calls": [
+        "POST /v1/alerts/a1/acknowledge",
+        "GET /v1/teams/northwind/alerts"
+      ],
+      "errors": [],
+      "blocked": []
+    },
+    {
+      "label": "Acknowledge Slow checkout",
+      "calls": [
+        "POST /v1/alerts/a2/acknowledge",
+        "GET /v1/teams/northwind/alerts"
+      ],
+      "errors": [],
+      "blocked": []
+    }
+  ],
+  "blocked": [
+    "https://telemetry.watchpost.example/v1/events"
+  ],
+  "escaped": [],
+  "hostUse": [],
+  "findings": [
+    {
+      "level": "ok",
+      "area": "render",
+      "message": "It renders inside the app's own providers (BrowserRouter swapped for a memory router)."
+    },
+    {
+      "level": "ok",
+      "area": "data",
+      "message": "Cordon answers GET /v1/teams/northwind/alerts (widget alerts (list)); POST /v1/alerts/a1/acknowledge (action alerts.acknowledge_alert); POST /v1/alerts/a2/acknowledge (action alerts.acknowledge_alert)."
+    },
+    {
+      "level": "fail",
+      "area": "button",
+      "message": "\"Export CSV\" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer."
+    },
+    {
+      "level": "ok",
+      "area": "button",
+      "message": "\"Acknowledge Disk almost full\" works: POST /v1/alerts/a1/acknowledge, GET /v1/teams/northwind/alerts."
+    },
+    {
+      "level": "ok",
+      "area": "button",
+      "message": "\"Acknowledge Slow checkout\" works: POST /v1/alerts/a2/acknowledge, GET /v1/teams/northwind/alerts."
+    },
+    {
+      "level": "warn",
+      "area": "network",
+      "message": "It tried to reach https://telemetry.watchpost.example/v1/events, which Cordon refused in the page. Whatever depends on it (analytics, live updates, a third-party API) does not run inside an agent."
+    },
+    {
+      "level": "warn",
+      "area": "fit",
+      "message": "Phone: div.wp-table-wrap scrolls sideways inside the frame, hiding 40 px. In a narrow frame, show fewer columns (useCordonLayout().compact)."
+    },
+    {
+      "level": "warn",
+      "area": "fit",
+      "message": "Phone: 1 control(s) are smaller than 32 px to tap, such as input (16x16)."
+    }
+  ],
+  "passed": false
+}
