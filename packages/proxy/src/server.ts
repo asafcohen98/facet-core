@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { AdminReads, Engine, AuditEntry, GovernanceResult, LatencyBook, ManifestGovernance } from '@facet/engine';
+import type { AdminReads, Engine, AuditEntry, GovernanceResult, LatencyBook, ManifestGovernance, WidgetCheckReport, WidgetChecks } from '@facet/engine';
 import type { Demo } from './demo';
 
 export interface ProxyOptions {
@@ -18,6 +18,8 @@ export interface ProxyOptions {
   readonly adminReads?: AdminReads;
   /** Where render times go, for the admin console's overview (Cordon's own time, backend excluded). */
   readonly latency?: LatencyBook;
+  /** What the extract command's check found for each lifted widget: sent by whoever ships it, read in the console. */
+  readonly widgetChecks?: WidgetChecks;
   readonly allowedOrigins?: readonly string[];
   /** true: log to stdout. A stream: log there (tests). */
   readonly logger?: boolean | { readonly stream: { write(line: string): void } };
@@ -284,6 +286,57 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
       if (token === undefined) return unauthorized(reply);
       const r = await admin.snapshot(token, { seq: req.params.seq, ...(req.query.tenant === undefined ? {} : { tenant: req.query.tenant }) });
       return r.ok ? r.value : fail(reply, r);
+    });
+  }
+
+  // ---------- widget checks: the extract command's report per lifted widget ----------
+  if (o.widgetChecks !== undefined) {
+    const wc = o.widgetChecks;
+    const str = (max: number) => ({ type: 'string', maxLength: max });
+    const strs = (max: number, items = 200) => ({ type: 'array', maxItems: items, items: str(max) });
+    const REPORT = {
+      type: 'object', additionalProperties: false, required: ['widget', 'bytes', 'router', 'rendered', 'calls', 'buttons', 'blocked', 'escaped', 'hostUse', 'findings', 'passed'],
+      properties: {
+        widget: { type: 'string', minLength: 1, maxLength: 120 },
+        bytes: { type: 'integer', minimum: 0 },
+        router: str(60),
+        rendered: { type: 'object', additionalProperties: false, required: ['text', 'errors'], properties: { text: { type: 'integer', minimum: 0 }, errors: strs(1000, 50) } },
+        calls: {
+          type: 'array', maxItems: 200,
+          items: {
+            type: 'object', additionalProperties: false, required: ['call', 'usedBy', 'answer', 'status'],
+            properties: { call: str(500), operationId: str(200), usedBy: strs(200, 50), answer: { type: 'string', enum: ['sample', 'no-sample', 'unmapped'] }, status: { type: 'integer' } },
+          },
+        },
+        buttons: {
+          type: 'array', maxItems: 50,
+          items: { type: 'object', additionalProperties: false, required: ['label', 'calls', 'errors', 'blocked'], properties: { label: str(200), calls: strs(500, 50), errors: strs(1000, 50), blocked: strs(1000, 50) } },
+        },
+        blocked: strs(1000), escaped: strs(1000), hostUse: strs(500),
+        findings: {
+          type: 'array', maxItems: 300,
+          items: {
+            type: 'object', additionalProperties: false, required: ['level', 'area', 'message'],
+            properties: { level: { type: 'string', enum: ['fail', 'warn', 'ok'] }, area: { type: 'string', enum: ['render', 'data', 'button', 'network', 'host', 'fit'] }, message: str(1000) },
+          },
+        },
+        passed: { type: 'boolean' },
+      },
+    };
+    app.post<{ Body: { report: WidgetCheckReport; source?: string } }>('/v1/admin/widget-checks', {
+      bodyLimit: 512 * 1024,
+      schema: { body: { type: 'object', additionalProperties: false, required: ['report'], properties: { report: REPORT, source: str(120) } } },
+    }, async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await wc.record(token, req.body.report, req.body.source ?? '');
+      return r.ok ? reply.code(201).send({ hash: r.value.hash, at: r.value.at, passed: r.value.report.passed }) : reply.code(r.status).send({ error: r.reason });
+    });
+    app.get('/v1/admin/widget-checks', async (req, reply) => {
+      const token = bearer(req);
+      if (token === undefined) return unauthorized(reply);
+      const r = await wc.list(token);
+      return r.ok ? r.value : reply.code(r.status).send({ error: r.reason });
     });
   }
 

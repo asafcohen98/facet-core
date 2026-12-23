@@ -11,3 +11,4 @@ export * from './retention';
 export * from './admin';
 export * from './limits';
 export * from './tenant-rules';
+export * from './widget-checks';

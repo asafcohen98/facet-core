@@ -77,4 +77,27 @@ test('a support agent has no admin access, and a platform admin sees every custo
   await page.getByTestId('pov-nav-rules').click();
   await expect(page.getByTestId('admin-manifest-text')).toHaveValue(/widgets:/);
   await expect(page.getByTestId('admin-propose')).toBeVisible();
+
+  // A check of a lifted widget, sent the way `widget:extract --check --publish` sends it, on the Widgets page.
+  const report = {
+    widget: 'Watchpost alerts', bytes: 210_000, router: 'react-router', rendered: { text: 400, errors: [] },
+    calls: [
+      { call: 'GET /v1/teams/northwind/alerts', operationId: 'listTeamAlerts', usedBy: ['widget alerts (list)'], answer: 'sample', status: 200 },
+      { call: 'GET /v1/teams/northwind/alerts.csv', usedBy: [], answer: 'unmapped', status: 404 },
+    ],
+    buttons: [{ label: 'Export CSV', calls: ['GET /v1/teams/northwind/alerts.csv'], errors: [], blocked: [] }],
+    blocked: [], escaped: [], hostUse: [],
+    findings: [
+      { level: 'fail', area: 'button', message: '"Export CSV" will not work inside an agent.' },
+      { level: 'ok', area: 'render', message: 'It renders inside the app\'s own providers.' },
+    ],
+    passed: false,
+  };
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
+  const sent = await fetch(`${PROXY}/v1/admin/widget-checks`, { method: 'POST', headers: { authorization: `Bearer ${ada}`, 'content-type': 'application/json' }, body: JSON.stringify({ report, source: 'e2e' }) });
+  expect(sent.status).toBe(201);
+  await page.getByTestId('pov-nav-widgets').click();
+  await expect(page.getByTestId('widgets-verdict')).toHaveText(/1 problem/i);
+  await expect(page.getByTestId('widgets-findings-fail')).toContainText('Export CSV');
+  await expect(page.getByTestId('widgets-calls')).toContainText('not mapped');
 });

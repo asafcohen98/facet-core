@@ -9,12 +9,12 @@ import { buildProxy, createDemoStack } from './index';
 
 const manifestText = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8');
 const mem = createMockFlags(DEMO_FLAGS);
-const { engine, demo, governance, adminReads, latency } = await createDemoStack({
+const { engine, demo, governance, adminReads, latency, widgetChecks } = await createDemoStack({
   manifestText,
   backend: createMockBilling(),
   flags: { adapter: mem, write: async (s) => { for (const [t, f] of Object.entries(s)) for (const [k, v] of Object.entries(f)) mem.set(t, k, v); } },
 });
-const app = await buildProxy({ engine, demo, governance, adminReads, latency });
+const app = await buildProxy({ engine, demo, governance, adminReads, latency, widgetChecks });
 
 const token = async (userId: string) => ((await app.inject({ method: 'POST', url: '/demo/token', payload: { userId } })).json() as { token: string }).token;
 const render = async (userId: string) => {
@@ -173,6 +173,34 @@ describe('change feed', () => {
   it('needs the person\'s token', async () => {
     expect((await app.inject({ method: 'GET', url: '/v1/changes' })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/v1/changes/stream' })).statusCode).toBe(401);
+  });
+});
+
+describe('widget checks', () => {
+  const report = {
+    widget: 'Watchpost alerts', bytes: 210_000, router: 'react-router', rendered: { text: 400, errors: [] },
+    calls: [{ call: 'GET /v1/teams/northwind/alerts.csv', usedBy: [], answer: 'unmapped', status: 404 }],
+    buttons: [{ label: 'Export CSV', calls: ['GET /v1/teams/northwind/alerts.csv'], errors: [], blocked: [] }],
+    blocked: [], escaped: [], hostUse: [],
+    findings: [{ level: 'fail', area: 'button', message: '"Export CSV" will not work inside an agent.' }],
+    passed: true, extra: 'dropped',
+  };
+  const send = async (userId: string, payload: unknown) =>
+    app.inject({ method: 'POST', url: '/v1/admin/widget-checks', headers: { authorization: `Bearer ${await token(userId)}` }, payload: payload as Record<string, unknown> });
+  const list = async (userId: string) => app.inject({ method: 'GET', url: '/v1/admin/widget-checks', headers: { authorization: `Bearer ${await token(userId)}` } });
+
+  it('takes a check from someone who ships widgets and shows it to the vendor\'s staff, with the verdict from its findings', async () => {
+    expect((await app.inject({ method: 'POST', url: '/v1/admin/widget-checks', payload: { report } })).statusCode).toBe(401);
+    expect((await send('fiona@northwind', { report })).statusCode).toBe(403);
+    expect((await send('ada@acme', { report: { ...report, findings: undefined } })).statusCode).toBe(400);
+    const r = await send('ada@acme', { report, source: 'CI main@f07abf1' });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ passed: false });
+    expect((await list('fiona@northwind')).statusCode).toBe(403);
+    const l = (await list('lin@acme')).json() as { widgets: { widget: string; latest: { by: string; source: string; report: Record<string, unknown> } }[] };
+    const w = l.widgets.find((x) => x.widget === 'Watchpost alerts');
+    expect(w?.latest).toMatchObject({ by: 'ada@acme', source: 'CI main@f07abf1', report: { passed: false } });
+    expect(w?.latest.report).not.toHaveProperty('extra');
   });
 });
 

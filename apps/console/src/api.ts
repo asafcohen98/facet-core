@@ -104,6 +104,26 @@ const got = async <T>(res: Response): Promise<Got<T>> => {
 const getAs = (path: string, token: string) => fetch(new URL(path, PROXY), { headers: { authorization: `Bearer ${token}`, 'x-facet-surface': 'admin' } });
 
 /** The admin console's reads, with the admin's own token from the company's IdP (or a demo token). */
+/** What the extract command's check found for one lifted widget (its report.json), as Cordon keeps it. */
+export interface WidgetCheckReport {
+  widget: string;
+  bytes: number;
+  router: string;
+  rendered: { text: number; errors: string[] };
+  calls: { call: string; operationId?: string; usedBy: string[]; answer: 'sample' | 'no-sample' | 'unmapped'; status: number }[];
+  buttons: { label: string; calls: string[]; errors: string[]; blocked: string[] }[];
+  blocked: string[];
+  escaped: string[];
+  hostUse: string[];
+  findings: { level: 'fail' | 'warn' | 'ok'; area: 'render' | 'data' | 'button' | 'network' | 'host' | 'fit'; message: string }[];
+  passed: boolean;
+}
+export interface WidgetCheckSummary {
+  widget: string;
+  latest: { hash: string; at: string; by: string; source: string; report: WidgetCheckReport };
+  history: { hash: string; at: string; by: string; source: string; passed: boolean; counts: Record<'fail' | 'warn' | 'ok', number> }[];
+}
+
 export const adminApi = {
   me: async (token: string) => got<AdminMe>(await getAs('/v1/admin/me', token)),
   audit: async (token: string, tenant: string, before?: number) =>
@@ -112,6 +132,7 @@ export const adminApi = {
   overview: async (token: string, tenant: string) => got<PilotOverview>(await getAs(`/v1/admin/overview?tenant=${encodeURIComponent(tenant)}`, token)),
   health: async (token: string) => got<Health>(await getAs('/v1/admin/health', token)),
   policy: async (token: string) => got<PolicyView>(await getAs('/v1/admin/policy', token)),
+  widgetChecks: async (token: string) => got<{ widgets: WidgetCheckSummary[] }>(await getAs('/v1/admin/widget-checks', token)),
   /** The tenant's whole log as a file (NDJSON with the signed chain head last, or CSV), and the head it was checked against. */
   exportAudit: async (token: string, tenant: string, format: 'ndjson' | 'csv') => {
     const res = await getAs(`/v1/admin/audit/export?tenant=${encodeURIComponent(tenant)}&format=${format}`, token);

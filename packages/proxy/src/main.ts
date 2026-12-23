@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
 import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
-import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, loadSigningKeys, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
+import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, createWidgetChecks, loadSigningKeys, type WidgetCheckReport, type WidgetChecks, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
@@ -55,6 +55,23 @@ const companyFlagd = () => {
   const flagFile = process.env.FACET_FLAGD_FILE ?? process.env.CORDON_FLAGD_FILE;
   return new FlagdProvider(flagFile === undefined ? { resolverType: 'in-process' } : { resolverType: 'in-process', offlineFlagSourcePath: flagFile });
 };
+
+// CORDON_WIDGET_CHECK_FILES: check reports the deployment ships (report.json files CI keeps in the
+// repository), recorded at start-up for the console's Widgets page when they are new.
+async function importWidgetChecks(checks: WidgetChecks): Promise<void> {
+  for (const file of (process.env.CORDON_WIDGET_CHECK_FILES ?? '').split(',').map((f) => f.trim()).filter(Boolean)) {
+    const path = resolve(root, file);
+    if (!path.startsWith(`${root}/`) || !existsSync(path)) {
+      process.stderr.write(`widget check file not found in the deployment: ${file}\n`);
+      continue;
+    }
+    try {
+      await checks.importFile(JSON.parse(readFileSync(path, 'utf8')) as WidgetCheckReport, file);
+    } catch (e) {
+      process.stderr.write(`widget check file ${file} was not recorded: ${String(e).slice(0, 200)}\n`);
+    }
+  }
+}
 
 async function build() {
   const kinds = providerKindsFromEnv(process.env);
@@ -133,7 +150,9 @@ async function build() {
         store: { kind: pool === undefined ? 'In memory' : 'Postgres', store }, engine, capabilities: caps === 'store' ? 'store' : 'redis',
       }),
     });
-    return buildProxy({ engine, governance, adminReads, latency, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    const widgetChecks = createWidgetChecks({ auth, store });
+    await importWidgetChecks(widgetChecks);
+    return buildProxy({ engine, governance, adminReads, latency, widgetChecks, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -145,8 +164,9 @@ async function build() {
   });
   const openapiPath = env('FACET_OPENAPI', join(root, 'apps/billing-api/openapi.yaml'));
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
-  const { engine, demo, governance, adminReads, latency } = await createDemoStack({ manifestText, backendUrl: billingUrl, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
-  return buildProxy({ engine, governance, adminReads, latency, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
+  const { engine, demo, governance, adminReads, latency, widgetChecks } = await createDemoStack({ manifestText, backendUrl: billingUrl, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
+  await importWidgetChecks(widgetChecks);
+  return buildProxy({ engine, governance, adminReads, latency, widgetChecks, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
 }
 
 const app = await build();

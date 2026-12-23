@@ -212,6 +212,25 @@ On Watchpost it reports that the list and Acknowledge work, that the start-up an
 an agent, and that Export CSV will not work, because `alerts.csv` is not in Watchpost's API description
 (the manifest was drafted from it with `pnpm manifest:generate`). CI runs it and expects exactly that.
 
+### See every widget's check in the console
+
+Add `--publish` with your Cordon's address, and the command also sends the report to Cordon, where the
+console's Widgets page lists each lifted widget: what will not work in an agent, what needs a look, what
+works, each API call and whether Cordon answers it, each button, and the earlier checks. The token goes in
+`CORDON_ADMIN_TOKEN` (not on the command line), for someone who may propose rule changes
+(`cordon:manifest.propose`): a person's own sign-in, or a service account in CI. `--source` says where it
+ran, such as `"CI main@abc1234"`.
+
+```bash
+CORDON_ADMIN_TOKEN=… pnpm widget:extract … --check … --publish https://cordon.example.com --source "CI main@abc1234"
+```
+
+Cordon works the verdict out from the findings again, keeps each report beside the deployment-wide audit
+chain and writes the check to that chain, so the history cannot be rewritten quietly. The vendor's staff
+read it; a customer's admins do not. A deployment can also ship reports in its repository:
+`CORDON_WIDGET_CHECK_FILES` (comma-separated paths) records each at start-up when it is new, which is how
+the hosted demo shows Watchpost's check from CI.
+
 ### How Cordon answers the widget's calls
 
 Cordon's MCP server answers `facet_http` when it knows your API description

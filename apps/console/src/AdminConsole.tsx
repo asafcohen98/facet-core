@@ -7,12 +7,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, LayoutDashboard, LogOut, Plug, Printer,
-  RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle,
+  RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle, AppWindow,
 } from 'lucide-react';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark,
   Tabs, TabsList, TabsTrigger, cn,
 } from '@facet/ui';
+import { WidgetsPage } from './WidgetsPage';
 import { adminApi, api, type AdminMe, type Governance, type Health, type PilotOverview, type PolicyView } from './api';
 
 const MANIFEST_LOG = '_cordon';
@@ -22,12 +23,13 @@ const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso)
 /** The p95 Cordon may add to a screen for the pilot to pass. */
 const LATENCY_TARGET_MS = 50;
 
-type PageId = 'setup' | 'overview' | 'access' | 'rules' | 'integrations' | 'report';
+type PageId = 'setup' | 'overview' | 'access' | 'rules' | 'widgets' | 'integrations' | 'report';
 const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readUsage },
   { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readUsage },
   { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
   { id: 'rules', label: 'Rules', icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
+  { id: 'widgets', label: 'Widgets', icon: AppWindow, allowed: (me) => me.can.propose || me.can.approve },
   { id: 'integrations', label: 'Integrations', icon: Plug, allowed: () => true },
   { id: 'report', label: 'Pilot report', icon: FileText, allowed: (me) => me.can.readUsage },
 ];
@@ -85,6 +87,7 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
           <ManifestAdmin me={me} token={token} />
         </>
       )}
+      {page === 'widgets' && <WidgetsPage token={token} />}
       {page === 'integrations' && <IntegrationsPage token={token} />}
       {page === 'report' && <ReportPage tenant={tenant} token={token} />}
     </div>
