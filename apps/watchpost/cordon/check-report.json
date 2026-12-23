@@ -1,6 +1,6 @@
 {
   "widget": "Watchpost alerts",
-  "bytes": 501797,
+  "bytes": 503114,
   "router": "BrowserRouter",
   "rendered": {
     "text": 153,
@@ -149,16 +149,6 @@
       "level": "warn",
       "area": "network",
       "message": "It tried to reach https://telemetry.watchpost.example/v1/events, which Cordon refused in the page. Whatever depends on it (analytics, live updates, a third-party API) does not run inside an agent."
-    },
-    {
-      "level": "warn",
-      "area": "fit",
-      "message": "Phone: div.wp-table-wrap scrolls sideways inside the frame, hiding 40 px. In a narrow frame, show fewer columns (useCordonLayout().compact)."
-    },
-    {
-      "level": "warn",
-      "area": "fit",
-      "message": "Phone: 1 control(s) are smaller than 32 px to tap, such as input (16x16)."
     }
   ],
   "passed": false
