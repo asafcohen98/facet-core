@@ -7,7 +7,8 @@
 #   mcp     Cordon's MCP server: the screens and actions, as tools and MCP Apps
 #   watchpost  Watchpost (fictional) live in an assistant: its own alerts table lifted by the extractor,
 #              its API answered through Cordon's gates; a connector with no sign-in (demo people only)
-# Vercel sends requests to $PORT (set PORT=8080 on both projects).
+# Vercel sends requests to $PORT (set PORT=8080 on both projects). The control plane's setup is in
+# deploy/vercel/cordon.yaml; each project's environment settings still win over it.
 FROM node:22-bookworm-slim AS build
 ENV CI=1 PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
@@ -23,7 +24,8 @@ RUN pnpm install --frozen-lockfile --filter "@facet/proxy..." --filter "@facet-a
 
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production FACET_HOST=0.0.0.0 ACME_HOST=0.0.0.0 CORDON_BROKER_HOST=0.0.0.0 MCP_HOST=0.0.0.0 CORDON_CONSOLE_DIR=/app/apps/console/dist \
-    FACET_MANIFEST=/app/config/manifest.billing.yaml FACET_OPENAPI=/app/apps/billing-api/openapi.yaml CORDON_BACKEND_OPENAPI=/app/apps/billing-api/openapi.yaml
+    FACET_MANIFEST=/app/config/manifest.billing.yaml FACET_OPENAPI=/app/apps/billing-api/openapi.yaml CORDON_BACKEND_OPENAPI=/app/apps/billing-api/openapi.yaml \
+    CORDON_STACK=/app/deploy/vercel/cordon.yaml
 WORKDIR /app
 COPY --from=build --chown=root:root /app /app
 USER node

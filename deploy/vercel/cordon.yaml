@@ -1,0 +1,25 @@
+# The hosted demo's setup: Acme Billing (fictional) runs Cordon on its own Vercel projects. The control
+# plane reads this file (CORDON_STACK in Dockerfile.vercel); each project's environment settings still win,
+# and every secret here is a reference to one of them.
+version: 1
+product: Acme Billing
+publicUrl: https://cordon-control-plane.vercel.app
+frontend:
+  - { name: Acme Billing, framework: react, app: apps/acme, main: src/main.tsx }
+  - { name: Watchpost, framework: react, app: apps/watchpost }
+  - { name: Watchpost (Vue), framework: vue, app: apps/watchpost-vue }
+  - { name: Watchpost (Svelte), framework: svelte, app: apps/watchpost-svelte }
+  - { name: Watchpost (Angular), framework: angular, app: apps/watchpost-angular }
+api:
+  url: https://acme-billing-desk.vercel.app
+  openapi: /app/apps/billing-api/openapi.yaml
+  auth: { kind: cordon-jwt, audience: acme-billing-api }
+manifest: /app/config/manifest.billing.yaml
+signIn: { kind: oidc, issuer: https://acme-billing-desk.vercel.app/idp, jwksUrl: https://acme-billing-desk.vercel.app/idp/jwks, audience: cordon, userClaim: email }
+policy: { kind: webhook, url: https://acme-billing-desk.vercel.app/cordon/policy, secret: "${CORDON_POLICY_WEBHOOK_SECRET}" }
+flags: { kind: http, url: https://acme-billing-desk.vercel.app/cordon/flags, token: "${CORDON_FLAGS_HTTP_TOKEN}" }
+store: { kind: postgres, url: "${DATABASE_URL}" }
+agents:
+  mcpUrl: https://cordon-mcp.vercel.app/mcp
+  hosts: [claude, chatgpt]
+tenants: [northwind, globex]
