@@ -49,6 +49,7 @@ describe('vueRouterShim', () => {
     expect(shim).toContain('history.replace("/teams/northwind/alerts");');
     expect(shim).toContain('path: "/teams/:teamId/alerts"');
     expect(shim).toContain('routes: [route]');
+    expect(shim).toContain('export function createWebHistory(base) { return __cordonMemory(base); }');
   });
 });
 

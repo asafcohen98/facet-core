@@ -5,7 +5,8 @@
 //
 // The router is changed where it is made, not here: every `import ... from 'vue-router'` in the app resolves
 // to `vueRouterShim`, whose createRouter keeps the app's options (guards added later still run) but takes a
-// memory history that opens at the widget's page, and one route: the widget. The app's own `router`
+// memory history that opens at the widget's page, and one route: the widget (its createWebHistory and
+// createWebHashHistory give memory histories too). The app's own `router`
 // variable is that router, so `app.use(router)` and `router.isReady()` work unchanged. Nothing is mocked.
 import { dirname, isAbsolute, resolve } from 'node:path';
 import ts from 'typescript';
@@ -94,6 +95,10 @@ export function vueRouterShim(widget: Pick<WidgetSpec, 'route' | 'pattern'>): st
     `export * from 'vue-router';`,
     `import { createRouter as __cordonRealRouter, createMemoryHistory as __cordonMemory, RouterView as __cordonRouterView } from 'vue-router';`,
     `import { h as __cordonH } from 'vue';`,
+    // An agent's frame has no page address of its own (about:srcdoc), and a browser history writing one there
+    // throws before the app starts, so the app's own history is a memory one too.
+    `export function createWebHistory(base) { return __cordonMemory(base); }`,
+    `export function createWebHashHistory(base) { return __cordonMemory(base); }`,
     `export function createRouter(options) {`,
     `  const slot = (globalThis.${SLOT} ??= {});`,
     `  const history = __cordonMemory(options.history?.base);`,
