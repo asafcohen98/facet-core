@@ -1,6 +1,7 @@
-// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--app react|vue|svelte] [--out dir]`.
+// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--app react|vue|svelte|angular] [--out dir]`.
 // It lifts Watchpost's alerts table with the extractor (the React app, or the same product written in Vue with
-// vue-router, Pinia and Vue Query, or in Svelte with svelte-spa-router, stores and Svelte Query), opens it in a stand-in MCP host with the host's CSP (no
+// vue-router, Pinia and Vue Query, in Svelte with svelte-spa-router, stores and Svelte Query, or in Angular with
+// its router, HttpClient and TanStack Query), opens it in a stand-in MCP host with the host's CSP (no
 // network at all), and checks in Chromium that:
 //   1. the widget renders inside Watchpost's own providers, at the team's route, with data from the real
 //      Cordon (proxy, Render and Action Gates, MCP server with facet_http);
@@ -27,6 +28,7 @@ const EDITIONS = {
   react: { dir: 'watchpost', main: 'src/main.tsx', file: 'src/AlertsTable.tsx', exportName: 'AlertsTable', name: 'React', providers: 'React Query, theme and store' },
   vue: { dir: 'watchpost-vue', main: 'src/main.ts', file: 'src/AlertsTable.vue', exportName: 'default', name: 'Vue', providers: 'Vue Query, the theme plugin and Pinia' },
   svelte: { dir: 'watchpost-svelte', main: 'src/main.ts', file: 'src/AlertsTable.svelte', exportName: 'default', name: 'Svelte', providers: 'Svelte Query, the theme context and the store' },
+  angular: { dir: 'watchpost-angular', main: 'src/main.ts', file: 'src/app/alerts-table.ts', exportName: 'AlertsTable', name: 'Angular', providers: 'TanStack Query over HttpClient, the injected theme and the signal store' },
 } as const;
 if (!Object.hasOwn(EDITIONS, values.app)) {
   process.stderr.write(`--app is ${Object.keys(EDITIONS).join(', ')}\n`);

@@ -22,8 +22,10 @@ export interface WidgetEntry {
   readonly code: string;
   /** The id of the element the app mounts into, for the page template. */
   readonly mountId: string;
+  /** Or the element itself, for a framework that bootstraps into a tag (Angular's app-root). */
+  readonly mountTag?: string | undefined;
   /** Which router it found and swapped, or none. */
-  readonly router: 'BrowserRouter' | 'HashRouter' | 'RouterProvider' | 'vue-router' | 'svelte-spa-router' | 'none';
+  readonly router: 'BrowserRouter' | 'HashRouter' | 'RouterProvider' | 'vue-router' | 'svelte-spa-router' | '@angular/router' | 'none';
 }
 
 const ROUTER_TAGS = new Set(['BrowserRouter', 'HashRouter']);

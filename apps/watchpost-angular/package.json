@@ -1,0 +1,28 @@
+{
+  "name": "@facet-app/watchpost-angular",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watchpost (fictional) written in Angular: the same alerts product with the Angular router, HttpClient, TanStack Query, a signal store and an injected theme, to show that Cordon lifts an Angular widget into an AI agent without changing its code.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "ngc -p tsconfig.app.json --noEmit"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/router": "22.3.4",
+    "@tanstack/angular-query": "5.108.9",
+    "rxjs": "7.8.2",
+    "tslib": "2.8.1"
+  },
+  "devDependencies": {
+    "@analogjs/vite-plugin-angular": "3.2.1",
+    "@angular/build": "22.3.2",
+    "@angular/compiler-cli": "22.3.4",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vite": "8.4.4"
+  }
+}

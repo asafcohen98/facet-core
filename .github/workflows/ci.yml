@@ -91,6 +91,19 @@ jobs:
           test "$code" -eq 1
           jq -e '[.findings[] | select(.level == "fail" and .area == "button") | .message] == ["\"Export CSV\" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer."]' widget-check/svelte-self-check/report.json
           jq -e '[.findings[] | select(.level == "ok") | .message] | any(startswith("\"Acknowledge Disk almost full\" works"))' widget-check/svelte-self-check/report.json
+      - name: The same widget written in Angular (its router, HttpClient, TanStack Query), lifted the same way, reaching only Cordon
+        run: pnpm --filter @facet/extract browser-check --app angular --out ../../widget-check/angular
+      - name: The extract command's own check on the Angular widget finds the same CSV export
+        run: |
+          set +e
+          pnpm widget:extract --app apps/watchpost-angular --widget src/app/alerts-table.ts#AlertsTable --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+            --api https://api.watchpost.example --title "Watchpost alerts (Angular)" --out apps/watchpost-angular/dist/cordon/alerts.html \
+            --check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml --samples apps/watchpost/cordon/samples.json --report widget-check/angular-self-check
+          code=$?
+          set -e
+          test "$code" -eq 1
+          jq -e '[.findings[] | select(.level == "fail" and .area == "button") | .message] == ["\"Export CSV\" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer."]' widget-check/angular-self-check/report.json
+          jq -e '[.findings[] | select(.level == "ok") | .message] | any(startswith("\"Acknowledge Disk almost full\" works"))' widget-check/angular-self-check/report.json
       - name: The extract command's own check reports what will not work inside an agent (Watchpost's CSV export)
         run: |
           set +e

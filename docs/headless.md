@@ -158,7 +158,7 @@ such as one saved from a test.
 ## A widget that depends on the rest of your app (experimental)
 
 A component from a real app rarely stands alone: it reads the router, a React Query client, a store,
-a theme context. `pnpm widget:extract` lifts one such widget, from a React, Vue or Svelte app, into an agent
+a theme context. `pnpm widget:extract` lifts one such widget, from a React, Vue, Svelte or Angular app, into an agent
 without changing its code.
 It reads the file that mounts your app (`createRoot(...).render(...)`) and keeps its imports, its
 start-up code and every provider. Only two things change:
@@ -214,6 +214,25 @@ pnpm widget:extract --app apps/watchpost-svelte --widget src/AlertsTable.svelte 
 SvelteKit apps are not supported yet: their routing and loading live in the framework, not in a module the
 command can swap.
 
+### Angular
+
+An Angular app provides what its components need at the root (`bootstrapApplication(App, appConfig)` or an
+NgModule): the router, `HttpClient`, TanStack Query, its own services and injection tokens. The command
+starts your app as it is. Your `provideRouter(routes, ...features)` (or `RouterModule.forRoot`) gets one
+route, the widget at its page, and a location kept in memory, and keeps its features, so
+`withComponentInputBinding()` still hands the widget its route params as inputs. The layout around the
+router outlet stays mounted but is hidden. Name the component's class after `#`:
+
+```bash
+pnpm widget:extract --app apps/watchpost-angular --widget src/app/alerts-table.ts#AlertsTable \
+  --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+  --api https://api.watchpost.example --out apps/watchpost-angular/dist/cordon/alerts.html
+```
+
+An app built with the Angular CLI has no Vite config. Add `@analogjs/vite-plugin-angular` and
+`@angular/build` to its devDependencies, and the command builds it with them, using the tsconfig and the
+global styles listed in `angular.json` and the root element in `src/index.html`.
+
 `--main` defaults to the first of `src/main.tsx`, `src/main.ts`, `src/main.jsx`, `src/main.js` and the
 same `src/index.*` names that exists.
 
@@ -224,8 +243,10 @@ the page, that a click and a filter work, that every request went to Cordon and 
 network, and that without Cordon's layer the CSP still refuses the app's own calls
 (`pnpm --filter @facet/extract browser-check`). `apps/watchpost-vue` is the same product written in Vue
 (vue-router, Pinia, Vue Query, a theme plugin), and `apps/watchpost-svelte` the same in Svelte
-(svelte-spa-router, a store, Svelte Query, a theme context). CI runs the same checks on both
-(`browser-check --app vue`, `--app svelte`).
+(svelte-spa-router, a store, Svelte Query, a theme context), and `apps/watchpost-angular` the same in
+Angular (its router with component input binding, `HttpClient`, TanStack Query, a signal store, an
+injected theme). CI runs the same checks on all three (`browser-check --app vue`, `--app svelte`,
+`--app angular`).
 
 ### Check what works before you ship it
 
@@ -315,5 +336,5 @@ update to the model's context, a sampling request or another tool, any of which 
 of the model outside the gates. Links and downloads are flagged.
 
 
-Not yet: Angular roots (`app.config.ts`) and SvelteKit need their own readers, and the generator and engine do not yet support records addressed under another record
+Not yet: SvelteKit, Nuxt and Analog's file-based routing need their own readers, and the generator and engine do not yet support records addressed under another record
 (`/teams/{teamId}/alerts/{alertId}`).

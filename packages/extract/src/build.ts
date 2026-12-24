@@ -2,9 +2,11 @@
 // providers, Cordon's network layer first, the router opened at the widget's page, script and styles
 // inline. Uses the app's own Vite config, so its plugins, aliases and CSS pipeline apply.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
+import { ANGULAR_ROUTER, angularCliBuild, angularCliStyleImports, angularRootTag, angularRouterShim, angularWidgetEntry, isAngularRoot } from './angular';
 import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
 import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
@@ -36,11 +38,12 @@ export interface ExtractResult {
   readonly framework: Framework;
 }
 
-export type Framework = 'react' | 'vue' | 'svelte';
+export type Framework = 'react' | 'vue' | 'svelte' | 'angular';
 
 const RUNTIME_ID = 'virtual:cordon-runtime';
 const ENTRY_ID = 'virtual:cordon-entry';
 const VUE_ROUTER_ID = 'virtual:cordon-vue-router';
+const ANGULAR_ROUTER_ID = 'virtual:cordon-angular-router';
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const extApps = fileURLToPath(import.meta.resolve('@modelcontextprotocol/ext-apps'));
 const inlineScript = (js: string) => js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
@@ -64,14 +67,17 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   const appDir = resolve(opts.app);
   const mainFile = resolve(appDir, opts.main);
   const source = readFileSync(mainFile, 'utf8');
-  const framework: Framework = isVueRoot(source) ? 'vue' : isSvelteRoot(source) ? 'svelte' : 'react';
+  const framework: Framework = isVueRoot(source) ? 'vue' : isSvelteRoot(source) ? 'svelte' : isAngularRoot(source) ? 'angular' : 'react';
   const svelteRouted = framework === 'svelte' && usesSvelteRouter(appDir);
   const entry =
     framework === 'vue' ? vueWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID)
     : framework === 'svelte' ? svelteWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID, svelteRouted)
+    : framework === 'angular' ? angularWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID, angularRootTag(appDir))
     : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID);
+  let entryCode = entry.code;
   const entryType = framework === 'react' ? (/\.jsx?$/.test(mainFile) ? 'jsx' : 'tsx') : /\.m?js$/.test(mainFile) ? 'js' : 'ts';
   let usesVueRouter = false;
+  let usesAngularRouter = false;
   const virtual: Plugin = {
     name: 'cordon-widget-entry',
     enforce: 'pre',
@@ -86,24 +92,39 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       // A Svelte app's router gives way to the stand-in that shows only the widget (see svelte.ts); the
       // stand-in itself imports the real router.
       if (framework === 'svelte' && id === SVELTE_ROUTER && importer !== SVELTE_ROUTER_SHIM) return SVELTE_ROUTER_SHIM;
+      // An Angular app's router gets the widget's one route and an in-memory location (see angular.ts).
+      if (framework === 'angular' && id === ANGULAR_ROUTER && importer !== `\0${ANGULAR_ROUTER_ID}`) {
+        usesAngularRouter = true;
+        return `\0${ANGULAR_ROUTER_ID}`;
+      }
       return null;
     },
     load: (id) => {
       if (id === `\0${RUNTIME_ID}`) return opts.withoutNetworkLayer === true ? 'export {};' : runtimeModule(opts.apiOrigins, opts.relative === true);
       // The entry stands in for the app's root file: same folder, so its own relative paths still hold.
-      if (id === `\0${ENTRY_ID}`) return { code: entry.code, moduleType: entryType };
+      if (id === `\0${ENTRY_ID}`) return { code: entryCode, moduleType: entryType };
       if (id === `\0${VUE_ROUTER_ID}`) return { code: vueRouterShim(opts.widget), moduleType: 'js' };
+      if (id === `\0${ANGULAR_ROUTER_ID}`) return { code: angularRouterShim(opts.widget), moduleType: 'js' };
       return null;
     },
   };
   const configFile = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs'].map((f) => join(appDir, f)).find((f) => existsSync(f));
+  const plugins: Plugin[] = [virtual];
+  // An Angular CLI app has no Vite config: build it with Analog's Angular plugin, from the app's own
+  // dependencies, and its tsconfig and global styles from angular.json.
+  if (framework === 'angular' && configFile === undefined) {
+    const cli = await angularCliPlugins(appDir);
+    plugins.push(...cli.plugins);
+    // After the entry's own imports, so Cordon's network layer still comes first.
+    entryCode = [entryCode, ...cli.styles].join('\n');
+  }
   const result = await build({
     configFile: configFile ?? false,
     // The stand-in router lives in this package: its svelte imports must be the app's own copies.
     ...(framework === 'svelte' ? { resolve: { dedupe: ['svelte', SVELTE_ROUTER] } } : {}),
     root: appDir,
     logLevel: 'warn',
-    plugins: [virtual],
+    plugins,
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       write: false,
@@ -140,7 +161,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     ${css === '' ? '' : `<style>${inlineStyle(css)}</style>`}
   </head>
   <body>
-    <div id="${escapeHtml(entry.mountId)}"></div>
+    ${entry.mountTag === undefined ? `<div id="${escapeHtml(entry.mountId)}"></div>` : `<${entry.mountTag}></${entry.mountTag}>`}
     <script type="module">${inlineScript(js)}</script>
   </body>
 </html>
@@ -149,5 +170,19 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     mkdirSync(dirname(resolve(opts.out)), { recursive: true });
     writeFileSync(resolve(opts.out), html);
   }
-  return { html, bytes: Buffer.byteLength(html), router: usesVueRouter ? 'vue-router' : entry.router, framework };
+  return { html, bytes: Buffer.byteLength(html), router: usesVueRouter ? 'vue-router' : usesAngularRouter ? ANGULAR_ROUTER : entry.router, framework };
+}
+
+async function angularCliPlugins(appDir: string): Promise<{ plugins: Plugin[]; styles: string[] }> {
+  const options = angularCliBuild(appDir);
+  let analog: string;
+  try {
+    analog = createRequire(join(appDir, 'package.json')).resolve('@analogjs/vite-plugin-angular');
+  } catch {
+    throw new Error(`${appDir} is an Angular app with no vite.config. Add @analogjs/vite-plugin-angular (and @angular/build) to its devDependencies, or a vite.config that builds it.`);
+  }
+  const tsconfig = [options?.tsConfig, 'tsconfig.app.json', 'tsconfig.json'].filter((f): f is string => f !== undefined).map((f) => resolve(appDir, f)).find((f) => existsSync(f));
+  const mod = (await import(pathToFileURL(analog).href)) as { default: (o: { tsconfig?: string }) => Plugin | Plugin[] };
+  const made = mod.default(tsconfig === undefined ? {} : { tsconfig });
+  return { plugins: Array.isArray(made) ? made : [made], styles: options === undefined ? [] : angularCliStyleImports(appDir, options) };
 }

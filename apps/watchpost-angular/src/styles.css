@@ -1,0 +1,165 @@
+/* Watchpost's own look (fictional). The extracted widget carries it into the assistant unchanged. */
+:root {
+  color-scheme: light dark;
+  --wp-ink: #17201f;
+  --wp-muted: #5b6766;
+  --wp-line: #dfe5e4;
+  --wp-surface: #ffffff;
+  --wp-sunken: #f4f7f6;
+  --wp-accent: #0f766e;
+  --wp-accent-ink: #ffffff;
+  --wp-high: #b42318;
+  --wp-high-bg: #fde8e6;
+  --wp-medium: #9a5b00;
+  --wp-medium-bg: #fff1d6;
+  --wp-low: #3d5a80;
+  --wp-low-bg: #e6eef8;
+  --wp-done: #5b6766;
+  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--wp-ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wp-ink: #e6ecea;
+    --wp-muted: #9aa7a5;
+    --wp-line: #2d3735;
+    --wp-surface: #1b2221;
+    --wp-sunken: #222b29;
+    --wp-accent: #2fb3a6;
+    --wp-accent-ink: #07211f;
+    --wp-high: #ff8a7d;
+    --wp-high-bg: #3d1915;
+    --wp-medium: #f0b54d;
+    --wp-medium-bg: #3a2a0c;
+    --wp-low: #9cc0ec;
+    --wp-low-bg: #1b2a3d;
+    --wp-done: #9aa7a5;
+  }
+}
+/* Transparent page, so a host's own background shows around the card. */
+html, body { margin: 0; background: transparent; }
+
+.wp-card {
+  background: var(--wp-surface);
+  border: 1px solid var(--wp-line);
+  border-top: 3px solid var(--wp-accent);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.wp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 16px 12px;
+}
+.wp-head h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+.wp-count { color: var(--wp-muted); font-weight: 400; margin-left: 6px; }
+.wp-tools { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.wp-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  color: var(--wp-muted);
+  cursor: pointer;
+}
+/* The real checkbox covers the whole label, so the tap target is the label, and draws nothing itself. */
+.wp-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.wp-box {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--wp-muted);
+  border-radius: 4px;
+  background: var(--wp-surface);
+  flex: none;
+}
+.wp-toggle input:checked + .wp-box {
+  border-color: var(--wp-accent);
+  background: var(--wp-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat;
+}
+
+.wp-btn {
+  font: inherit;
+  font-weight: 550;
+  border-radius: 8px;
+  padding: 6px 12px;
+  min-height: 32px;
+  cursor: pointer;
+  border: 1px solid var(--wp-line);
+  background: var(--wp-surface);
+  color: var(--wp-ink);
+}
+.wp-btn:hover { background: var(--wp-sunken); }
+.wp-btn-primary { background: var(--wp-accent); border-color: var(--wp-accent); color: var(--wp-accent-ink); }
+.wp-btn-primary:hover { background: var(--wp-accent); filter: brightness(1.08); }
+.wp-btn:disabled { opacity: 0.55; cursor: progress; }
+.wp-btn:focus-visible, .wp-toggle input:focus-visible + .wp-box { outline: 2px solid var(--wp-accent); outline-offset: 2px; }
+
+.wp-table-wrap { overflow-x: auto; }
+.wp-table { width: 100%; border-collapse: collapse; }
+.wp-table th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--wp-muted);
+  background: var(--wp-sunken);
+  padding: 8px 16px;
+  border-top: 1px solid var(--wp-line);
+  border-bottom: 1px solid var(--wp-line);
+}
+.wp-table td { padding: 10px 16px; border-bottom: 1px solid var(--wp-line); vertical-align: middle; }
+.wp-table tr:last-child td { border-bottom: 0; }
+.wp-title { font-weight: 550; }
+.wp-note { color: var(--wp-muted); }
+.wp-action { text-align: right; white-space: nowrap; }
+
+.wp-pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.wp-sev-high { color: var(--wp-high); background: var(--wp-high-bg); }
+.wp-sev-medium { color: var(--wp-medium); background: var(--wp-medium-bg); }
+.wp-sev-low { color: var(--wp-low); background: var(--wp-low-bg); }
+.wp-status { color: var(--wp-muted); }
+.wp-status-open { color: var(--wp-ink); font-weight: 550; }
+
+.wp-foot { padding: 10px 16px; color: var(--wp-muted); font-size: 13px; border-top: 1px solid var(--wp-line); }
+.wp-error { color: var(--wp-high); }
+.wp-empty { padding: 24px 16px; color: var(--wp-muted); text-align: center; }
+
+/* Narrow frames (a phone, a side panel): drop the note column and tighten. */
+@media (max-width: 520px) {
+  .wp-col-note { display: none; }
+  .wp-table th, .wp-table td { padding-left: 12px; padding-right: 12px; }
+  .wp-head { padding: 12px; }
+}
+
+/* A phone: each alert as two lines (title, then severity and status) with its button at the right, so
+   nothing scrolls sideways. The header row stays for screen readers. */
+@media (max-width: 420px) {
+  .wp-table, .wp-table tbody { display: block; }
+  .wp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wp-table tr {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    grid-template-areas: "title title title action" "sev status . action";
+    align-items: center;
+    gap: 4px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--wp-line);
+  }
+  .wp-table tr:last-child { border-bottom: 0; }
+  .wp-table td { padding: 0; border: 0; }
+  .wp-table td.wp-title { grid-area: title; }
+  .wp-table td.wp-sev-cell { grid-area: sev; }
+  .wp-table td.wp-status-cell { grid-area: status; font-size: 13px; }
+  .wp-table td.wp-action { grid-area: action; }
+  .wp-tools { margin-left: 0; }
+}
