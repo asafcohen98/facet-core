@@ -158,7 +158,8 @@ such as one saved from a test.
 ## A widget that depends on the rest of your app (experimental)
 
 A component from a real app rarely stands alone: it reads the router, a React Query client, a store,
-a theme context. `pnpm widget:extract` lifts one such widget into an agent without changing its code.
+a theme context. `pnpm widget:extract` lifts one such widget, from a React or a Vue app, into an agent
+without changing its code.
 It reads the file that mounts your app (`createRoot(...).render(...)`) and keeps its imports, its
 start-up code and every provider. Only two things change:
 
@@ -179,12 +180,32 @@ pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTabl
 It uses your app's own Vite config, and the result is one self-contained page, like any other company
 page that Cordon serves (`CORDON_WIDGET_APPS`).
 
+### Vue
+
+A Vue app works the same way. The command finds the file that mounts it (`createApp(App)...mount(...)`)
+and keeps its plugins (Pinia, Vue Query, i18n, your own `app.use(...)`) and start-up code. Your `App.vue`
+gives way to the widget. Your router keeps its options and guards, but `createRouter` gets a memory
+history that opens at the widget's page and one route, the widget, so `app.use(router)` and
+`router.isReady()` work unchanged. A single-file component is named without `#Export` (its default
+export):
+
+```bash
+pnpm widget:extract --app apps/watchpost-vue --widget src/AlertsTable.vue \
+  --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+  --api https://api.watchpost.example --out apps/watchpost-vue/dist/cordon/alerts.html
+```
+
+`--main` defaults to the first of `src/main.tsx`, `src/main.ts`, `src/main.jsx`, `src/main.js` and the
+same `src/index.*` names that exists.
+
 `apps/watchpost` is a fictional app built the usual way (React Router, React Query, Zustand, a theme
 context, analytics on start-up). CI lifts its alerts table and checks in Chromium, inside a stand-in MCP
 host with the host's CSP, that it renders with data at the team's route, that a withheld field is not on
 the page, that a click and a filter work, that every request went to Cordon and nothing reached the
 network, and that without Cordon's layer the CSP still refuses the app's own calls
-(`pnpm --filter @facet/extract browser-check`).
+(`pnpm --filter @facet/extract browser-check`). `apps/watchpost-vue` is the same product written in Vue
+(vue-router, Pinia, Vue Query, a theme plugin), and CI runs the same checks on it
+(`browser-check --app vue`).
 
 ### Check what works before you ship it
 

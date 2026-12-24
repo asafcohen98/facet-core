@@ -1,4 +1,5 @@
 // pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTable \
+//   (or a Vue app: --app apps/watchpost-vue --widget src/AlertsTable.vue, the default export) \
 //   --route /teams/northwind/alerts --pattern /teams/:teamId/alerts --api https://api.watchpost.example \
 //   --out apps/watchpost/dist/cordon/alerts.html \
 //   [--check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml \
@@ -8,7 +9,7 @@
 // With --check it then opens the page as an agent would and reports what works and what does not. It exits
 // with 1 when something will not work inside an agent. With --publish it also sends the report to that
 // Cordon, for the console's Widgets page, with the token in CORDON_ADMIN_TOKEN.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { apiMap } from './apimap';
@@ -19,7 +20,7 @@ import { publishReport } from './publish';
 const { values } = parseArgs({
   options: {
     app: { type: 'string' },
-    main: { type: 'string', default: 'src/main.tsx' },
+    main: { type: 'string' },
     widget: { type: 'string' },
     route: { type: 'string' },
     pattern: { type: 'string' },
@@ -36,9 +37,18 @@ const { values } = parseArgs({
     source: { type: 'string' },
   },
 });
-const [file, exportName] = (values.widget ?? '').split('#');
-if (values.app === undefined || file === undefined || file === '' || exportName === undefined || values.route === undefined || values.out === undefined) {
-  process.stderr.write('usage: widget:extract --app <dir> [--main src/main.tsx] --widget <file>#<Export> --route <path> [--pattern <route pattern>] --api <origin>... [--relative] --out <page.html> [--check [--openapi <file>] [--manifest <file>] [--samples <file>] [--report <dir>] [--publish <cordon url> [--source <text>]]]\n');
+const [file, named] = (values.widget ?? '').split('#');
+// A file with no #Export means its default export, as with a Vue single-file component.
+const exportName = named === undefined || named === '' ? 'default' : named;
+// The file that mounts the app: the usual names in React and Vue apps, unless --main says.
+const MAINS = ['src/main.tsx', 'src/main.ts', 'src/main.jsx', 'src/main.js', 'src/index.tsx', 'src/index.ts', 'src/index.jsx', 'src/index.js'];
+const main = values.main ?? (values.app === undefined ? undefined : MAINS.find((m) => existsSync(resolve(values.app ?? '.', m))));
+if (main === undefined && values.app !== undefined) {
+  process.stderr.write(`Found none of ${MAINS.join(', ')} in ${values.app}. Point --main at the file that mounts the app.\n`);
+  process.exit(2);
+}
+if (values.app === undefined || main === undefined || file === undefined || file === '' || values.route === undefined || values.out === undefined) {
+  process.stderr.write('usage: widget:extract --app <dir> [--main src/main.tsx] --widget <file>[#<Export>] --route <path> [--pattern <route pattern>] --api <origin>... [--relative] --out <page.html> [--check [--openapi <file>] [--manifest <file>] [--samples <file>] [--report <dir>] [--publish <cordon url> [--source <text>]]]\n');
   process.exit(2);
 }
 if (values.publish !== undefined && !values.check) {
@@ -53,20 +63,20 @@ if (values.publish !== undefined && (adminToken === undefined || adminToken === 
 
 const res = await extractWidget({
   app: values.app,
-  main: values.main,
+  main,
   widget: { file: resolve(values.app, file), exportName, route: values.route, pattern: values.pattern },
   apiOrigins: values.api.map((o) => new URL(o).origin),
   relative: values.relative,
   title: values.title,
   out: values.out,
 });
-process.stdout.write(`${values.out}: ${(res.bytes / 1024).toFixed(0)} KiB, router ${res.router}\n`);
+process.stdout.write(`${values.out}: ${(res.bytes / 1024).toFixed(0)} KiB, ${res.framework}, router ${res.router}\n`);
 
 if (values.check) {
   const read = (f: string | undefined) => (f === undefined ? undefined : readFileSync(resolve(f), 'utf8'));
   const openapi = read(values.openapi);
   const report = await inspectWidget({
-    widget: values.title ?? exportName,
+    widget: values.title ?? (exportName === 'default' ? file.replace(/^.*\//, '').replace(/\.\w+$/, '') : exportName),
     html: res.html,
     bytes: res.bytes,
     router: res.router,

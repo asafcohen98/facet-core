@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
 import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
+import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
 
 export interface ExtractOptions {
   /** The app's folder (where its vite.config lives). */
@@ -30,10 +31,15 @@ export interface ExtractResult {
   readonly html: string;
   readonly bytes: number;
   readonly router: WidgetEntry['router'];
+  /** The app's framework, read from its root file. */
+  readonly framework: Framework;
 }
+
+export type Framework = 'react' | 'vue';
 
 const RUNTIME_ID = 'virtual:cordon-runtime';
 const ENTRY_ID = 'virtual:cordon-entry';
+const VUE_ROUTER_ID = 'virtual:cordon-vue-router';
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const extApps = fileURLToPath(import.meta.resolve('@modelcontextprotocol/ext-apps'));
 const inlineScript = (js: string) => js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
@@ -56,15 +62,29 @@ export function runtimeModule(apiOrigins: readonly string[], relative: boolean):
 export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult> {
   const appDir = resolve(opts.app);
   const mainFile = resolve(appDir, opts.main);
-  const entry = widgetEntry(mainFile, readFileSync(mainFile, 'utf8'), opts.widget, RUNTIME_ID);
+  const source = readFileSync(mainFile, 'utf8');
+  const framework: Framework = isVueRoot(source) ? 'vue' : 'react';
+  const entry = framework === 'vue' ? vueWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID) : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID);
+  const entryType = framework === 'react' ? (/\.jsx?$/.test(mainFile) ? 'jsx' : 'tsx') : /\.m?js$/.test(mainFile) ? 'js' : 'ts';
+  let usesVueRouter = false;
   const virtual: Plugin = {
     name: 'cordon-widget-entry',
     enforce: 'pre',
-    resolveId: (id) => (id === RUNTIME_ID || id === ENTRY_ID ? `\0${id}` : null),
+    resolveId: (id, importer) => {
+      if (id === RUNTIME_ID || id === ENTRY_ID) return `\0${id}`;
+      // A Vue app's router is made with a memory history at the widget's page (see vue.ts); the shim itself
+      // imports the real vue-router.
+      if (framework === 'vue' && id === 'vue-router' && importer !== `\0${VUE_ROUTER_ID}`) {
+        usesVueRouter = true;
+        return `\0${VUE_ROUTER_ID}`;
+      }
+      return null;
+    },
     load: (id) => {
       if (id === `\0${RUNTIME_ID}`) return opts.withoutNetworkLayer === true ? 'export {};' : runtimeModule(opts.apiOrigins, opts.relative === true);
       // The entry stands in for the app's root file: same folder, so its own relative paths still hold.
-      if (id === `\0${ENTRY_ID}`) return { code: entry.code, moduleType: 'tsx' };
+      if (id === `\0${ENTRY_ID}`) return { code: entry.code, moduleType: entryType };
+      if (id === `\0${VUE_ROUTER_ID}`) return { code: vueRouterShim(opts.widget), moduleType: 'js' };
       return null;
     },
   };
@@ -119,5 +139,5 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     mkdirSync(dirname(resolve(opts.out)), { recursive: true });
     writeFileSync(resolve(opts.out), html);
   }
-  return { html, bytes: Buffer.byteLength(html), router: entry.router };
+  return { html, bytes: Buffer.byteLength(html), router: usesVueRouter ? 'vue-router' : entry.router, framework };
 }

@@ -23,7 +23,7 @@ export interface WidgetEntry {
   /** The id of the element the app mounts into, for the page template. */
   readonly mountId: string;
   /** Which router it found and swapped, or none. */
-  readonly router: 'BrowserRouter' | 'HashRouter' | 'RouterProvider' | 'none';
+  readonly router: 'BrowserRouter' | 'HashRouter' | 'RouterProvider' | 'vue-router' | 'none';
 }
 
 const ROUTER_TAGS = new Set(['BrowserRouter', 'HashRouter']);

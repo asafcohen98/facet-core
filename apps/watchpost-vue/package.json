@@ -1,0 +1,23 @@
+{
+  "name": "@facet-app/watchpost-vue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watchpost (fictional) written in Vue: the same alerts product with vue-router, Pinia and Vue Query, to show that Cordon lifts a Vue widget into an AI agent without changing its code.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tanstack/vue-query": "5.108.9",
+    "pinia": "4.1.1",
+    "vue": "3.5.48",
+    "vue-router": "5.7.6"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vite": "8.4.4",
+    "vue-tsc": "3.4.4"
+  }
+}

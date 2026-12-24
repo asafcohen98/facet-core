@@ -65,6 +65,19 @@ jobs:
           retention-days: 14
       - name: Watchpost's alerts table (router, React Query, store) lifted into an AI agent, reaching only Cordon
         run: pnpm --filter @facet/extract browser-check --out ../../widget-check
+      - name: The same widget written in Vue (vue-router, Pinia, Vue Query), lifted the same way, reaching only Cordon
+        run: pnpm --filter @facet/extract browser-check --app vue --out ../../widget-check/vue
+      - name: The extract command's own check on the Vue widget finds the same CSV export
+        run: |
+          set +e
+          pnpm widget:extract --app apps/watchpost-vue --widget src/AlertsTable.vue --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+            --api https://api.watchpost.example --title "Watchpost alerts (Vue)" --out apps/watchpost-vue/dist/cordon/alerts.html \
+            --check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml --samples apps/watchpost/cordon/samples.json --report widget-check/vue-self-check
+          code=$?
+          set -e
+          test "$code" -eq 1
+          jq -e '[.findings[] | select(.level == "fail" and .area == "button") | .message] == ["\"Export CSV\" will not work inside an agent: it calls GET /v1/teams/northwind/alerts.csv, which Cordon cannot answer."]' widget-check/vue-self-check/report.json
+          jq -e '[.findings[] | select(.level == "ok") | .message] | any(startswith("\"Acknowledge Disk almost full\" works"))' widget-check/vue-self-check/report.json
       - name: The extract command's own check reports what will not work inside an agent (Watchpost's CSV export)
         run: |
           set +e

@@ -1,5 +1,6 @@
-// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--out dir]`. It lifts
-// Watchpost's alerts table with the extractor, opens it in a stand-in MCP host with the host's CSP (no
+// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--app react|vue] [--out dir]`.
+// It lifts Watchpost's alerts table with the extractor (the React app, or with --app vue the same product
+// written in Vue with vue-router, Pinia and Vue Query), opens it in a stand-in MCP host with the host's CSP (no
 // network at all), and checks in Chromium that:
 //   1. the widget renders inside Watchpost's own providers, at the team's route, with data from the real
 //      Cordon (proxy, Render and Action Gates, MCP server with facet_http);
@@ -21,15 +22,21 @@ import { extractWidget } from '../src/build';
 import { openInHost } from '../src/host';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const { values } = parseArgs({ options: { out: { type: 'string', default: 'widget-check' } } });
+const { values } = parseArgs({ options: { out: { type: 'string', default: 'widget-check' }, app: { type: 'string', default: 'react' } } });
+if (values.app !== 'react' && values.app !== 'vue') {
+  process.stderr.write('--app is react or vue\n');
+  process.exit(2);
+}
+const vue = values.app === 'vue';
+const appDir = here(vue ? '../../../apps/watchpost-vue' : '../../../apps/watchpost');
 const out = resolve(values.out);
 mkdirSync(out, { recursive: true });
 
 const lift = (withoutNetworkLayer: boolean) =>
   extractWidget({
-    app: here('../../../apps/watchpost'),
-    main: 'src/main.tsx',
-    widget: { file: here('../../../apps/watchpost/src/AlertsTable.tsx'), exportName: 'AlertsTable', route: '/teams/northwind/alerts', pattern: '/teams/:teamId/alerts' },
+    app: appDir,
+    main: vue ? 'src/main.ts' : 'src/main.tsx',
+    widget: { file: join(appDir, vue ? 'src/AlertsTable.vue' : 'src/AlertsTable.tsx'), exportName: vue ? 'default' : 'AlertsTable', route: '/teams/northwind/alerts', pattern: '/teams/:teamId/alerts' },
     apiOrigins: ['https://api.watchpost.example'],
     title: 'Watchpost alerts',
     withoutNetworkLayer,
@@ -55,7 +62,7 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = opened;
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
-  check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? 'team read from the route; React Query, theme and store all present' : `errors: ${errors.join(' | ')}`);
+  check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? `team read from the route; ${vue ? 'Vue Query, the theme plugin and Pinia' : 'React Query, theme and store'} all present` : `errors: ${errors.join(' | ')}`);
   const body = (await frame.locator('body').textContent()) ?? '';
   check('A field the Render Gate withheld is not on the page', !body.includes('legacy plan') && !body.includes('Escalated by sales'));
   check('Only the widget, not the rest of the app', !body.includes('Settings') && !body.includes('Pick a page'));
@@ -93,7 +100,7 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
 await browser.close();
 
 const lines = [
-  '# Watchpost alerts table, lifted into an agent',
+  `# Watchpost alerts table (${lifted.framework === 'vue' ? 'Vue' : 'React'}), lifted into an agent`,
   '',
   `Page: ${String(Math.round(lifted.bytes / 1024))} KiB, one file. Router found and swapped: ${lifted.router}.`,
   '',
