@@ -46,6 +46,9 @@ test('a finance manager signs in with the company IdP and sees her company\'s nu
   await expect(page.getByTestId('admin-tenant')).toHaveCount(0);
   // The log's entries and the approvals are hers to read in the vendor's app, not here.
   await expect(page.getByTestId('pov-nav-activity')).toHaveCount(0);
+  // The vendor's setup and every customer's log counts are the vendor's own staff's, not hers.
+  await expect(page.getByTestId('pov-nav-stack')).toHaveCount(0);
+  await expect(page.getByTestId('pov-nav-logs')).toHaveCount(0);
   await expect(page.getByTestId('pov-nav-approvals')).toHaveCount(0);
   // No rights to change the rules, but she can read who sees what, check the integrations and get the report.
   await expect(page.getByTestId('pov-nav-rules')).toHaveCount(0);
@@ -100,4 +103,46 @@ test('a support agent has no admin access, and a platform admin sees every custo
   await expect(page.getByTestId('widgets-verdict')).toHaveText(/1 problem/i);
   await expect(page.getByTestId('widgets-findings-fail')).toContainText('Export CSV');
   await expect(page.getByTestId('widgets-calls')).toContainText('not mapped');
+});
+
+test("the vendor's platform admin sees the whole setup, connects a widget from the API and sees every customer's log at a glance", async ({ page }) => {
+  // A customer's admin may not read the vendor's setup.
+  const fiona = await tokenFor('fiona@northwind');
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the test IdP and proxy run on loopback in CI
+  expect((await fetch(`${PROXY}/v1/admin/stack`, { headers: { authorization: `Bearer ${fiona}` } })).status).toBe(403);
+
+  await signInAs(page, 'Ada Brooks');
+  // The stack, read from cordon.yaml: the app's frameworks, the API, the sign-in, and each part checked now.
+  await page.getByTestId('pov-nav-stack').click();
+  await expect(page.getByTestId('stack-parts')).toBeVisible();
+  await expect(page.getByTestId('stack-frontend')).toContainText('React, Angular');
+  await expect(page.getByTestId('stack-api')).toContainText('answering');
+  await expect(page.getByTestId('stack-signIn')).toContainText('OIDC');
+  await expect(page.getByText('Read from')).toBeVisible();
+
+  // Integrations: where customers connect their AI hosts.
+  await page.getByTestId('pov-nav-integrations').click();
+  await expect(page.getByTestId('integrations-mcp-url')).toHaveText('https://mcp.acme.example/mcp');
+  await expect(page.getByTestId('integrations-agents')).toContainText('ChatGPT');
+
+  // Connect a widget: drafted from the API with safe defaults, proposed for a second admin's approval,
+  // then the command that lifts the vendor's own component in CI.
+  await page.getByTestId('pov-nav-widgets').click();
+  await expect(page.getByTestId('api-record-credits')).toContainText('shown as credits');
+  await page.getByTestId('draft-credits').click();
+  await expect(page.getByTestId('widget-draft')).toContainText('credits_2');
+  await page.getByTestId('propose-widget').click();
+  await expect(page.getByTestId('widget-proposed')).toContainText('second admin');
+  await page.getByTestId('connect-app').selectOption({ label: 'Watchpost (Angular) (angular)' });
+  await page.getByTestId('connect-file').fill('src/app/alerts-table.ts');
+  await page.getByTestId('connect-export').fill('AlertsTable');
+  await page.getByTestId('connect-route').fill('/teams/northwind/alerts');
+  await page.getByTestId('connect-pattern').fill('/teams/:teamId/alerts');
+  await expect(page.getByTestId('connect-command')).toContainText('pnpm widget:extract --app apps/watchpost-angular --widget src/app/alerts-table.ts#AlertsTable');
+  await expect(page.getByTestId('connect-command')).toContainText('--publish');
+
+  // Every customer's log: whether it verifies and how much it holds, counts only.
+  await page.getByTestId('pov-nav-logs').click();
+  await expect(page.getByTestId('activity-northwind')).toContainText('verifies');
+  await expect(page.getByTestId('activity-globex')).toBeVisible();
 });

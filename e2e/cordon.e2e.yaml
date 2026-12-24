@@ -1,0 +1,16 @@
+# The end-to-end test's vendor setup (the SSO proxy in playwright.config.ts reads it with CORDON_STACK).
+# Paths are relative to packages/proxy, where the proxy runs. The environment there still wins.
+version: 1
+product: Acme Billing
+frontend:
+  - { name: Watchpost, framework: react, app: apps/watchpost }
+  - { name: Watchpost (Angular), framework: angular, app: apps/watchpost-angular }
+api:
+  url: http://127.0.0.1:4200
+  openapi: ../../apps/billing-api/openapi.yaml
+  auth: { kind: service-key, key: "${BILLING_SERVICE_KEY}" }
+signIn: { kind: oidc, issuer: http://127.0.0.1:5190, jwksUrl: http://127.0.0.1:5190/jwks, audience: cordon }
+agents:
+  mcpUrl: https://mcp.acme.example/mcp
+  hosts: [claude, chatgpt]
+tenants: [northwind, globex]

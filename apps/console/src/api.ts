@@ -124,7 +124,33 @@ export interface WidgetCheckSummary {
   history: { hash: string; at: string; by: string; source: string; passed: boolean; counts: Record<'fail' | 'warn' | 'ok', number> }[];
 }
 
+/** The vendor's setup as one picture (GET /v1/admin/stack): addresses and names, no secrets. */
+export type Framework = 'react' | 'vue' | 'svelte' | 'angular';
+export type AgentHost = 'claude' | 'chatgpt' | 'copilot' | 'cursor';
+export interface StackView {
+  product: string;
+  source: { kind: 'file'; path: string } | { kind: 'environment' };
+  parts: { id: 'frontend' | 'api' | 'signIn' | 'policy' | 'flags' | 'store' | 'agents' | 'audit'; name: string; kind: string; facts: Record<string, string> }[];
+  frontend: { name: string; framework: Framework; app: string; main?: string }[];
+  agents: { mcpUrl?: string; hosts: AgentHost[] };
+  api: { url: string; openapi?: string; manifest?: string };
+  publicUrl?: string;
+  collectors: string[];
+  tenants: string[];
+}
+export interface ApiRecord { id: string; title: string; kind: string; reads: string; actions: string[]; inUseAs?: string }
+export interface DraftedWidget { text: string; widgetId: string; review: { path: string; message: string }[]; check: { path: string; message: string }[] }
+
 export const adminApi = {
+  stack: async (token: string) => got<StackView>(await getAs('/v1/admin/stack', token)),
+  apiRecords: async (token: string) => got<{ records: ApiRecord[] }>(await getAs('/v1/admin/api/records', token)),
+  draftWidget: async (token: string, record: string) => got<DraftedWidget>(await fetch(new URL('/v1/admin/api/draft-widget', PROXY), {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-facet-surface': 'admin' }, body: JSON.stringify({ record }),
+  })),
+  stackFile: async (token: string) => {
+    const res = await getAs('/v1/admin/stack/file', token);
+    return res.ok ? { ok: true as const, text: await res.text() } : { ok: false as const, error: `The proxy answered ${String(res.status)}.` };
+  },
   me: async (token: string) => got<AdminMe>(await getAs('/v1/admin/me', token)),
   audit: async (token: string, tenant: string, before?: number) =>
     got<AuditPage>(await getAs(`/v1/admin/audit?tenant=${encodeURIComponent(tenant)}&limit=50${before === undefined ? '' : `&before=${String(before)}`}`, token)),

@@ -7,14 +7,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, LayoutDashboard, LogOut, Plug, Printer,
-  RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle, AppWindow,
+  RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle, AppWindow, Layers, Activity,
 } from 'lucide-react';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark,
   Tabs, TabsList, TabsTrigger, cn,
 } from '@facet/ui';
+import { ActivityPage } from './ActivityPage';
+import { ConnectWidget } from './ConnectWidget';
+import { StackPage } from './StackPage';
 import { WidgetsPage } from './WidgetsPage';
-import { adminApi, api, type AdminMe, type Governance, type Health, type PilotOverview, type PolicyView } from './api';
+import { adminApi, api, type AgentHost, type StackView, type AdminMe, type Governance, type Health, type PilotOverview, type PolicyView } from './api';
 
 const MANIFEST_LOG = '_cordon';
 const tenantName = (t: string) => (t === MANIFEST_LOG ? 'Rule changes' : t);
@@ -23,10 +26,12 @@ const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso)
 /** The p95 Cordon may add to a screen for the pilot to pass. */
 const LATENCY_TARGET_MS = 50;
 
-type PageId = 'setup' | 'overview' | 'access' | 'rules' | 'widgets' | 'integrations' | 'report';
+type PageId = 'stack' | 'logs' | 'setup' | 'overview' | 'access' | 'rules' | 'widgets' | 'integrations' | 'report';
 const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readUsage },
+  { id: 'stack', label: 'Stack', icon: Layers, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
   { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readUsage },
+  { id: 'logs', label: 'Logs', icon: Activity, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
   { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
   { id: 'rules', label: 'Rules', icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
   { id: 'widgets', label: 'Widgets', icon: AppWindow, allowed: (me) => me.can.propose || me.can.approve },
@@ -79,6 +84,8 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
   const body = (
     <div className="grid min-w-0 content-start gap-5" data-testid="admin-console">
       {page === 'overview' && <OverviewPage me={me} tenant={tenant} token={token} onGo={setPage} />}
+      {page === 'stack' && <StackRead token={token} />}
+      {page === 'logs' && <ActivityRead token={token} tenants={tenants} />}
       {page === 'setup' && <SetupPage me={me} tenant={tenant} token={token} onGo={setPage} />}
       {page === 'access' && <AccessPage token={token} />}
       {page === 'rules' && (
@@ -87,7 +94,7 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
           <ManifestAdmin me={me} token={token} />
         </>
       )}
-      {page === 'widgets' && <WidgetsPage token={token} />}
+      {page === 'widgets' && <WidgetsWithConnect me={me} token={token} />}
       {page === 'integrations' && <IntegrationsPage token={token} />}
       {page === 'report' && <ReportPage tenant={tenant} token={token} />}
     </div>
@@ -416,8 +423,68 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
   );
 }
 
+function WidgetsWithConnect({ me, token }: { me: AdminMe; token: () => Promise<string> }) {
+  const s = useRead(token, 'stack', (t) => adminApi.stack(t));
+  return <WidgetsPage token={token} connect={<ConnectWidget token={token} stack={s.value} canPropose={me.can.propose} />} />;
+}
+
+function ActivityRead({ token, tenants }: { token: () => Promise<string>; tenants: readonly string[] }) {
+  const s = useRead(token, 'stack', (t) => adminApi.stack(t));
+  return <ActivityPage token={token} tenants={tenants} stack={s.value} />;
+}
+
+function StackRead({ token }: { token: () => Promise<string> }) {
+  const s = useRead(token, 'stack', (t) => adminApi.stack(t));
+  const h = useRead(token, 'health', (t) => adminApi.health(t));
+  return (
+    <>
+      {s.error !== undefined && <p className="text-deny text-sm">{s.error}</p>}
+      <StackPage stack={s.value} health={h.value} token={token} onReload={() => { void s.load(); void h.load(); }} />
+    </>
+  );
+}
+
+const HOSTS: { id: AgentHost; name: string }[] = [{ id: 'claude', name: 'Claude' }, { id: 'chatgpt', name: 'ChatGPT' }, { id: 'copilot', name: 'Microsoft Copilot' }, { id: 'cursor', name: 'Cursor' }];
+
+/** Where the vendor's customers reach Cordon from their AI hosts, and where each customer's log also goes. */
+function AgentsAndCollectors({ stack }: { stack: StackView }) {
+  const hosts = stack.agents.hosts.length === 0 ? HOSTS : HOSTS.filter((h) => stack.agents.hosts.includes(h.id));
+  const address = stack.agents.mcpUrl;
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <Card data-testid="integrations-agents">
+        <CardHeader>
+          <CardTitle>AI hosts</CardTitle>
+          <CardDescription>Your customers add Cordon as a custom MCP connector in their AI host, with the address below. Each person then signs in with your sign-in, and sees only what their role allows.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 text-sm">
+          <div className="grid gap-1">
+            <span className="text-muted-foreground">MCP server</span>
+            {address === undefined
+              ? <span>Not set yet. Add <code>agents.mcpUrl</code> to cordon.yaml (where your customers reach Cordon's MCP server).</span>
+              : <code className="bg-muted rounded px-2 py-1 text-xs break-all" data-testid="integrations-mcp-url">{address}</code>}
+          </div>
+          <ul className="flex flex-wrap gap-2">{hosts.map((h) => <li key={h.id}><Badge variant="mono">{h.name}</Badge></li>)}</ul>
+        </CardContent>
+      </Card>
+      <Card data-testid="integrations-collectors">
+        <CardHeader>
+          <CardTitle>Customers' collectors</CardTitle>
+          <CardDescription>Each customer's activity log can also go, signed, to its own collector (SIEM) as it is written. Set them under <code>audit.webhooks</code> in cordon.yaml.</CardDescription>
+        </CardHeader>
+        <CardContent className="text-sm">
+          {stack.collectors.length === 0
+            ? <p className="text-muted-foreground">None yet: every log is kept in Cordon only.</p>
+            : <ul className="flex flex-wrap gap-2">{stack.collectors.map((t) => <li key={t}><Badge variant="allow">{t}</Badge></li>)}</ul>}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function IntegrationsPage({ token }: { token: () => Promise<string> }) {
   const h = useRead(token, 'health', (t) => adminApi.health(t));
+  const s = useRead(token, 'stack', (t) => adminApi.stack(t));
   return (
     <>
       <PageHeader
@@ -438,6 +505,7 @@ function IntegrationsPage({ token }: { token: () => Promise<string> }) {
         ))}
       </div>
       {h.value !== undefined && <p className="text-muted-foreground text-xs">Checked {at(h.value.checkedAt)}.</p>}
+      {s.value !== undefined && <AgentsAndCollectors stack={s.value} />}
     </>
   );
 }

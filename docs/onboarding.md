@@ -11,6 +11,8 @@ product. You run Cordon next to your API. Your customers keep signing in the way
 - **Somewhere to run three containers:** Cordon, its console and Postgres (`deploy/pilot`, or the Helm
   chart in [operations.md](operations.md)).
 
+Prefer one file to a page of settings: [stack.md](stack.md) puts the whole setup in `cordon.yaml`.
+
 ## 1. Install (30 minutes)
 
 ```bash

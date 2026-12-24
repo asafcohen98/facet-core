@@ -8,6 +8,8 @@ import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { AdminReads, Engine, AuditEntry, GovernanceResult, LatencyBook, ManifestGovernance, WidgetCheckReport, WidgetChecks } from '@facet/engine';
 import type { Demo } from './demo';
+import type { StackView } from './stack';
+import { addDraftWidget, apiRecords } from '@facet/manifest';
 
 export interface ProxyOptions {
   readonly engine: Engine;
@@ -20,6 +22,10 @@ export interface ProxyOptions {
   readonly latency?: LatencyBook;
   /** What the extract command's check found for each lifted widget: sent by whoever ships it, read in the console. */
   readonly widgetChecks?: WidgetChecks;
+  /** The vendor's setup as one picture (the console's Stack page), and as a stack file to download. */
+  readonly stack?: { readonly view: () => StackView; readonly file: () => string };
+  /** The company API's OpenAPI document, parsed: the console drafts widgets from it. */
+  readonly apiSpec?: unknown;
   readonly allowedOrigins?: readonly string[];
   /** true: log to stdout. A stream: log there (tests). */
   readonly logger?: boolean | { readonly stream: { write(line: string): void } };
@@ -273,6 +279,62 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
       const r = await admin.health(token);
       return r.ok ? r.value : fail(reply, r);
     });
+    // The setup holds addresses and names, no secrets, but only the vendor's own admins read it: not a
+    // customer's admin, who reads their own company's numbers here.
+    const stack = o.stack;
+    if (stack !== undefined) {
+      const anyAdmin = async (token: string) => {
+        const me = await admin.me(token);
+        if (!me.ok) return me;
+        const c = me.value.can;
+        return c.readAllTenants || c.propose || c.approve ? me : { ok: false as const, status: 403, reason: "Only the vendor's admins read the setup." };
+      };
+      app.get('/v1/admin/stack', async (req, reply) => {
+        const token = bearer(req);
+        if (token === undefined) return unauthorized(reply);
+        const a = await anyAdmin(token);
+        return a.ok ? stack.view() : fail(reply, a);
+      });
+      app.get('/v1/admin/stack/file', async (req, reply) => {
+        const token = bearer(req);
+        if (token === undefined) return unauthorized(reply);
+        const a = await anyAdmin(token);
+        if (!a.ok) return fail(reply, a);
+        reply.header('content-disposition', 'attachment; filename="cordon.yaml"');
+        return reply.type('text/yaml; charset=utf-8').send(stack.file());
+      });
+    }
+    // Connecting a widget: what the API offers, and the rules with one of its records added as a draft that
+    // the admin then proposes (a second admin approves it, as any change).
+    const spec = o.apiSpec;
+    const gov = o.governance;
+    if (spec !== undefined && gov !== undefined) {
+      const proposer = async (token: string) => {
+        const me = await admin.me(token);
+        if (!me.ok) return me;
+        return me.value.can.propose ? me : { ok: false as const, status: 403, reason: 'Only an admin who may propose rule changes drafts a widget.' };
+      };
+      app.get('/v1/admin/api/records', async (req, reply) => {
+        const token = bearer(req);
+        if (token === undefined) return unauthorized(reply);
+        const a = await proposer(token);
+        if (!a.ok) return fail(reply, a);
+        return { records: apiRecords(spec, (await gov.current()).text) };
+      });
+      app.post<{ Body: { record: string } }>('/v1/admin/api/draft-widget', {
+        schema: { body: { type: 'object', additionalProperties: false, required: ['record'], properties: { record: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } } } },
+      }, async (req, reply) => {
+        const token = bearer(req);
+        if (token === undefined) return unauthorized(reply);
+        const a = await proposer(token);
+        if (!a.ok) return fail(reply, a);
+        try {
+          return addDraftWidget((await gov.current()).text, spec, req.body.record);
+        } catch (e) {
+          return reply.code(400).send({ error: e instanceof Error ? e.message : 'The draft failed.' });
+        }
+      });
+    }
     app.get('/v1/admin/policy', async (req, reply) => {
       const token = bearer(req);
       if (token === undefined) return unauthorized(reply);

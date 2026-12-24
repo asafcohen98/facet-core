@@ -48,6 +48,8 @@ export default defineConfig({
       env: {
         CORDON_IDENTITY_PROVIDER: 'oidc', CORDON_OIDC_ISSUER: 'http://127.0.0.1:5190', CORDON_OIDC_JWKS_URL: 'http://127.0.0.1:5190/jwks', CORDON_OIDC_AUDIENCE: 'cordon',
         FACET_PORT: '4300', FACET_TENANTS: 'northwind,globex', FACET_ALLOWED_ORIGINS: 'http://127.0.0.1:5181', FACET_SIGNING_KEY: '.facet/sso-signing',
+        // The rest of the vendor's setup, from one file (the console's Stack page shows it).
+        CORDON_STACK: '../../e2e/cordon.e2e.yaml', BILLING_SERVICE_KEY: 'billing_service_key_local_only',
       },
       stdout: 'ignore',
       stderr: 'pipe',

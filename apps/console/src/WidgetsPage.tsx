@@ -31,7 +31,7 @@ export function verdict(r: WidgetCheckReport): { text: string; variant: 'allow' 
   return r.passed ? { text: 'works in an agent', variant: 'allow' } : { text: `${plural(fails, 'problem')}`, variant: 'deny' };
 }
 
-export function WidgetsPage({ token }: { token: () => Promise<string> }) {
+export function WidgetsPage({ token, connect }: { token: () => Promise<string>; /** Connecting a new widget, shown under the header. */ connect?: React.ReactNode }) {
   const [widgets, setWidgets] = useState<WidgetCheckSummary[]>();
   const [error, setError] = useState<string>();
   const [open, setOpen] = useState<string>();
@@ -57,6 +57,7 @@ export function WidgetsPage({ token }: { token: () => Promise<string> }) {
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()} data-testid="widgets-refresh"><RefreshCw /> Check for new results</Button>
       </header>
+      {connect}
       {error !== undefined && <p className="text-deny text-sm">{error}</p>}
       {widgets?.length === 0 && <NoChecks />}
       {widgets !== undefined && widgets.length > 0 && (

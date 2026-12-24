@@ -21,8 +21,12 @@ import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
 import { createDemoStack, flagdFileWriter } from './demo';
 import { healthChecks } from './health';
 import { serveConsole } from './console-files';
+import { applyStackFile, describeStack, exportStack, parseStack, stackEnv } from './stack';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+// CORDON_STACK: the vendor's whole setup in one file (see stack.ts). It fills in every setting below that the
+// environment does not set, so it must run before anything reads one.
+const stackPath = applyStackFile(process.env);
 const env = (k: string, d: string) => process.env[k] ?? d;
 const serving = () => {
   const s = servingFromEnv(process.env);
@@ -152,7 +156,8 @@ async function build() {
     });
     const widgetChecks = createWidgetChecks({ auth, store });
     await importWidgetChecks(widgetChecks);
-    return buildProxy({ engine, governance, adminReads, latency, widgetChecks, allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
+    const stack = { view: () => describeStack(process.env, stackPath), file: () => exportStack(process.env) };
+    return buildProxy({ engine, governance, adminReads, latency, widgetChecks, stack, ...(spec === undefined ? {} : { apiSpec: spec }), allowedOrigins, logger: true, ...serving(), ...(hook === undefined ? {} : { changesHookSecret: hook }) });
   }
 
   const flagFile = env('FACET_FLAGD_FILE', join(root, '.facet/flags.json'));
@@ -166,7 +171,13 @@ async function build() {
   const openapiText = existsSync(openapiPath) ? readFileSync(openapiPath, 'utf8') : undefined;
   const { engine, demo, governance, adminReads, latency, widgetChecks } = await createDemoStack({ manifestText, backendUrl: billingUrl, ...(openapiText === undefined ? {} : { openapiText }), backend: demoBackend, flags: { adapter: flags, write } });
   await importWidgetChecks(widgetChecks);
-  return buildProxy({ engine, governance, adminReads, latency, widgetChecks, ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
+  // The demo company's setup, shown on the console's Stack page (its secrets stay in this process).
+  const demoStackPath = 'config/cordon.demo.yaml';
+  const demoText = readFileSync(join(root, demoStackPath), 'utf8');
+  const demoEnv = { ...stackEnv(parseStack(demoText), { BILLING_SERVICE_KEY: serviceKey }), ...(process.env.CORDON_MCP_URL === undefined ? {} : { CORDON_MCP_URL: process.env.CORDON_MCP_URL }) };
+  const stack = { view: () => describeStack(demoEnv, demoStackPath), file: () => demoText };
+  const apiSpec = openapiText === undefined ? undefined : (parseYaml(openapiText, { maxAliasCount: 0 }) as unknown);
+  return buildProxy({ engine, governance, adminReads, latency, widgetChecks, stack, ...(apiSpec === undefined ? {} : { apiSpec }), ...(env('FACET_DEMO', '1') === '1' ? { demo } : {}), allowedOrigins, logger: true, ...serving() });
 }
 
 const app = await build();
