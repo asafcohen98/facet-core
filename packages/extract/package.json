@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@facet-app/watchpost": "workspace:*",
+    "@facet-app/watchpost-svelte": "workspace:*",
     "@facet-app/watchpost-vue": "workspace:*",
     "@facet/adapters": "workspace:*",
     "@facet/proxy": "workspace:*",

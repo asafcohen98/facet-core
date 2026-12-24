@@ -1,0 +1,22 @@
+{
+  "name": "@facet-app/watchpost-svelte",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watchpost (fictional) written in Svelte: the same alerts product with svelte-spa-router, Svelte Query, a store and a theme context, to show that Cordon lifts a Svelte widget into an AI agent without changing its code.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@tanstack/svelte-query": "6.4.12",
+    "svelte": "5.63.0",
+    "svelte-spa-router": "5.1.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "svelte-check": "4.8.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vite": "8.4.4"
+  }
+}

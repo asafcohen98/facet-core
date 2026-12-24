@@ -158,7 +158,7 @@ such as one saved from a test.
 ## A widget that depends on the rest of your app (experimental)
 
 A component from a real app rarely stands alone: it reads the router, a React Query client, a store,
-a theme context. `pnpm widget:extract` lifts one such widget, from a React or a Vue app, into an agent
+a theme context. `pnpm widget:extract` lifts one such widget, from a React, Vue or Svelte app, into an agent
 without changing its code.
 It reads the file that mounts your app (`createRoot(...).render(...)`) and keeps its imports, its
 start-up code and every provider. Only two things change:
@@ -195,6 +195,25 @@ pnpm widget:extract --app apps/watchpost-vue --widget src/AlertsTable.vue \
   --api https://api.watchpost.example --out apps/watchpost-vue/dist/cordon/alerts.html
 ```
 
+### Svelte
+
+A Svelte app usually keeps its providers (Svelte Query's `QueryClientProvider`, contexts set with
+`setContext`) in its `App.svelte`, around the router, so the command mounts your app as it is
+(`mount(App, ...)`, with its props and start-up code). What changes is the router: every import of
+`svelte-spa-router` gets a stand-in `Router` that shows only the widget, with the params its page would
+have (`params.teamId`), and hides the layout around it (nav, header) without unmounting it. The module's
+other exports (`push`, `link`, `router` and the rest) are the real ones. An app with no router gets the
+widget in place of `App`:
+
+```bash
+pnpm widget:extract --app apps/watchpost-svelte --widget src/AlertsTable.svelte \
+  --route /teams/northwind/alerts --pattern /teams/:teamId/alerts \
+  --api https://api.watchpost.example --out apps/watchpost-svelte/dist/cordon/alerts.html
+```
+
+SvelteKit apps are not supported yet: their routing and loading live in the framework, not in a module the
+command can swap.
+
 `--main` defaults to the first of `src/main.tsx`, `src/main.ts`, `src/main.jsx`, `src/main.js` and the
 same `src/index.*` names that exists.
 
@@ -204,8 +223,9 @@ host with the host's CSP, that it renders with data at the team's route, that a 
 the page, that a click and a filter work, that every request went to Cordon and nothing reached the
 network, and that without Cordon's layer the CSP still refuses the app's own calls
 (`pnpm --filter @facet/extract browser-check`). `apps/watchpost-vue` is the same product written in Vue
-(vue-router, Pinia, Vue Query, a theme plugin), and CI runs the same checks on it
-(`browser-check --app vue`).
+(vue-router, Pinia, Vue Query, a theme plugin), and `apps/watchpost-svelte` the same in Svelte
+(svelte-spa-router, a store, Svelte Query, a theme context). CI runs the same checks on both
+(`browser-check --app vue`, `--app svelte`).
 
 ### Check what works before you ship it
 
@@ -295,6 +315,5 @@ update to the model's context, a sampling request or another tool, any of which 
 of the model outside the gates. Links and downloads are flagged.
 
 
-Not yet: Vue and Angular roots (`app.use(...)`, `app.config.ts`) need their own readers, and the
-generator and engine do not yet support records addressed under another record
+Not yet: Angular roots (`app.config.ts`) and SvelteKit need their own readers, and the generator and engine do not yet support records addressed under another record
 (`/teams/{teamId}/alerts/{alertId}`).

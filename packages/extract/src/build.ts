@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
 import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
+import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
 
 export interface ExtractOptions {
@@ -35,7 +36,7 @@ export interface ExtractResult {
   readonly framework: Framework;
 }
 
-export type Framework = 'react' | 'vue';
+export type Framework = 'react' | 'vue' | 'svelte';
 
 const RUNTIME_ID = 'virtual:cordon-runtime';
 const ENTRY_ID = 'virtual:cordon-entry';
@@ -63,8 +64,12 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   const appDir = resolve(opts.app);
   const mainFile = resolve(appDir, opts.main);
   const source = readFileSync(mainFile, 'utf8');
-  const framework: Framework = isVueRoot(source) ? 'vue' : 'react';
-  const entry = framework === 'vue' ? vueWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID) : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID);
+  const framework: Framework = isVueRoot(source) ? 'vue' : isSvelteRoot(source) ? 'svelte' : 'react';
+  const svelteRouted = framework === 'svelte' && usesSvelteRouter(appDir);
+  const entry =
+    framework === 'vue' ? vueWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID)
+    : framework === 'svelte' ? svelteWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID, svelteRouted)
+    : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID);
   const entryType = framework === 'react' ? (/\.jsx?$/.test(mainFile) ? 'jsx' : 'tsx') : /\.m?js$/.test(mainFile) ? 'js' : 'ts';
   let usesVueRouter = false;
   const virtual: Plugin = {
@@ -78,6 +83,9 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
         usesVueRouter = true;
         return `\0${VUE_ROUTER_ID}`;
       }
+      // A Svelte app's router gives way to the stand-in that shows only the widget (see svelte.ts); the
+      // stand-in itself imports the real router.
+      if (framework === 'svelte' && id === SVELTE_ROUTER && importer !== SVELTE_ROUTER_SHIM) return SVELTE_ROUTER_SHIM;
       return null;
     },
     load: (id) => {
@@ -91,6 +99,8 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   const configFile = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs'].map((f) => join(appDir, f)).find((f) => existsSync(f));
   const result = await build({
     configFile: configFile ?? false,
+    // The stand-in router lives in this package: its svelte imports must be the app's own copies.
+    ...(framework === 'svelte' ? { resolve: { dedupe: ['svelte', SVELTE_ROUTER] } } : {}),
     root: appDir,
     logLevel: 'warn',
     plugins: [virtual],
