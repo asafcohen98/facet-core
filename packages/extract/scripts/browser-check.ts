@@ -65,7 +65,10 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   check('Renders with Cordon data inside its own providers', shown && (await frame.getByRole('heading', { name: 'Alerts for northwind' }).count()) === 1, shown ? `team read from the route; ${vue ? 'Vue Query, the theme plugin and Pinia' : 'React Query, theme and store'} all present` : `errors: ${errors.join(' | ') || 'none'}; the page shows: ${((await frame.locator('body').textContent({ timeout: 2000 }).catch(() => '')) ?? '').trim().slice(0, 200)}`);
   const body = (await frame.locator('body').textContent()) ?? '';
   check('A field the Render Gate withheld is not on the page', !body.includes('legacy plan') && !body.includes('Escalated by sales'));
-  check('Only the widget, not the rest of the app', !body.includes('Settings') && !body.includes('Pick a page'));
+  // What the person sees: a Vue router module still carries the other pages' components in the bundle
+  // (inside the script), but they are never shown.
+  const visible = await frame.locator('body').innerText();
+  check('Only the widget, not the rest of the app', !visible.includes('Settings') && !visible.includes('Pick a page'));
   await page.locator('iframe[data-check=app]').screenshot({ path: join(out, 'lifted.png') });
   const button = frame.getByRole('button', { name: 'Acknowledge Disk almost full' });
   if ((await button.count()) > 0) await button.click({ timeout: 5000 }).catch(() => undefined);
