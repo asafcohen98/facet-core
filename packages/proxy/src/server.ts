@@ -125,6 +125,28 @@ export async function buildProxy(o: ProxyOptions): Promise<FastifyInstance> {
     return { payload: r.payload, timing: r.timing, auditSeq: r.auditSeq };
   });
 
+  // ---------- Context reads: a lifted page's background settings, only the fields the manifest lists ----------
+  app.post<{ Body: { key: string; params?: Record<string, string>; widget?: string } }>('/v1/context', {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false, required: ['key'],
+        properties: {
+          key: { type: 'string', maxLength: 60 }, widget: { type: 'string', maxLength: 60 },
+          params: { type: 'object', maxProperties: 10, additionalProperties: { type: 'string', maxLength: 200 } },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const token = bearer(req);
+    if (token === undefined) return unauthorized(reply);
+    const r = await o.engine.readContext({ token, key: req.body.key, params: req.body.params ?? {}, widget: req.body.widget, surface: surfaceOf(req) });
+    if (!r.ok) {
+      if (r.status === 429) return reply.code(429).header('retry-after', String(r.retryAfterSeconds ?? 60)).send({ error: 'rate_limited', reason: r.reason });
+      return unauthorized(reply);
+    }
+    return reply.code(r.status).send(r.status === 200 && 'data' in r ? { data: r.data, auditSeq: r.auditSeq } : { error: 'unavailable', reason: 'reason' in r ? r.reason : '', auditSeq: r.auditSeq });
+  });
+
   // ---------- Action Gate ----------
   app.post<{ Body: { capability: string; input?: unknown; lifted?: boolean } }>('/v1/actions', {
     ...(limits === undefined ? {} : { config: { rateLimit: { max: limits.actionsPerMinute, timeWindow: 60_000, keyGenerator: (req: FastifyRequest) => `act:${callerKey(req)}` } } }),

@@ -73,10 +73,18 @@ export class BackendError extends Error {
   }
 }
 
+export interface ReadOptions {
+  /**
+   * Only these fields are needed (dot paths from each record). A GraphQL backend asks for just these; any
+   * other backend may ignore it, since the caller keeps only these fields either way.
+   */
+  readonly fields?: readonly string[];
+}
+
 /** The company's existing business logic: REST or MCP endpoints, called by operation name. */
 export interface BackendAdapter {
   /** A read op. Returns a list (array) or one record (object); throws BackendError('not_found'). */
-  read(op: string, params: Readonly<Record<string, string>>, ctx: BackendContext): Promise<unknown>;
+  read(op: string, params: Readonly<Record<string, string>>, ctx: BackendContext, opts?: ReadOptions): Promise<unknown>;
   /** A write op. Business errors come back as `ok: false`, never thrown. */
   execute(op: string, input: Readonly<Record<string, unknown>>, ctx: BackendContext): Promise<BackendResult>;
 }

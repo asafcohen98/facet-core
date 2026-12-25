@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
 import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
-import { allHold, diffManifests, loadManifest, isDelegate, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { allHold, diffManifests, loadManifest, isDelegate, pickFields, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
 import type { Json } from './canonical';
@@ -50,6 +50,21 @@ export interface ActResult extends ActionOutcome {
   readonly status: number;
   readonly timing?: Timing;
 }
+
+export interface ContextRequest {
+  readonly token: string;
+  /** The manifest's context entry. */
+  readonly key: string;
+  readonly params?: Readonly<Record<string, string>>;
+  /** The widget whose page asks (a lifted page reads its context around that widget). */
+  readonly widget?: string | undefined;
+  readonly surface: string;
+}
+
+export type ContextResult =
+  | { readonly ok: true; readonly status: 200; readonly data: unknown; readonly auditSeq: number }
+  | { readonly ok: true; readonly status: 403 | 404 | 502; readonly reason: string; readonly auditSeq: number }
+  | { readonly ok: false; readonly status: 401 | 429; readonly reason: string; readonly retryAfterSeconds?: number };
 
 export interface RenderRequest {
   readonly token: string;
@@ -98,6 +113,8 @@ const isValue = (v: unknown): v is Value => v === null || ['string', 'number', '
 
 export interface Engine {
   render(req: RenderRequest): Promise<RenderResult>;
+  /** A context read: only the fields the manifest lists, checked against its `requires`, logged. */
+  readContext(req: ContextRequest): Promise<ContextResult>;
   act(req: ActRequest): Promise<ActResult>;
   listApprovals(token: string): Promise<{ ok: true; approvals: readonly (Approval & { canDecide: boolean })[] } | { ok: false; status: 401; reason: string }>;
   decide(token: string, approvalId: string, verdict: 'approve' | 'reject', surface: string): Promise<ActResult>;
@@ -241,6 +258,41 @@ export function createEngine(d: EngineDeps): Engine {
   });
 
   const audit = (e: Omit<AuditEvent, 'at'>) => d.store.appendAudit({ ...e, at: iso() });
+
+  // ---------------- Context reads ----------------
+
+  async function readContext(req: ContextRequest): Promise<ContextResult> {
+    const principal = await principalOf(req.token);
+    if (principal === undefined) return { ok: false, status: 401, reason: 'Sign in again.' };
+    const budget = limiter?.take('render', principal.tenantId, principal.userId);
+    if (budget !== undefined && !budget.ok) return { ok: false, status: 429, reason: budget.reason, retryAfterSeconds: budget.retryAfterSeconds };
+    const ctx = await contextOf(principal, false);
+    const requestId = randomUUID();
+    const c = Object.hasOwn(manifest.context, req.key) ? manifest.context[req.key] : undefined;
+    const log = async (outcome: 'viewed' | 'unavailable', rule: string, extra: Record<string, Json>, reason?: string, snapshot?: string) => (await audit({
+      tenantId: principal.tenantId, actor: actorOf(principal), kind: 'context', widget: `context:${req.key}`, renderId: requestId, outcome, rule,
+      surface: surfaceFor(principal, req.surface), context: contextJson(ctx, { ...extra, ...(req.widget === undefined ? {} : { from: req.widget }) }),
+      ...(reason === undefined ? {} : { reason }), ...(snapshot === undefined ? {} : { snapshot }),
+    })).seq;
+    const refuse = async (status: 403 | 404 | 502, rule: string, reason: string): Promise<ContextResult> => ({ ok: true, status, reason, auditSeq: await log('unavailable', rule, {}, reason) });
+    if (c === undefined) return refuse(404, 'manifest:unknown-context', 'Not in the manifest.');
+    if (c.widgets !== undefined && (req.widget === undefined || !c.widgets.includes(req.widget))) return refuse(403, `manifest:context.${req.key}#widgets`, 'This page cannot read it.');
+    const gate = await meets(c.requires, ctx);
+    if (!gate.ok) return refuse(403, gate.rule, gate.reason);
+    const params = Object.fromEntries(c.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    let raw: unknown;
+    try {
+      raw = await d.backend.read(c.source.op, params, backendCtx(principal, requestId), { fields: c.fields });
+    } catch (e) {
+      if (e instanceof BackendError && e.code === 'not_found') return refuse(404, 'backend:not-found', 'Not found.');
+      return refuse(502, 'backend:unavailable', 'The service is unavailable right now.');
+    }
+    // Only the listed fields leave the proxy; what was sent is kept beside the log, as for a render.
+    const data = pickFields(Array.isArray(raw) ? raw.slice(0, 500) : raw, c.fields);
+    const hash = sha256({ context: req.key, data: data as Json });
+    await d.store.putSnapshot(hash, { context: req.key, data });
+    return { ok: true, status: 200, data, auditSeq: await log('viewed', `manifest:context.${req.key}`, { fields: c.fields.length }, undefined, hash) };
+  }
 
   // ---------------- Render Gate ----------------
 
@@ -635,6 +687,7 @@ export function createEngine(d: EngineDeps): Engine {
 
   return {
     render,
+    readContext,
     act,
     listApprovals,
     decide,

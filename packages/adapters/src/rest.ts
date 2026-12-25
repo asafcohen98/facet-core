@@ -2,7 +2,7 @@
 // method and a path template; path parameters are encoded, query and body keys are allowlisted per op.
 // The proxy's service credential is sent server-side only; the agent never sees it.
 import type { BackendAuth } from './backend-config';
-import { BackendError, type BackendAdapter, type BackendContext } from './types';
+import { BackendError, type BackendAdapter, type BackendContext, type ReadOptions } from './types';
 
 export interface RestOp {
   readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -40,6 +40,42 @@ export function graphqlVariables(g: GraphqlCall, values: Readonly<Record<string,
   }
   if (g.input !== undefined) vars[g.input] = Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== undefined && k !== g.idArg && !(k === 'id' && g.idArg !== undefined) && !g.args.includes(k) && (g.inputFields === undefined || g.inputFields.includes(k))));
   return vars;
+}
+
+/** The selection for these dot paths: `limits { currentUsage { channels } } id`. */
+function selectionFor(paths: readonly string[]): string {
+  const tree = new Map<string, string[]>();
+  for (const p of paths) {
+    const dot = p.indexOf('.');
+    const head = dot < 0 ? p : p.slice(0, dot);
+    const rest = tree.get(head) ?? [];
+    if (dot >= 0) rest.push(p.slice(dot + 1));
+    tree.set(head, rest);
+  }
+  return [...tree].map(([head, rest]) => (rest.length === 0 ? head : `${head} { ${selectionFor(rest)} }`)).join(' ');
+}
+
+const FIELD_PATH = /^[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,5}$/;
+
+/**
+ * The operation's document asking for only these fields of each record (inside a connection's nodes or edges).
+ * Undefined when the document is not one Cordon wrote (`... { field(args) { ... } }`) or a path is not plain.
+ */
+export function graphqlDocumentFor(g: GraphqlCall, fields: readonly string[]): string | undefined {
+  if (fields.length === 0 || !fields.every((f) => FIELD_PATH.test(f))) return undefined;
+  const at = g.document.indexOf(`{ ${g.field}`);
+  if (at < 0) return undefined;
+  let end = at + 2 + g.field.length;
+  if (g.document[end] === '(') {
+    const close = g.document.indexOf(')', end);
+    if (close < 0) return undefined;
+    end = close + 1;
+  }
+  const after = g.document.slice(end);
+  if (after !== ' }' && !after.startsWith(' {')) return undefined;
+  const sel = selectionFor(fields);
+  const body = g.unwrap === 'nodes' ? `{ nodes { ${sel} } }` : g.unwrap === 'edges' ? `{ edges { node { ${sel} } } }` : `{ ${sel} }`;
+  return `${g.document.slice(0, end)} ${body} }`;
 }
 
 /** The field's value from a GraphQL answer, with a connection's records taken out of `nodes` or `edges`. */
@@ -136,7 +172,8 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
   const tenantHeader = o.tenantHeader ?? 'x-tenant-id';
   const userHeader = o.userHeader ?? 'x-user-id';
   const identity = (ctx: BackendContext): Record<string, string> => (o.sendIdentity === false ? {} : { [tenantHeader]: ctx.tenantId, [userHeader]: ctx.userId });
-  const callGraphql = async (op: RestOp, g: GraphqlCall, values: Readonly<Record<string, unknown>>, ctx: BackendContext) => {
+  const callGraphql = async (op: RestOp, g: GraphqlCall, values: Readonly<Record<string, unknown>>, ctx: BackendContext, opts?: ReadOptions) => {
+    const document = (opts?.fields === undefined ? undefined : graphqlDocumentFor(g, opts.fields)) ?? g.document;
     const url = joinUrl(o.baseUrl, op.path);
     const auth = await authHeaders(ctx);
     let res: Response;
@@ -147,7 +184,7 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
           ...auth, ...identity(ctx), accept: 'application/json', 'content-type': 'application/json',
           ...(ctx.idempotencyKey === undefined || g.kind === 'query' ? {} : { 'idempotency-key': ctx.idempotencyKey }),
         },
-        body: JSON.stringify({ query: g.document, variables: graphqlVariables(g, values), operationName: `Cordon_${g.field}` }),
+        body: JSON.stringify({ query: document, variables: graphqlVariables(g, values), operationName: `Cordon_${g.field}` }),
         signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
         redirect: 'error',
       });
@@ -172,10 +209,10 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
     if (!failed && own !== undefined) return { status: 422, ok: false, body: { errors: own }, graphql: true as const };
     return { status: failed && notFound(errors) ? 404 : res.status, ok: !failed, body: failed ? { errors } : (value ?? null), graphql: true as const };
   };
-  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext): Promise<{ status: number; ok: boolean; body: unknown; graphql?: true }> => {
+  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext, opts?: ReadOptions): Promise<{ status: number; ok: boolean; body: unknown; graphql?: true }> => {
     const op = Object.hasOwn(o.ops, opName) ? o.ops[opName] : undefined;
     if (op === undefined) throw new BackendError('unknown_op', `unknown op ${opName}`);
-    if (op.graphql !== undefined) return callGraphql(op, op.graphql, values, ctx);
+    if (op.graphql !== undefined) return callGraphql(op, op.graphql, values, ctx, opts);
     const { path, used } = buildPath(op.path, values);
     const url = joinUrl(o.baseUrl, path);
     for (const q of op.query ?? []) {
@@ -217,8 +254,8 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
     return { status: res.status, ok: res.ok, body: parsed };
   };
   return {
-    async read(op, params, ctx) {
-      const r = await call(op, params, ctx);
+    async read(op, params, ctx, opts) {
+      const r = await call(op, params, ctx, opts);
       if (r.status === 404 || (r.graphql === true && r.ok && r.body === null)) throw new BackendError('not_found', 'not found');
       if (!r.ok) throw new BackendError('unavailable', `backend answered ${String(r.status)}`);
       return r.body;
@@ -242,7 +279,7 @@ export function routeBackends(main: BackendAdapter, others: Readonly<Record<stri
     return other === undefined ? [main, op] : [other, op.slice(dot + 1)];
   };
   return {
-    read: (op, params, ctx) => { const [b, name] = pick(op); return b.read(name, params, ctx); },
+    read: (op, params, ctx, opts) => { const [b, name] = pick(op); return b.read(name, params, ctx, opts); },
     execute: (op, input, ctx) => { const [b, name] = pick(op); return b.execute(name, input, ctx); },
   };
 }

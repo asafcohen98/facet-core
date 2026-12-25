@@ -32,7 +32,7 @@ export const VIEW_TTL_MS = 8 * 60 * 60_000;
 export const APP_UI_META = { csp: { connectDomains: [] as string[], resourceDomains: [] as string[] }, prefersBorder: true } as const;
 
 export interface ProxyClient {
-  call(token: string, path: '/v1/render' | '/v1/actions', body: unknown): Promise<{ status: number; body: unknown }>;
+  call(token: string, path: '/v1/render' | '/v1/actions' | '/v1/context', body: unknown): Promise<{ status: number; body: unknown }>;
   get(token: string, path: '/v1/changes'): Promise<{ status: number; body: unknown }>;
 }
 
@@ -277,6 +277,12 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       deps.cache.putLatest(owner, widget, payload, params);
       return { status: 200, payload };
     };
+    // Background settings around the open widget: only the fields the manifest lists, checked and logged by the proxy.
+    const context = async (key: string, params: Record<string, string>, open: string): Promise<{ status: number; data?: unknown; error?: string }> => {
+      const res = await deps.proxy.call(token, '/v1/context', { key, params, widget: open });
+      const out = res.body as { data?: unknown; reason?: string };
+      return res.status === 200 ? { status: 200, data: out.data ?? null } : { status: res.status, error: out.reason ?? 'Cordon could not read this.' };
+    };
     const rowIn = (p: UiPayload | undefined, id: string) => (p?.kind === 'table' || p?.kind === 'detail' ? p.rows.find((x) => x.id === id) : undefined);
     // An action: the capability Cordon minted for this record and action when it rendered the list.
     const act = async (widget: string, action: string, recordId: string, input: Record<string, unknown>): Promise<{ status: number; json?: unknown; error?: string }> => {
@@ -318,9 +324,16 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
           data[f.key] = req.operation === 'query' ? 'Query' : 'Mutation';
           continue;
         }
-        const t = f.target;
+        // A field another widget maps is still readable as context, when the manifest lists it there.
+        const t = f.target !== undefined && f.target.kind !== 'context' && f.target.widget !== open && f.context !== undefined ? f.context : f.target;
         if (t === undefined) {
           refuse(f.key, `Cordon does not answer ${f.name} inside an agent: the manifest does not map it.`);
+          continue;
+        }
+        if (t.kind === 'context') {
+          const r = await context(t.key, t.params, open);
+          if (r.error !== undefined) refuse(f.key, r.error);
+          else data[f.key] = bridge.shape(req, f, t.unwrap === undefined || !Array.isArray(r.data) ? r.data : asConnection(r.data as Record<string, unknown>[], t.unwrap));
           continue;
         }
         // The open view decides which part of the company's API its page may reach.
@@ -365,8 +378,12 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
         const req = gql.read(body);
         if (req !== undefined) return 'error' in req ? answer(400, { errors: [{ message: req.error }] }) : graphql(gql, req, open);
       }
-      const t = http?.(method, path);
+      const t = http?.(method, path, open);
       if (t === undefined) return answer(404, { error: 'Cordon does not answer this call inside an agent: the manifest does not map it.' });
+      if (t.kind === 'context') {
+        const r = await context(t.key, t.params, open);
+        return r.error !== undefined ? answer(r.status, { error: r.error }) : answer(200, r.data);
+      }
       // The open view decides which part of the company's API its page may reach.
       if (t.widget !== open) return answer(403, { error: 'This widget cannot reach that part of the API.' });
       const w = deps.manifest.widgets[t.widget];

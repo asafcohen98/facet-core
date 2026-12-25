@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffManifests, loadManifest, ManifestError } from './index';
+import { diffManifests, loadManifest, manifestOps, ManifestError, pickFields } from './index';
 
 const base = `
 version: 1
@@ -100,5 +100,33 @@ describe('diffManifests', () => {
 
   it('is empty for the same manifest written differently', () => {
     expect(diffManifests(loadManifest(base), loadManifest(`# a comment\n${base}`))).toEqual([]);
+  });
+});
+
+describe('context entries', () => {
+  const one = `version: 1
+widgets:
+  items:
+    title: Items
+    kind: table
+    source: { op: listItems }
+    fields: { name: { label: Name } }
+`;
+  it('loads a context entry and counts its op and flag', () => {
+    const m = loadManifest(`${one}context:\n  shop:\n    label: Shop\n    source: { op: shop }\n    fields: [id, limits.channels]\n    requires: { flag: shop_ctx }\n    widgets: [items]\n`);
+    expect(m.context.shop?.fields).toEqual(['id', 'limits.channels']);
+    expect(manifestOps(m)).toContain('shop');
+    expect(m.flags).toContain('shop_ctx');
+    expect(loadManifest(one).context).toEqual({});
+  });
+  it('refuses a widget that does not exist, a field listed twice, and a path into the prototype', () => {
+    expect(() => loadManifest(`${one}context:\n  shop:\n    label: Shop\n    source: { op: shop }\n    fields: [id, id]\n    widgets: [nope]\n`)).toThrow(/nope is not a widget[\s\S]*listed twice/);
+    expect(() => loadManifest(`${one}context:\n  shop:\n    label: Shop\n    source: { op: shop }\n    fields: [a.__proto__.b]\n`)).toThrow(/dot path/);
+  });
+  it('pickFields keeps only plain values at the listed paths, through lists', () => {
+    const v = { id: 1, secret: 's', limits: { channels: 2, plan: { name: 'pro' } }, tags: ['a', 'b'], nested: [{ x: 1, y: 2 }], obj: { a: 1 } };
+    expect(pickFields(v, ['id', 'limits.channels', 'tags', 'nested.x', 'obj', 'missing'])).toEqual({ id: 1, limits: { channels: 2 }, tags: ['a', 'b'], nested: [{ x: 1 }] });
+    expect(pickFields([{ id: 1, n: 2 }], ['id'])).toEqual([{ id: 1 }]);
+    expect(pickFields({ limits: null }, ['limits.channels'])).toEqual({ limits: null });
   });
 });

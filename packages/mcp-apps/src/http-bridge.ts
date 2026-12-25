@@ -4,7 +4,8 @@
 //   - a widget's list operation  -> the Render Gate, answered in the API's own shape with only the fields
 //                                   this person may see (hidden ones absent, masked ones masked);
 //   - a widget's record lookup   -> the same record from that render;
-//   - an action's operation      -> the Action Gate, with the capability minted for that record at render.
+//   - an action's operation      -> the Action Gate, with the capability minted for that record at render;
+//   - a context entry's read     -> only the fields the manifest lists, checked and logged (see ContextSpec).
 // Any other call gets 404: there is no path from the agent to the API that the manifest does not name.
 import type { RestOp } from '@facet/adapters';
 import type { UiPayload, UiRow } from '@facet/contract';
@@ -15,9 +16,10 @@ export const HTTP_TOOL = 'facet_http';
 export type HttpTarget =
   | { readonly kind: 'list'; readonly widget: string; readonly params: Record<string, string> }
   | { readonly kind: 'record'; readonly widget: string; readonly recordId: string }
-  | { readonly kind: 'action'; readonly widget: string; readonly action: string; readonly recordId: string };
+  | { readonly kind: 'action'; readonly widget: string; readonly action: string; readonly recordId: string }
+  | { readonly kind: 'context'; readonly key: string; readonly params: Record<string, string> };
 
-export type HttpTargets = (method: string, path: string) => HttpTarget | undefined;
+export type HttpTargets = (method: string, path: string, open?: string) => HttpTarget | undefined;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -35,7 +37,7 @@ export function httpTargets(ops: Readonly<Record<string, RestOp>>, manifest: Man
   });
   // The most specific template wins when two match (/alerts/export over /alerts/{id}).
   routes.sort((a, b) => b.literal - a.literal);
-  return (method, rawPath) => {
+  return (method, rawPath, open) => {
     const [path = '', query = ''] = rawPath.split('?', 2);
     for (const r of routes) {
       if (r.method !== method.toUpperCase()) continue;
@@ -49,22 +51,41 @@ export function httpTargets(ops: Readonly<Record<string, RestOp>>, manifest: Man
       }
       const vars = Object.fromEntries(r.names.map((n, i) => [n, values[i] ?? '']));
       const q = new URLSearchParams(query);
-      for (const [wid, w] of Object.entries(manifest.widgets)) {
+      let target: Exclude<HttpTarget, { kind: 'context' }> | undefined;
+      widgets: for (const [wid, w] of Object.entries(manifest.widgets)) {
         if (w.source.op === r.id) {
           const params: Record<string, string> = {};
           for (const p of w.source.params) {
             const v = vars[p] ?? q.get(p);
             if (v !== undefined && v !== null) params[p] = v;
           }
-          return { kind: 'list', widget: wid, params };
+          target = { kind: 'list', widget: wid, params };
+          break;
         }
         const last = values[values.length - 1];
-        if (w.lookup?.op === r.id && last !== undefined) return { kind: 'record', widget: wid, recordId: last };
+        if (w.lookup?.op === r.id && last !== undefined) {
+          target = { kind: 'record', widget: wid, recordId: last };
+          break;
+        }
         for (const [aid, a] of Object.entries(w.actions)) {
-          if (a.execute.op === r.id && last !== undefined) return { kind: 'action', widget: wid, action: aid, recordId: last };
+          if (a.execute.op === r.id && last !== undefined) {
+            target = { kind: 'action', widget: wid, action: aid, recordId: last };
+            break widgets;
+          }
         }
       }
-      return undefined;
+      // A read another widget maps is still readable as context from this page, when the manifest lists it there.
+      if (target !== undefined && (open === undefined || target.widget === open)) return target;
+      for (const [cid, c] of Object.entries(manifest.context)) {
+        if (c.source.op !== r.id || r.method !== 'GET') continue;
+        const params: Record<string, string> = {};
+        for (const p of c.source.params) {
+          const v = vars[p] ?? q.get(p);
+          if (v !== undefined && v !== null) params[p] = v;
+        }
+        return { kind: 'context', key: cid, params };
+      }
+      return target;
     }
     return undefined;
   };

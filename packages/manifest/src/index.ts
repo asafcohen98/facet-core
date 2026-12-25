@@ -143,10 +143,31 @@ export const WidgetSpec = z.strictObject({
 });
 export type WidgetSpec = z.infer<typeof WidgetSpec>;
 
+/** A dot path to one plain value in a response, e.g. `limits.currentUsage.channels`. */
+const fieldPath = z.string().regex(/^(?!.*(?:^|\.)(?:__proto__|constructor|prototype)(?:\.|$))[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,5}$/, { error: 'a dot path of field names, as the API names them' });
+
+/**
+ * Background settings a lifted page reads around its main list: the shop's settings, the list of channels,
+ * the plan's limits. The organisation's own configuration, not customer records. Only the fields listed pass,
+ * each a plain value (or a list of them); every read is checked against `requires` and logged.
+ */
+export const ContextSpec = z.strictObject({
+  label: text(120),
+  /** The read op, and which of the page's own arguments it may pass on. */
+  source: z.strictObject({ op, params: z.array(prop).max(10).default([]) }),
+  /** The fields that pass, as dot paths from each record (from each item when the answer is a list). */
+  fields: z.array(fieldPath).min(1).max(200),
+  requires: Requires.default({}),
+  /** Only these widgets' pages may read it. Absent: any widget's page. */
+  widgets: z.array(key).min(1).max(50).optional(),
+});
+export type ContextSpec = z.infer<typeof ContextSpec>;
+
 const ManifestDoc = z.strictObject({
   version: z.literal(1),
   approvals: z.strictObject({ ttlSeconds: z.number().int().min(60).max(7 * 86_400) }).default({ ttlSeconds: 86_400 }),
   widgets: z.record(key, WidgetSpec),
+  context: z.record(key, ContextSpec).default({}),
 });
 
 export interface Manifest extends z.infer<typeof ManifestDoc> {
@@ -171,6 +192,7 @@ function flagsOf(doc: z.infer<typeof ManifestDoc>): string[] {
       for (const r of a.rules) if (!isDelegate(r)) fromConds(r.when);
     }
   }
+  for (const c of Object.values(doc.context)) if (c.requires.flag !== undefined) out.add(c.requires.flag);
   return [...out].sort();
 }
 
@@ -208,6 +230,10 @@ export function loadManifest(yamlText: string): Manifest {
         }
       }
     }
+  }
+  for (const [cid, c] of Object.entries(doc.context)) {
+    for (const w of c.widgets ?? []) if (!Object.hasOwn(doc.widgets, w)) problems.push(`context.${cid}.widgets: ${w} is not a widget`);
+    if (new Set(c.fields).size !== c.fields.length) problems.push(`context.${cid}.fields: a field is listed twice`);
   }
   if (problems.length > 0) throw new ManifestError(problems.join('\n'));
   return { ...doc, flags: flagsOf(doc) };
@@ -315,8 +341,43 @@ export function manifestOps(m: Manifest): string[] {
       for (const r of a.rules) if (isDelegate(r)) ops.add(r.delegate.op);
     }
   }
+  for (const c of Object.values(m.context)) ops.add(c.source.op);
   return [...ops].sort();
 }
+
+const isPlain = (v: unknown) => v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+
+/**
+ * Only the listed fields of a context read: each path keeps the plain value (or list of plain values) at it,
+ * and nothing else. A list anywhere along a path is kept as a list, each item cut the same way. An object at
+ * a path passes nothing: its own fields must be listed.
+ */
+export function pickFields(value: unknown, paths: readonly string[]): unknown {
+  if (Array.isArray(value)) return value.map((v) => pickFields(v, paths));
+  if (typeof value !== 'object' || value === null) return null;
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  const deeper = new Map<string, string[]>();
+  for (const p of paths) {
+    const dot = p.indexOf('.');
+    if (dot < 0) {
+      if (!Object.hasOwn(src, p)) continue;
+      const v = src[p];
+      if (isPlain(v)) out[p] = v;
+      else if (Array.isArray(v) && v.every(isPlain)) out[p] = [...(v as unknown[])];
+      continue;
+    }
+    const head = p.slice(0, dot);
+    deeper.set(head, [...(deeper.get(head) ?? []), p.slice(dot + 1)]);
+  }
+  for (const [head, rest] of deeper) {
+    if (!Object.hasOwn(src, head)) continue;
+    const v = src[head];
+    out[head] = v === null ? null : pickFields(v, rest);
+  }
+  return out;
+}
+
 export * from './generate';
 export * from './connect';
 

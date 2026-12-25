@@ -212,11 +212,41 @@ connection's `edges` and `pageInfo`. Give Cordon's MCP server your schema in `CO
   withheld from this person, or one Cordon does not hold, is null.
 - **A widget's record field** (`warehouse(id:)`) answers a record from this person's render of the widget.
 - **An action's mutation** goes through the Action Gate with the capability minted for that record.
+- **A context entry's field** (below) comes back with only the fields the entry lists.
 - **Any other root field** is null, with an error that says Cordon does not answer it inside an agent.
 
-Saleor's warehouse list query reaches Saleor this way, through the gates, and comes back in Saleor's own
-shape. The dashboard also asks, as it starts, for its shop's settings and limits and for its channels, which
-no widget maps, and it does not run without them.
+### Background settings a page reads (`context`)
+
+A real page reads more than its list. As it starts, Saleor's warehouse page asks for its shop's limits, a
+shop setting and its channels, and it does not run without them. These are the organisation's own settings,
+not customer records, so they need no widget. List them under `context` in the manifest:
+
+```yaml
+context:
+  shop:
+    label: Shop settings
+    source: { op: shop }
+    fields: [id, useLegacyShippingZoneStockAvailability, limits.currentUsage.channels, limits.allowedUsage.channels]
+  channels:
+    label: Channels
+    source: { op: channels }
+    fields: [id, name, warehouses.id]
+    requires: { permission: "channels:read" }   # optional, like a widget's
+    widgets: [warehouses]                         # optional: only these widgets' pages may read it
+```
+
+- **Only the listed fields pass.** Each is a dot path to a plain value (or a list of them), from each record,
+  and through lists (`warehouses.id` is the id of each of a channel's warehouses). An object at a path passes
+  nothing: list its own fields. Any other field the page asks for is null.
+- **Cordon asks for no more.** A GraphQL backend is sent a query for just these fields; a REST response is cut
+  to them before it leaves the proxy.
+- **Every read is checked and logged.** The entry's `requires` is checked for the person, as for a widget,
+  and each read goes into the audit log (`context:<name>`, who, from which widget's page, what was sent).
+- **A read another widget maps** (the channels widget, say) is still answered as context from another
+  widget's page, with only these fields.
+
+With `shop` and `channels` listed, Saleor's warehouse page opens inside the agent with its real warehouses,
+read through the gates.
 
 ### A page too large for one file
 

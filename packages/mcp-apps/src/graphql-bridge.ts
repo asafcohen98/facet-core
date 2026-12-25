@@ -6,7 +6,9 @@
 //                                and nodes, `__typename`s from the schema), with only the fields this person
 //                                may see: a field the gate withheld, or one Cordon does not hold, is null;
 //   - a widget's record field -> the same record, from this person's latest render of that widget;
-//   - an action's mutation    -> the Action Gate, with the capability minted for that record at render.
+//   - an action's mutation    -> the Action Gate, with the capability minted for that record at render;
+//   - a context entry's field -> Cordon reads it with only the fields the manifest lists (the shop's
+//                                settings, its channels), checked against the entry's `requires`, logged.
 // Any other root field is null, with an error that says Cordon does not answer it inside an agent.
 import type { RestOp } from '@facet/adapters';
 import type { Manifest } from '@facet/manifest';
@@ -22,7 +24,8 @@ type Json = Record<string, unknown>;
 export type GraphqlTarget =
   | { readonly kind: 'list'; readonly widget: string; readonly params: Record<string, string>; readonly unwrap?: 'nodes' | 'edges' | undefined }
   | { readonly kind: 'record'; readonly widget: string; readonly recordId: string }
-  | { readonly kind: 'action'; readonly widget: string; readonly action: string; readonly recordId: string; readonly input: Record<string, unknown> };
+  | { readonly kind: 'action'; readonly widget: string; readonly action: string; readonly recordId: string; readonly input: Record<string, unknown> }
+  | { readonly kind: 'context'; readonly key: string; readonly params: Record<string, string>; readonly unwrap?: 'nodes' | 'edges' | undefined };
 
 /** One root field of the request: where its answer goes, and what it asks for. */
 export interface GraphqlRootField {
@@ -31,7 +34,11 @@ export interface GraphqlRootField {
   readonly node: FieldNode;
   readonly def: GraphQLField<unknown, unknown> | undefined;
   readonly target: GraphqlTarget | undefined;
+  /** The context entry that reads the same field, for a page whose own widget is not the one the field maps to. */
+  readonly context?: ContextTarget | undefined;
 }
+
+export type ContextTarget = Extract<GraphqlTarget, { kind: 'context' }>;
 
 export interface GraphqlRequest {
   readonly operation: 'query' | 'mutation';
@@ -57,6 +64,20 @@ export function graphqlBridge(schema: GraphQLSchema, ops: Readonly<Record<string
   const byField = { query: new Map<string, string>(), mutation: new Map<string, string>() };
   for (const [id, op] of Object.entries(ops)) if (op.graphql !== undefined) byField[op.graphql.kind].set(op.graphql.field, id);
 
+  const contextOf = (kind: 'query' | 'mutation', field: string, args: Json): ContextTarget | undefined => {
+    const opId = kind === 'query' ? byField.query.get(field) : undefined;
+    if (opId === undefined) return undefined;
+    for (const [cid, c] of Object.entries(manifest.context)) {
+      if (c.source.op !== opId) continue;
+      const params: Record<string, string> = {};
+      for (const p of c.source.params) {
+        const v = args[p];
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') params[p] = String(v);
+      }
+      return { kind: 'context', key: cid, params, unwrap: ops[opId]?.graphql?.unwrap };
+    }
+    return undefined;
+  };
   const targetOf = (kind: 'query' | 'mutation', field: string, args: Json): GraphqlTarget | undefined => {
     const opId = byField[kind].get(field);
     const op = opId === undefined ? undefined : ops[opId];
@@ -90,6 +111,7 @@ export function graphqlBridge(schema: GraphQLSchema, ops: Readonly<Record<string
         }
       }
     }
+    return contextOf(kind, field, args);
     return undefined;
   };
 
@@ -136,7 +158,8 @@ export function graphqlBridge(schema: GraphQLSchema, ops: Readonly<Record<string
           const argDef = def?.args.find((x) => x.name === a.name.value);
           if (argDef !== undefined) args[a.name.value] = valueFromAST(a.value, argDef.type, vars);
         }
-        fields.push({ key: node.alias?.value ?? name, name, node, def, target: name === '__typename' ? undefined : targetOf(kind, name, args) });
+        const target = name === '__typename' ? undefined : targetOf(kind, name, args);
+        fields.push({ key: node.alias?.value ?? name, name, node, def, target, context: target?.kind === 'context' || name === '__typename' ? undefined : contextOf(kind, name, args) });
       }
       return { operation: kind, fields, ctx: { fragments, vars } };
     },
