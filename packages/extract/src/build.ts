@@ -11,6 +11,60 @@ import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
 import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
 
+/**
+ * Old font formats a font also offers as WOFF or WOFF2, left out: every browser an agent runs in reads WOFF,
+ * and inlined, the fallbacks (EOT for old Internet Explorer, SVG for old iOS, TrueType) can double a page.
+ */
+export function trimFontFallbacks(css: string): string {
+  return css.replace(/@font-face\s*\{/g, '\u0000$&').split('\u0000').map((part) => {
+    if (!part.startsWith('@font-face')) return part;
+    const close = closing(part, part.indexOf('{'));
+    if (close < 0) return part;
+    const body = part.slice(part.indexOf('{') + 1, close);
+    const decls = splitTop(body, ';');
+    if (!decls.some((d) => /^\s*src\s*:/.test(d) && /format\(\s*['"]?woff2?['"]?\s*\)/.test(d))) return part;
+    const kept = decls.flatMap((d) => {
+      if (!/^\s*src\s*:/.test(d)) return [d];
+      const list = splitTop(d.slice(d.indexOf(':') + 1), ',').filter((e) => !/format\(\s*['"]?(embedded-opentype|svg|truetype)['"]?\s*\)/.test(e) && !/^\s*url\((?:[^)]*\.eot|data:application\/vnd\.ms-fontobject)[^)]*\)\s*$/.test(e));
+      return list.length === 0 ? [] : [`src:${list.join(',')}`];
+    });
+    return `${part.slice(0, part.indexOf('{') + 1)}${kept.join(';')}${part.slice(close)}`;
+  }).join('');
+}
+
+/** Splits on a separator outside parentheses and quotes (a data URL holds `;` and `,`). */
+function splitTop(s: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote !== '') { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (c === sep && depth === 0) { out.push(s.slice(from, i)); from = i + 1; }
+  }
+  out.push(s.slice(from));
+  return out.filter((x) => x.trim() !== '');
+}
+
+/** Where the block opened at `open` closes. */
+function closing(s: string, open: number): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = open; i < s.length; i++) {
+    const c = s[i];
+    if (quote !== '') { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (c === '}' && depth === 0) return i;
+  }
+  return -1;
+}
+
 /** Each reference to a built asset (assets/x.svg, ./assets/x.svg or /assets/x.svg) as its data URL. */
 export function inlineAssets(code: string, assets: readonly (readonly [string, string])[]): string {
   let out = code;
@@ -67,7 +121,8 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 export function runtimeModule(apiOrigins: readonly string[], relative: boolean): string {
   return [
     `import { App } from ${JSON.stringify(extApps)};`,
-    `import { installCordonNetwork, mcpTransport } from ${JSON.stringify(here('./runtime.ts'))};`,
+    `import { installCordonNetwork, keepFormsInPage, mcpTransport } from ${JSON.stringify(here('./runtime.ts'))};`,
+    `keepFormsInPage(globalThis);`,
     `const app = new App({ name: 'cordon-widget', version: '1.0.0' }, {}, { autoResize: true });`,
     // Before connecting, so the tool result with the open view's key is not missed.
     `const toCordon = mcpTransport(app);`,
@@ -171,7 +226,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       }
     }
   }
-  css = inlineAssets(css, assets);
+  css = inlineAssets(trimFontFallbacks(css), assets);
   js = inlineAssets(js, assets);
   const title = escapeHtml(opts.title ?? opts.widget.exportName);
   const html = `<!doctype html>

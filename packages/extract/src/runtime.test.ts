@@ -89,3 +89,17 @@ describe('installCordonNetwork', () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe('forms inside an agent', () => {
+  it('never navigate the frame, and the app still gets its submit event', async () => {
+    const { keepFormsInPage } = await import('./runtime');
+    const target = new EventTarget();
+    keepFormsInPage(target);
+    let seen = false;
+    target.addEventListener('submit', () => { seen = true; });
+    const e = new Event('submit', { cancelable: true });
+    target.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(seen).toBe(true);
+  });
+});

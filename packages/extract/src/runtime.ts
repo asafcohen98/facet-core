@@ -79,6 +79,15 @@ async function bodyText(body: unknown): Promise<string | undefined> {
   throw new TypeError('Cordon: this request body type is not supported inside an agent');
 }
 
+/**
+ * Inside an agent the page sits in a sandboxed frame that never navigates, so a form's own submission can
+ * only fail (and an app that left it to the browser shows an error). The app's handlers still run: only
+ * the browser's navigation is stopped, before any of them.
+ */
+export function keepFormsInPage(target: Pick<EventTarget, 'addEventListener'>): void {
+  target.addEventListener('submit', (e) => { e.preventDefault(); }, { capture: true });
+}
+
 export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalThis = globalThis): CordonNetwork {
   const net: CordonNetwork = { blocked: [], sent: [] };
   const refuse = (where: string) => {

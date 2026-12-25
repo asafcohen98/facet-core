@@ -83,3 +83,17 @@ describe('assets Vite keeps apart', () => {
     expect(inlineAssets(css, [['assets/m-1.svg', 'data:image/svg+xml;base64,AA==']])).toBe("@font-face{src:url(data:image/svg+xml;base64,AA==#montserrat) format('svg'),url(data:image/svg+xml;base64,AA==)}");
   });
 });
+
+describe('old font formats', () => {
+  it('are left out when the font comes as WOFF too', async () => {
+    const { trimFontFallbacks } = await import('./build');
+    const css = "@font-face{font-family:G;src:url(a.eot);src:url(a.eot?#iefix) format('embedded-opentype'),url(a.woff2) format('woff2'),url(a.woff) format('woff'),url(a.ttf) format('truetype'),url(a.svg#g) format('svg')}@font-face{font-family:H;src:url(h.ttf) format('truetype')}";
+    expect(trimFontFallbacks(css)).toBe("@font-face{font-family:G;src:url(a.woff2) format('woff2'),url(a.woff) format('woff')}@font-face{font-family:H;src:url(h.ttf) format('truetype')}");
+  });
+
+  it('reads declarations made of data URLs, which hold ; and ,', async () => {
+    const { trimFontFallbacks } = await import('./build');
+    const css = '.a{color:red}@font-face{font-family:V;src:url(data:application/vnd.ms-fontobject;base64,AA==);src:url(data:application/vnd.ms-fontobject;base64,AA==)format("embedded-opentype"),url(data:font/woff;base64,BB==)format("woff"),url(data:image/svg+xml;base64,CC==#v)format("svg");font-weight:400}';
+    expect(trimFontFallbacks(css)).toBe('.a{color:red}@font-face{font-family:V;src:url(data:font/woff;base64,BB==)format("woff");font-weight:400}');
+  });
+});
