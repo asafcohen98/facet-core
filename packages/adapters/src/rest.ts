@@ -185,7 +185,7 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
     // A GET never carries a body (Stripe's description gives its list reads an empty form one).
     const sent = op.body === undefined || op.method === 'GET' ? undefined : op.body.filter((k) => values[k] !== undefined).map((k) => [k, values[k]] as const);
     const body = sent === undefined ? undefined
-      : op.form === true ? new URLSearchParams(sent.filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').map(([k, v]) => [k, String(v)])).toString()
+      : op.form === true ? new URLSearchParams(sent.filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').map(([k, v]): [string, string] => [k, String(v)])).toString()
       : JSON.stringify(Object.fromEntries(sent));
     const auth = await authHeaders(ctx);
     let res: Response;
