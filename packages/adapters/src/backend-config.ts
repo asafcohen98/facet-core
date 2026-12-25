@@ -31,12 +31,25 @@ function deref(spec: Json, v: unknown): Json | undefined {
   return cur;
 }
 
+const GraphqlCallSchema = z.object({
+  kind: z.enum(['query', 'mutation']), field: z.string().regex(NAME), document: z.string().min(1).max(20_000),
+  args: z.array(z.string().regex(NAME)).max(50), idArg: z.string().regex(NAME).optional(), input: z.string().regex(NAME).optional(), unwrap: z.enum(['nodes', 'edges']).optional(),
+});
+/** An operation the API description built from a GraphQL schema carries what to send (see @facet/manifest's loadApiDescription). */
+function graphqlCallOf(v: unknown): RestOp['graphql'] {
+  if (v === undefined) return undefined;
+  const r = GraphqlCallSchema.safeParse(v);
+  if (!r.success) throw new Error('x-cordon-graphql: not a GraphQL operation Cordon can send');
+  const g = r.data;
+  return { kind: g.kind, field: g.field, document: g.document, args: g.args, ...(g.idArg === undefined ? {} : { idArg: g.idArg }), ...(g.input === undefined ? {} : { input: g.input }), ...(g.unwrap === undefined ? {} : { unwrap: g.unwrap }) };
+}
+
 /**
  * Every operation with an operationId in an OpenAPI 3 document, as REST operations: query keys from its
  * `in: query` parameters, body keys from the properties of its JSON request body.
  */
-export function opsFromOpenApi(specText: string): Record<string, RestOp> {
-  const spec = obj(parse(specText, { maxAliasCount: 0 }));
+export function opsFromOpenApi(specText: string | Record<string, unknown>): Record<string, RestOp> {
+  const spec = typeof specText === 'string' ? obj(parse(specText, { maxAliasCount: 0 })) : obj(specText);
   const paths = obj(spec?.paths);
   if (spec === undefined || paths === undefined) throw new Error('not an OpenAPI document: no paths');
   const ops: Record<string, RestOp> = {};
@@ -57,6 +70,8 @@ export function opsFromOpenApi(specText: string): Record<string, RestOp> {
       const media = content === undefined ? undefined : (content['application/json'] ?? Object.entries(content).find(([t]) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t))?.[1]);
       const schema = deref(spec, obj(obj(media)?.schema));
       const body = schema === undefined ? undefined : Object.keys(obj(schema.properties) ?? {});
+      const graphql = graphqlCallOf(op['x-cordon-graphql']);
+      if (graphql !== undefined) { ops[id] = { method: 'POST', path: '', graphql }; continue; }
       ops[id] = { method: m.toUpperCase() as RestOp['method'], path, ...(query.length === 0 ? {} : { query }), ...(body === undefined ? {} : { body }) };
     }
   }

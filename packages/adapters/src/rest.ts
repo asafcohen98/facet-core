@@ -10,7 +10,50 @@ export interface RestOp {
   readonly path: string;
   readonly query?: readonly string[];
   readonly body?: readonly string[];
+  /** A GraphQL operation: POSTed to `path` (usually the endpoint itself, '') as `{ query, variables }`. */
+  readonly graphql?: GraphqlCall;
 }
+
+export interface GraphqlCall {
+  readonly kind: 'query' | 'mutation';
+  readonly field: string;
+  readonly document: string;
+  readonly args: readonly string[];
+  /** The argument that takes the record's id, which Cordon passes as `id`. */
+  readonly idArg?: string;
+  /** The one input-object argument a mutation takes: the action's inputs go inside it. */
+  readonly input?: string;
+  readonly unwrap?: 'nodes' | 'edges';
+}
+
+/** The variables of a GraphQL call, from what Cordon passes: the record's id, filters or an action's inputs. */
+export function graphqlVariables(g: GraphqlCall, values: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const vars: Record<string, unknown> = {};
+  for (const a of g.args) {
+    if (a === g.input) continue;
+    const v = Object.hasOwn(values, a) ? values[a] : a === g.idArg ? values.id : undefined;
+    if (v !== undefined) vars[a] = v;
+  }
+  if (g.input !== undefined) vars[g.input] = Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== undefined && k !== g.idArg && !(k === 'id' && g.idArg !== undefined) && !g.args.includes(k)));
+  return vars;
+}
+
+/** The field's value from a GraphQL answer, with a connection's records taken out of `nodes` or `edges`. */
+function graphqlValue(g: GraphqlCall, answer: unknown): { value: unknown; errors: unknown[] } {
+  const a = typeof answer === 'object' && answer !== null ? (answer as { data?: Record<string, unknown> | null; errors?: unknown }) : {};
+  const errors = Array.isArray(a.errors) ? a.errors : [];
+  let value = a.data !== null && typeof a.data === 'object' && Object.hasOwn(a.data, g.field) ? a.data[g.field] : undefined;
+  if (value !== null && typeof value === 'object' && g.unwrap === 'nodes') value = (value as { nodes?: unknown }).nodes;
+  else if (value !== null && typeof value === 'object' && g.unwrap === 'edges') {
+    const edges = (value as { edges?: unknown }).edges;
+    value = Array.isArray(edges) ? edges.map((e) => (typeof e === 'object' && e !== null ? (e as { node?: unknown }).node : undefined)).filter((n) => n !== undefined && n !== null) : edges;
+  }
+  return { value, errors };
+}
+const notFound = (errors: readonly unknown[]) => errors.some((e) => {
+  const code = typeof e === 'object' && e !== null ? (e as { extensions?: { code?: unknown } }).extensions?.code : undefined;
+  return typeof code === 'string' && /not_?found/i.test(code);
+});
 
 export interface RestBackendOptions {
   readonly baseUrl: string;
@@ -20,6 +63,8 @@ export interface RestBackendOptions {
   /** Headers that carry the tenant and the user to the backend. Defaults x-tenant-id and x-user-id. */
   readonly tenantHeader?: string;
   readonly userHeader?: string;
+  /** Send the tenant and user headers (default true). Off for a third party that should not learn who asks. */
+  readonly sendIdentity?: boolean;
   readonly ops: Readonly<Record<string, RestOp>>;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
@@ -42,6 +87,18 @@ async function readCapped(res: Response, max: number): Promise<string> {
     chunks.push(value);
   }
   return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * An operation's address under the API's: the path is appended to the API's own path, as OpenAPI paths sit
+ * under their server (`https://app.example.com/bff` + `/v2/alerts`), never in place of it.
+ */
+export function joinUrl(base: string, path: string): URL {
+  const url = new URL(base);
+  if (path === '') return url;
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
+  url.search = '';
+  return url;
 }
 
 export function buildPath(template: string, params: Readonly<Record<string, unknown>>): { path: string; used: Set<string> } {
@@ -74,11 +131,43 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
     : (ctx) => auth0.headers(ctx);
   const tenantHeader = o.tenantHeader ?? 'x-tenant-id';
   const userHeader = o.userHeader ?? 'x-user-id';
-  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext) => {
+  const identity = (ctx: BackendContext): Record<string, string> => (o.sendIdentity === false ? {} : { [tenantHeader]: ctx.tenantId, [userHeader]: ctx.userId });
+  const callGraphql = async (op: RestOp, g: GraphqlCall, values: Readonly<Record<string, unknown>>, ctx: BackendContext) => {
+    const url = joinUrl(o.baseUrl, op.path);
+    const auth = await authHeaders(ctx);
+    let res: Response;
+    try {
+      res = await doFetch(url, {
+        method: 'POST',
+        headers: {
+          ...auth, ...identity(ctx), accept: 'application/json', 'content-type': 'application/json',
+          ...(ctx.idempotencyKey === undefined || g.kind === 'query' ? {} : { 'idempotency-key': ctx.idempotencyKey }),
+        },
+        body: JSON.stringify({ query: g.document, variables: graphqlVariables(g, values), operationName: `Cordon_${g.field}` }),
+        signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
+        redirect: 'error',
+      });
+    } catch {
+      throw new BackendError('unavailable', 'backend unreachable');
+    }
+    const text = await readCapped(res, o.maxBytes ?? 5 * 1024 * 1024);
+    let parsed: unknown;
+    try {
+      parsed = text === '' ? null : JSON.parse(text);
+    } catch {
+      throw new BackendError('bad_response', 'backend returned non-JSON');
+    }
+    const { value, errors } = graphqlValue(g, parsed);
+    // GraphQL answers 200 with `errors` for a failed field: the call failed if the field came back empty.
+    const failed = !res.ok || (errors.length > 0 && (value === undefined || value === null));
+    return { status: failed && notFound(errors) ? 404 : res.status, ok: !failed, body: failed ? { errors } : (value ?? null), graphql: true as const };
+  };
+  const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext): Promise<{ status: number; ok: boolean; body: unknown; graphql?: true }> => {
     const op = Object.hasOwn(o.ops, opName) ? o.ops[opName] : undefined;
     if (op === undefined) throw new BackendError('unknown_op', `unknown op ${opName}`);
+    if (op.graphql !== undefined) return callGraphql(op, op.graphql, values, ctx);
     const { path, used } = buildPath(op.path, values);
-    const url = new URL(path, o.baseUrl);
+    const url = joinUrl(o.baseUrl, path);
     for (const q of op.query ?? []) {
       const v = values[q];
       if (!used.has(q) && (typeof v === 'string' || typeof v === 'number')) url.searchParams.set(q, String(v));
@@ -90,7 +179,7 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
       res = await doFetch(url, {
         method: op.method,
         headers: {
-          ...auth, [tenantHeader]: ctx.tenantId, [userHeader]: ctx.userId, accept: 'application/json',
+          ...auth, ...identity(ctx), accept: 'application/json',
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           // The same key for the same action (Cordon derives it from the capability or the approval), so a retry never runs twice.
           ...(ctx.idempotencyKey === undefined || op.method === 'GET' ? {} : { 'idempotency-key': ctx.idempotencyKey }),
@@ -116,12 +205,30 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
   return {
     async read(op, params, ctx) {
       const r = await call(op, params, ctx);
-      if (r.status === 404) throw new BackendError('not_found', 'not found');
+      if (r.status === 404 || (r.graphql === true && r.ok && r.body === null)) throw new BackendError('not_found', 'not found');
       if (!r.ok) throw new BackendError('unavailable', `backend answered ${String(r.status)}`);
       return r.body;
     },
     async execute(op, input, ctx) {
-      return call(op, input, ctx);
+      const { status, ok, body } = await call(op, input, ctx);
+      return { status, ok, body };
     },
+  };
+}
+
+/**
+ * Several backends as one: an operation named `name.op` goes to the backend registered as `name` (a BFF, a
+ * third-party API), any other to the main one.
+ */
+export function routeBackends(main: BackendAdapter, others: Readonly<Record<string, BackendAdapter>>): BackendAdapter {
+  const pick = (op: string): [BackendAdapter, string] => {
+    const dot = op.indexOf('.');
+    const name = dot > 0 ? op.slice(0, dot) : '';
+    const other = Object.hasOwn(others, name) ? others[name] : undefined;
+    return other === undefined ? [main, op] : [other, op.slice(dot + 1)];
+  };
+  return {
+    read: (op, params, ctx) => { const [b, name] = pick(op); return b.read(name, params, ctx); },
+    execute: (op, input, ctx) => { const [b, name] = pick(op); return b.execute(name, input, ctx); },
   };
 }

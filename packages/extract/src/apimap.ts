@@ -1,8 +1,7 @@
 // Tells, for each API call a lifted widget makes, whether Cordon can answer it: which operation of the
 // company's API description it is, and which widget or action of the manifest uses that operation. A call
 // that is in neither will fail inside an agent, because Cordon answers only what the manifest maps.
-import { isDelegate, loadManifest } from '@facet/manifest';
-import { parse } from 'yaml';
+import { isDelegate, loadApiDescription, loadManifest } from '@facet/manifest';
 
 export interface CallMapping {
   /** The operationId the call matches in the API description, if any. */
@@ -16,7 +15,7 @@ export type ApiMap = (method: string, path: string) => CallMapping;
 const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options'];
 
 export function apiMap(openapiText: string, manifestText?: string): ApiMap {
-  const spec = parse(openapiText) as { servers?: { url?: string }[]; paths?: Record<string, Record<string, { operationId?: string }>> };
+  const spec = loadApiDescription(openapiText).doc as { servers?: { url?: string }[]; paths?: Record<string, Record<string, { operationId?: string }>> };
   let base = '';
   const server = spec.servers?.[0]?.url;
   if (typeof server === 'string') {

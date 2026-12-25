@@ -15,6 +15,16 @@ const REF = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
 const secret = z.string().regex(REF, 'a secret goes in as an ${ENV_VAR} reference, never as its value');
 const url = z.url();
 
+/** Where an API's description comes from: a file in the repository, its URL, or `auto` (ask the running service). */
+const source = z.string().min(1).max(2000);
+const oneSource = (a: { openapi?: string | undefined; graphql?: string | undefined; ops?: string | undefined }) => [a.openapi, a.graphql, a.ops].filter((x) => x !== undefined).length <= 1;
+const apiAuth = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('cordon-jwt'), audience: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('service-key'), key: secret }).strict(),
+  z.object({ kind: z.literal('client-credentials'), tokenUrl: url, clientId: z.string().min(1), clientSecret: secret, scope: z.string().optional(), audience: z.string().optional() }).strict(),
+  z.object({ kind: z.literal('none') }).strict(),
+]);
+
 export const FRAMEWORKS = ['react', 'vue', 'svelte', 'angular'] as const;
 export const AGENT_HOSTS = ['claude', 'chatgpt', 'copilot', 'cursor'] as const;
 
@@ -32,20 +42,36 @@ export const StackFile = z.object({
     app: z.string().min(1).max(200),
     main: z.string().max(200).optional(),
   }).strict()).max(20).default([]),
-  /** The vendor's API: where it runs, what it offers and how Cordon calls it. */
+  /**
+   * The vendor's API: where it runs, what it offers and how Cordon calls it. What it offers comes from one of
+   * `openapi` (an OpenAPI 3 or Swagger 2.0 file, its URL, or `auto` to ask the running service), `graphql`
+   * (a schema file, its URL, or `auto` to introspect `url`, the GraphQL endpoint) or `ops` (a YAML ops file).
+   */
   api: z.object({
     url,
-    openapi: z.string().max(300).optional(),
+    openapi: source.optional(),
+    graphql: source.optional(),
     ops: z.string().max(300).optional(),
-    auth: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('cordon-jwt'), audience: z.string().min(1) }).strict(),
-      z.object({ kind: z.literal('service-key'), key: secret }).strict(),
-      z.object({ kind: z.literal('client-credentials'), tokenUrl: url, clientId: z.string().min(1), clientSecret: secret, scope: z.string().optional(), audience: z.string().optional() }).strict(),
-      z.object({ kind: z.literal('none') }).strict(),
-    ]),
+    auth: apiAuth,
     tenantHeader: z.string().max(80).optional(),
     userHeader: z.string().max(80).optional(),
-  }).strict(),
+  }).strict().refine(oneSource, { message: 'give one of openapi, graphql or ops' }),
+  /**
+   * The other APIs the vendor's app calls and Cordon calls too: a BFF, third-party services. The manifest names
+   * their operations `name.operationId`. `identity: true` sends them who asks (tenant and user headers);
+   * off by default, so a third party learns nothing about the vendor's customers.
+   */
+  apis: z.array(z.object({
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'lowercase letters, digits and "_"'),
+    url,
+    openapi: source.optional(),
+    graphql: source.optional(),
+    ops: z.string().max(300).optional(),
+    auth: apiAuth,
+    identity: z.boolean().default(false),
+    tenantHeader: z.string().max(80).optional(),
+    userHeader: z.string().max(80).optional(),
+  }).strict().refine((a) => oneSource(a) && [a.openapi, a.graphql, a.ops].some((x) => x !== undefined), { message: 'give one of openapi, graphql or ops' })).max(20).default([]),
   /** The rules file: what each widget shows and each action needs. */
   manifest: z.string().max(300).optional(),
   /** How the vendor's customers sign in. */
@@ -111,8 +137,20 @@ export function stackEnv(s: StackFile, env: Env = {}): Record<string, string> {
   if (s.frontend.length > 0) put('CORDON_FRONTEND', JSON.stringify(s.frontend));
   put('CORDON_BACKEND_URL', s.api.url);
   put('CORDON_BACKEND_OPENAPI', s.api.openapi);
+  put('CORDON_BACKEND_GRAPHQL', s.api.graphql);
   put('FACET_OPENAPI', s.api.openapi);
   put('CORDON_BACKEND_OPS', s.api.ops);
+  if (s.apis.length > 0) {
+    const authOf = (a: StackFile['apis'][number], i: number) => {
+      const x = a.auth;
+      return x.kind === 'service-key' ? { kind: x.kind, key: resolveSecret(x.key, env, `apis.${String(i)}.auth.key`) }
+        : x.kind === 'client-credentials' ? { ...x, clientSecret: resolveSecret(x.clientSecret, env, `apis.${String(i)}.auth.clientSecret`) }
+        : x;
+    };
+    put('CORDON_APIS', JSON.stringify(s.apis.map((a, i) => ({ ...a, auth: authOf(a, i) }))));
+    // As the file wrote them (secrets as references), for the Stack page and the file it exports.
+    put('CORDON_APIS_DECLARED', JSON.stringify(s.apis));
+  }
   put('CORDON_BACKEND_TENANT_HEADER', s.api.tenantHeader);
   put('CORDON_BACKEND_USER_HEADER', s.api.userHeader);
   const a = s.api.auth;
@@ -224,6 +262,20 @@ function frontendOf(env: Env): StackView['frontend'] {
   }
 }
 
+const apiStyle = (env: Env) => (env.CORDON_BACKEND_GRAPHQL !== undefined || env.CORDON_BACKEND_SPEC_KIND === 'graphql' ? 'GraphQL' : 'REST');
+
+/** The other APIs as the stack file declared them (secrets still as references). */
+function declaredApis(env: Env): StackFile['apis'] {
+  const text = env.CORDON_APIS_DECLARED?.trim();
+  if (text === undefined || text === '') return [];
+  try {
+    const r = StackFile.shape.apis.safeParse(JSON.parse(text));
+    return r.success ? r.data : [];
+  } catch {
+    return [];
+  }
+}
+
 /** The setup as the console shows it, read from the effective environment (after the stack file). */
 export function describeStack(env: Env, stackPath?: string): StackView {
   const identity = env.CORDON_IDENTITY_PROVIDER ?? (env.FACET_AUTH === 'oidc' ? 'oidc' : 'demo');
@@ -244,8 +296,14 @@ export function describeStack(env: Env, stackPath?: string): StackView {
       facts: Object.fromEntries(frontend.map((f) => [f.name, f.app])),
     },
     {
-      id: 'api', name: 'Your API', kind: { 'cordon-jwt': 'REST, a token Cordon signs per call', 'service-key': 'REST, a service key', 'client-credentials': 'REST, OAuth client credentials', none: 'REST, no credentials' }[env.CORDON_BACKEND_AUTH ?? 'service-key'] ?? 'REST',
-      facts: facts({ Address: env.CORDON_BACKEND_URL ?? env.BILLING_URL, 'Operations from': env.CORDON_BACKEND_OPENAPI ?? env.CORDON_BACKEND_OPS ?? 'the demo billing API', Rules: env.FACET_MANIFEST }),
+      id: 'api', name: 'Your API',
+      kind: `${apiStyle(env)}, ${{ 'cordon-jwt': 'a token Cordon signs per call', 'service-key': 'a service key', 'client-credentials': 'OAuth client credentials', none: 'no credentials' }[env.CORDON_BACKEND_AUTH ?? 'service-key'] ?? 'credentials'}`,
+      facts: facts({
+        Address: env.CORDON_BACKEND_URL ?? env.BILLING_URL,
+        'Operations from': env.CORDON_BACKEND_SPEC_SOURCE ?? env.CORDON_BACKEND_GRAPHQL ?? env.CORDON_BACKEND_OPENAPI ?? env.CORDON_BACKEND_OPS ?? 'the demo billing API',
+        ...Object.fromEntries(declaredApis(env).map((a) => [`API ${a.name}`, `${a.url}${a.identity === true ? '' : ' (not told who asks)'}`])),
+        Rules: env.FACET_MANIFEST,
+      }),
     },
     {
       id: 'signIn', name: "Your customers' sign-in", kind: identity === 'oidc' ? 'OIDC' : 'Demo sign-in',
@@ -272,7 +330,7 @@ export function describeStack(env: Env, stackPath?: string): StackView {
       }),
     },
   ];
-  const spec = env.CORDON_BACKEND_OPENAPI ?? env.FACET_OPENAPI;
+  const spec = env.CORDON_BACKEND_SPEC_SOURCE ?? env.CORDON_BACKEND_OPENAPI ?? env.FACET_OPENAPI;
   return {
     product: env.CORDON_PRODUCT ?? 'Your product',
     source: stackPath === undefined ? { kind: 'environment' } : { kind: 'file', path: stackPath },
@@ -305,13 +363,17 @@ export function exportStack(env: Env): string {
     frontend: v.frontend.length === 0 ? undefined : v.frontend,
     api: pick({
       url: env.CORDON_BACKEND_URL ?? env.BILLING_URL ?? 'http://127.0.0.1:4200',
-      openapi: env.CORDON_BACKEND_OPENAPI, ops: env.CORDON_BACKEND_OPS,
+      ...(apiStyle(env) === 'GraphQL'
+        ? { graphql: env.CORDON_BACKEND_SPEC_SOURCE ?? env.CORDON_BACKEND_GRAPHQL }
+        : { openapi: env.CORDON_BACKEND_SPEC_SOURCE ?? env.CORDON_BACKEND_OPENAPI }),
+      ops: env.CORDON_BACKEND_OPS,
       auth: authKind === 'cordon-jwt' ? { kind: authKind, audience: env.CORDON_BACKEND_AUDIENCE ?? '' }
         : authKind === 'client-credentials' ? pick({ kind: authKind, tokenUrl: env.CORDON_BACKEND_TOKEN_URL, clientId: env.CORDON_BACKEND_CLIENT_ID, clientSecret: '${CORDON_BACKEND_CLIENT_SECRET}', scope: env.CORDON_BACKEND_SCOPE, audience: env.CORDON_BACKEND_AUDIENCE })
         : authKind === 'none' ? { kind: authKind }
         : { kind: 'service-key', key: env.CORDON_BACKEND_SERVICE_KEY !== undefined ? '${CORDON_BACKEND_SERVICE_KEY}' : '${BILLING_SERVICE_KEY}' },
       tenantHeader: env.CORDON_BACKEND_TENANT_HEADER, userHeader: env.CORDON_BACKEND_USER_HEADER,
     }),
+    apis: declaredApis(env).length === 0 ? undefined : declaredApis(env),
     manifest: env.FACET_MANIFEST,
     signIn: env.CORDON_IDENTITY_PROVIDER === 'oidc' ? pick({
       kind: 'oidc', issuer: env.CORDON_OIDC_ISSUER, jwksUrl: env.CORDON_OIDC_JWKS_URL, audience: env.CORDON_OIDC_AUDIENCE,

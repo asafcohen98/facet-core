@@ -37,6 +37,66 @@ tenants: [northwind, globex]
   a setting in the environment overrides its line, so one deployment can change one thing.
 - **`docker compose run --rm check`** reads the file first, as Cordon does, and stops on a mistake.
 
+## Your APIs, whatever they are written in
+
+Cordon reads what your API offers from one of these, under `api` (and under each entry of `apis`):
+
+| You have | Write | Cordon does |
+| :--- | :--- | :--- |
+| An OpenAPI 3 file | `openapi: /config/openapi.yaml` | reads it |
+| A Swagger 2.0 file (older Java and Node services, springfox, swagger-jsdoc) | `openapi: /config/swagger.json` | converts it to OpenAPI 3 |
+| A service that serves its own description | `openapi: auto` | asks the running service at the paths frameworks use, below |
+| A description hosted somewhere else | `openapi: https://…/openapi.json` | fetches it at start-up (your API's key is never sent there) |
+| A GraphQL API | `graphql: auto`, or `graphql: /config/schema.graphql` | introspects `url` (the GraphQL endpoint), or reads the schema; each Query and Mutation field becomes an operation |
+| No description at all | `ops: /config/ops.yaml` | uses your list of `method` and `path` per operation |
+
+`openapi: auto` tries, in order: `/openapi.json` and `/openapi.yaml` (FastAPI, Hono, Elysia, Litestar),
+`/v3/api-docs` (Spring with springdoc), `/openapi/v1.json` (ASP.NET Core 9), `/swagger/v1/swagger.json`
+(Swashbuckle), `/api-json` (NestJS), `/swagger.json`, `/api-docs`, `/v2/api-docs`, `/api/schema/` (Django
+with drf-spectacular), and the root (PostgREST and Supabase), all under `url`. When none answers, the
+message lists where it looked.
+
+- **tRPC:** `@trpc/openapi` writes an OpenAPI 3.1 file from your router; point `openapi` at it.
+- **gRPC:** grpc-gateway's `protoc-gen-openapiv2`, or `protoc-gen-connect-openapi` for Connect, writes one
+  from your `.proto` files.
+- **Rails, Laravel, Express:** rswag, Scramble or swagger-jsdoc write one; until then, an `ops` file.
+
+The same goes for `pnpm manifest:generate`, which drafts your manifest from any of them, a URL included:
+`pnpm manifest:generate http://localhost:8000/openapi.json --out config/manifest.yaml`.
+
+With GraphQL, Cordon passes a record's id as `id` and fills the argument that takes it (`alertId: ID!`),
+selects each record's plain fields two levels deep, takes a connection's records out of `nodes` or
+`edges { node }`, and puts an action's inputs inside a mutation's single input object. A mutation that
+answers with `errors` and no data is a failed action, with the API's message.
+
+## Your BFF and third-party APIs
+
+When your app also calls a backend-for-frontend or a third-party service, list them under `apis`. The
+manifest names their operations `name.operationId`:
+
+```yaml
+apis:
+  - name: bff
+    url: https://app.acme.example/bff
+    openapi: auto
+    identity: true                        # send who asks (x-tenant-id, x-user-id), as to your API
+    auth: { kind: cordon-jwt, audience: acme-bff }
+  - name: payments
+    url: https://api.payments.example
+    openapi: https://specs.payments.example/v1/openapi.yaml
+    auth: { kind: service-key, key: "${PAYMENTS_KEY}" }   # identity is off: the third party learns nothing about your customers
+```
+
+```yaml
+# in the manifest
+source: { op: bff.listAlerts }
+execute: { op: payments.refundCharge }
+```
+
+Each API keeps its own address, description and credentials. An operation's path is added to its API's
+address (`https://app.acme.example/bff` + `/v2/alerts`). The contract check reads every API's description
+at once, so a field your BFF starts returning fails the check like one from your own API.
+
 ## In the console
 
 - **Stack** shows the setup as one picture, each part checked now (the same checks as Integrations), and

@@ -34,7 +34,7 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const PROP = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 const OP = /^[A-Za-z][A-Za-z0-9_./-]{0,119}$/;
 /** Query parameters that page or sort a list: Cordon shows the first page, so they are not filters. */
-const PAGING = /^(page|per_?page|page_?size|page_?token|page_?number|limit|offset|cursor|starting_?after|ending_?before|start_?at|max_?results|sort|sort_?by|order|order_?by|direction|fields|expand|include|count|start|size|after|before|next|prev)$/i;
+const PAGING = /^(page|per_?page|page_?size|page_?token|page_?number|limit|offset|cursor|starting_?after|ending_?before|start_?at|max_?results|sort|sort_?by|order|order_?by|direction|fields|expand|include|count|start|size|after|before|first|last|next|prev)$/i;
 const WRAPPERS = ['data', 'items', 'results', 'records', 'entries', 'values', 'list', 'objects'];
 const obj = (v: unknown): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
 

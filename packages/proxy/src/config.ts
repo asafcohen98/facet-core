@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { BILLING_REST_OPS, clientCredentialsAuth, cordonAssertionAuth, type CordonAssertionOptions, createCerbosPolicy, createOpaPolicy, createPermitPolicy, noBackendAuth, opsFromOpenApi, opsFromYaml, serviceKeyAuth, type RestBackendOptions, type RestOp, type OidcAuthOptions, type PolicyEngine } from '@facet/adapters';
 import { tenantRulesFromJson, type LimitSettings, type TenantRulesSource } from '@facet/engine';
+import { loadApiDescription } from '@facet/manifest';
+import { z } from 'zod';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -95,17 +97,58 @@ export function capabilitiesFromEnv(env: Env): 'store' | { redisUrl: string } {
   return { redisUrl: url };
 }
 
+/** How Cordon proves itself to one API. */
+export type ApiAuth =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'service-key'; readonly key: string }
+  | { readonly kind: 'client-credentials'; readonly tokenUrl: string; readonly clientId: string; readonly clientSecret: string; readonly scope?: string | undefined; readonly audience?: string | undefined }
+  | { readonly kind: 'cordon-jwt'; readonly audience: string };
+
+function backendAuth(a: ApiAuth, issuer: string | undefined, signingKey: CordonAssertionOptions['key'] | undefined) {
+  switch (a.kind) {
+    case 'none': return noBackendAuth;
+    case 'service-key': return serviceKeyAuth(a.key);
+    case 'client-credentials': return clientCredentialsAuth({ tokenUrl: a.tokenUrl, clientId: a.clientId, clientSecret: a.clientSecret, ...(a.scope === undefined ? {} : { scope: a.scope }), ...(a.audience === undefined ? {} : { audience: a.audience }) });
+    case 'cordon-jwt':
+      if (signingKey === undefined) throw new Error('cordon-jwt needs Cordon\'s signing key');
+      if (issuer === undefined || issuer === '') throw new Error('cordon-jwt needs CORDON_PUBLIC_URL (the tokens\' issuer)');
+      return cordonAssertionAuth({ key: signingKey, issuer, audience: a.audience });
+  }
+}
+
+/** The operations an API description file offers: OpenAPI 3, Swagger 2.0 or a GraphQL schema. */
+export const opsFromDescription = (text: string): Record<string, RestOp> => opsFromOpenApi(loadApiDescription(text).doc);
+
+/** The main API's auth, from CORDON_BACKEND_AUTH and its settings. */
+export function mainApiAuth(env: Env): ApiAuth {
+  const kind = env.CORDON_BACKEND_AUTH ?? 'service-key';
+  switch (kind) {
+    case 'none': return { kind };
+    case 'service-key': return { kind, key: env.CORDON_BACKEND_SERVICE_KEY ?? env.BILLING_SERVICE_KEY ?? 'billing_service_key_local_only' };
+    case 'client-credentials': return {
+      kind, tokenUrl: required(env, 'CORDON_BACKEND_TOKEN_URL'), clientId: required(env, 'CORDON_BACKEND_CLIENT_ID'), clientSecret: required(env, 'CORDON_BACKEND_CLIENT_SECRET'),
+      scope: env.CORDON_BACKEND_SCOPE, audience: env.CORDON_BACKEND_AUDIENCE,
+    };
+    case 'cordon-jwt': return { kind, audience: required(env, 'CORDON_BACKEND_AUDIENCE') };
+    default: throw new Error('CORDON_BACKEND_AUTH must be cordon-jwt, service-key, client-credentials or none');
+  }
+}
+
+/** The main API's description file: a GraphQL schema (CORDON_BACKEND_GRAPHQL) or an OpenAPI or Swagger file. */
+export const mainApiSpec = (env: Env): string | undefined => env.CORDON_BACKEND_GRAPHQL ?? env.CORDON_BACKEND_OPENAPI;
+
 /**
- * The company's REST backend, from the environment:
+ * The company's main backend, from the environment:
  *   CORDON_BACKEND_URL (or BILLING_URL)
- *   CORDON_BACKEND_OPENAPI (operations from its OpenAPI file) or CORDON_BACKEND_OPS (a YAML ops file);
- *     neither: the demo billing API's operations
+ *   CORDON_BACKEND_OPENAPI (an OpenAPI 3 or Swagger 2.0 file), CORDON_BACKEND_GRAPHQL (a GraphQL schema, SDL
+ *     or introspection JSON; the URL is the GraphQL endpoint), or CORDON_BACKEND_OPS (a YAML ops file);
+ *     none: the demo billing API's operations. A URL or `auto` is fetched at start-up (see api-sources.ts).
  *   CORDON_BACKEND_AUTH = cordon-jwt (a 60 s token Cordon signs per call; CORDON_BACKEND_AUDIENCE, issuer CORDON_PUBLIC_URL)
  *                       | service-key (CORDON_BACKEND_SERVICE_KEY or BILLING_SERVICE_KEY)
  *                       | client-credentials (CORDON_BACKEND_TOKEN_URL, _CLIENT_ID, _CLIENT_SECRET, _SCOPE?, _AUDIENCE?)
  *                       | none
  *   CORDON_BACKEND_TENANT_HEADER / CORDON_BACKEND_USER_HEADER (defaults x-tenant-id / x-user-id)
- * Every operation the manifest calls must exist, or the proxy refuses to start.
+ * Every operation the manifest calls must exist (here or in another API, see otherApisFromEnv), or the proxy refuses to start.
  */
 export function backendFromEnv(
   env: Env, manifestOps: readonly string[], readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
@@ -113,29 +156,75 @@ export function backendFromEnv(
   signingKey?: CordonAssertionOptions['key'],
 ): RestBackendOptions {
   const baseUrl = env.CORDON_BACKEND_URL ?? env.BILLING_URL ?? 'http://127.0.0.1:4200';
-  const ops: Readonly<Record<string, RestOp>> = env.CORDON_BACKEND_OPENAPI !== undefined
-    ? opsFromOpenApi(readFile(env.CORDON_BACKEND_OPENAPI))
+  const spec = mainApiSpec(env);
+  const ops: Readonly<Record<string, RestOp>> = spec !== undefined
+    ? opsFromDescription(readFile(spec))
     : env.CORDON_BACKEND_OPS !== undefined ? opsFromYaml(readFile(env.CORDON_BACKEND_OPS)) : BILLING_REST_OPS;
-  const missing = manifestOps.filter((op) => !Object.hasOwn(ops, op));
+  const others = otherApiNames(env);
+  const mine = manifestOps.filter((op) => !others.some((n) => op.startsWith(`${n}.`)));
+  const missing = mine.filter((op) => !Object.hasOwn(ops, op));
   if (missing.length > 0) throw new Error(`the manifest calls backend operations that are not configured: ${missing.join(', ')}`);
-  const kind = env.CORDON_BACKEND_AUTH ?? 'service-key';
-  const auth = kind === 'none' ? noBackendAuth
-    : kind === 'client-credentials' ? clientCredentialsAuth({
-      tokenUrl: required(env, 'CORDON_BACKEND_TOKEN_URL'), clientId: required(env, 'CORDON_BACKEND_CLIENT_ID'), clientSecret: required(env, 'CORDON_BACKEND_CLIENT_SECRET'),
-      ...(env.CORDON_BACKEND_SCOPE === undefined ? {} : { scope: env.CORDON_BACKEND_SCOPE }), ...(env.CORDON_BACKEND_AUDIENCE === undefined ? {} : { audience: env.CORDON_BACKEND_AUDIENCE }),
-    })
-    : kind === 'service-key' ? serviceKeyAuth(env.CORDON_BACKEND_SERVICE_KEY ?? env.BILLING_SERVICE_KEY ?? 'billing_service_key_local_only')
-    : kind === 'cordon-jwt' ? cordonAssertionAuth({
-      key: signingKey ?? (() => { throw new Error('CORDON_BACKEND_AUTH=cordon-jwt needs Cordon\'s signing key'); })(),
-      issuer: required(env, 'CORDON_PUBLIC_URL'), audience: required(env, 'CORDON_BACKEND_AUDIENCE'),
-    })
-    : undefined;
-  if (auth === undefined) throw new Error('CORDON_BACKEND_AUTH must be cordon-jwt, service-key, client-credentials or none');
+  const clash = Object.keys(ops).find((op) => others.some((n) => op.startsWith(`${n}.`)));
+  if (clash !== undefined) throw new Error(`the main API's operation ${clash} starts with the name of another API; rename that API`);
   return {
-    baseUrl, ops, auth,
+    baseUrl, ops, auth: backendAuth(mainApiAuth(env), env.CORDON_PUBLIC_URL, signingKey),
     ...(env.CORDON_BACKEND_TENANT_HEADER === undefined ? {} : { tenantHeader: env.CORDON_BACKEND_TENANT_HEADER }),
     ...(env.CORDON_BACKEND_USER_HEADER === undefined ? {} : { userHeader: env.CORDON_BACKEND_USER_HEADER }),
   };
+}
+
+const ApiAuthSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('none') }).strict(),
+  z.object({ kind: z.literal('service-key'), key: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('client-credentials'), tokenUrl: z.url(), clientId: z.string().min(1), clientSecret: z.string().min(1), scope: z.string().optional(), audience: z.string().optional() }).strict(),
+  z.object({ kind: z.literal('cordon-jwt'), audience: z.string().min(1) }).strict(),
+]);
+/** One more API Cordon calls, as CORDON_APIS lists it. */
+export const OtherApi = z.object({
+  /** Its operations are named `name.operationId` in the manifest. */
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'lowercase letters, digits and "_"'),
+  url: z.url(),
+  openapi: z.string().max(2000).optional(),
+  graphql: z.string().max(2000).optional(),
+  ops: z.string().max(300).optional(),
+  auth: ApiAuthSchema,
+  /** Send the tenant and user headers. Default false: a third party learns nothing of who asks. */
+  identity: z.boolean().default(false),
+  tenantHeader: z.string().max(80).optional(),
+  userHeader: z.string().max(80).optional(),
+}).strict().refine((a) => [a.openapi, a.graphql, a.ops].filter((x) => x !== undefined).length === 1, 'give exactly one of openapi, graphql or ops');
+export type OtherApi = z.infer<typeof OtherApi>;
+
+/** CORDON_APIS: the other APIs Cordon calls (a BFF, third-party services), as a JSON list. */
+export function otherApisFromEnv(env: Env): OtherApi[] {
+  const raw = env.CORDON_APIS?.trim();
+  if (raw === undefined || raw === '') return [];
+  const r = z.array(OtherApi).max(20).safeParse(JSON.parse(raw));
+  if (!r.success) throw new Error(`CORDON_APIS: ${r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  const names = r.data.map((a) => a.name);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice !== undefined) throw new Error(`CORDON_APIS: two APIs are named ${twice}`);
+  return r.data;
+}
+const otherApiNames = (env: Env) => otherApisFromEnv(env).map((a) => a.name);
+
+/** Each other API as a backend, with the operations the manifest calls on it checked. */
+export function otherBackendsFromEnv(
+  env: Env, manifestOps: readonly string[], readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'), signingKey?: CordonAssertionOptions['key'],
+): { name: string; options: RestBackendOptions }[] {
+  return otherApisFromEnv(env).map((a) => {
+    const spec = a.graphql ?? a.openapi;
+    const ops = spec !== undefined ? opsFromDescription(readFile(spec)) : opsFromYaml(readFile(a.ops ?? ''));
+    const missing = manifestOps.filter((op) => op.startsWith(`${a.name}.`)).map((op) => op.slice(a.name.length + 1)).filter((op) => !Object.hasOwn(ops, op));
+    if (missing.length > 0) throw new Error(`the manifest calls operations of ${a.name} that its API does not offer: ${missing.join(', ')}`);
+    return {
+      name: a.name,
+      options: {
+        baseUrl: a.url, ops, auth: backendAuth(a.auth, env.CORDON_PUBLIC_URL, signingKey), sendIdentity: a.identity,
+        ...(a.tenantHeader === undefined ? {} : { tenantHeader: a.tenantHeader }), ...(a.userHeader === undefined ? {} : { userHeader: a.userHeader }),
+      },
+    };
+  });
 }
 
 /**

@@ -7,14 +7,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
-import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
+import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, routeBackends, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
 import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, createWidgetChecks, loadSigningKeys, type WidgetCheckReport, type WidgetChecks, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
-import { checkManifest, loadManifest, manifestOps } from '@facet/manifest';
+import { checkManifest, loadApiDescription, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
 import pg from 'pg';
 import { createPostgresChangeBus, createPostgresStore, fromPgPool, pgPoolListener } from '@facet/store-postgres';
 import { auditWebhooksFromEnv, startAuditForwarder } from './audit-webhook';
-import { backendFromEnv, capabilitiesFromEnv, limitsFromEnv, tenantRulesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
+import { backendFromEnv, otherBackendsFromEnv, capabilitiesFromEnv, limitsFromEnv, tenantRulesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
 import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
@@ -22,11 +22,17 @@ import { createDemoStack, flagdFileWriter } from './demo';
 import { healthChecks } from './health';
 import { serveConsole } from './console-files';
 import { applyStackFile, describeStack, exportStack, parseStack, stackEnv } from './stack';
+import { resolveApiSources } from './api-sources';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 // CORDON_STACK: the vendor's whole setup in one file (see stack.ts). It fills in every setting below that the
 // environment does not set, so it must run before anything reads one.
 const stackPath = applyStackFile(process.env);
+// Each API's description, fetched where it is a URL or `auto`, and turned into OpenAPI 3 where it is
+// Swagger 2.0 or GraphQL, before anything reads it.
+for (const a of await resolveApiSources(process.env)) {
+  process.stdout.write(`${JSON.stringify({ level: 30, msg: 'api description', api: a.name, kind: a.kind, operations: a.operations, from: /^https?:/.test(a.source) || a.source === 'auto' ? a.source : 'file' })}\n`);
+}
 const env = (k: string, d: string) => process.env[k] ?? d;
 const serving = () => {
   const s = servingFromEnv(process.env);
@@ -52,7 +58,12 @@ const signingKeys = process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && 
 
 const limits = limitsFromEnv(process.env);
 const tenantRules = tenantRulesFromEnv(process.env);
-const backend = createRestBackend(backendFromEnv(process.env, manifestOps(loadManifest(manifestText)), undefined, signingKeys));
+const calledOps = manifestOps(loadManifest(manifestText));
+// The main API, and the others the manifest calls as `name.operation` (a BFF, third-party services).
+const backend = routeBackends(
+  createRestBackend(backendFromEnv(process.env, calledOps, undefined, signingKeys)),
+  Object.fromEntries(otherBackendsFromEnv(process.env, calledOps, undefined, signingKeys).map((b) => [b.name, createRestBackend(b.options)])),
+);
 
 // A flag file the company maintains, or a flagd service (FLAGD_HOST / FLAGD_PORT, read by the provider).
 const companyFlagd = () => {
@@ -129,7 +140,7 @@ async function build() {
     // Manifest changes: proposed and approved by two people holding cordon:manifest.propose / .approve in
     // the IdP's role map (or the policy engine), checked against the backend's OpenAPI when there is one.
     const openapiPath = process.env.FACET_OPENAPI;
-    const spec = openapiPath === undefined ? undefined : (parseYaml(readFileSync(openapiPath, 'utf8'), { maxAliasCount: 0 }) as unknown);
+    const spec = openapiPath === undefined ? undefined : loadApiDescription(readFileSync(openapiPath, 'utf8')).doc;
     const tenants = (process.env.FACET_TENANTS ?? '').split(',').map((t) => t.trim()).filter(Boolean);
     const governance = createManifestGovernance({
       engine, auth, store, initialText: manifestText, tenants: () => tenants,

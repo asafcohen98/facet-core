@@ -3,10 +3,10 @@
 //   docker compose run --rm check     (or: pnpm --filter @facet/proxy check)
 // It never prints a secret, a token or a response body.
 import { existsSync, readFileSync } from 'node:fs';
-import { checkManifest, loadManifest, manifestOps, type Manifest } from '@facet/manifest';
+import { checkManifest, loadApiDescription, loadManifest, manifestOps, type Manifest } from '@facet/manifest';
 import { signingKeysFromFile } from '@facet/engine';
-import { parse as parseYaml } from 'yaml';
-import { backendFromEnv, storeKindFromEnv } from './config';
+import { backendFromEnv, otherBackendsFromEnv, storeKindFromEnv } from './config';
+import { resolveApiSources } from './api-sources';
 import { probe } from './health';
 import { allDemo, providerKindsFromEnv } from './providers';
 
@@ -33,7 +33,8 @@ const set = (env: Env, k: string) => (env[k] ?? '').trim() !== '';
 const missing = (env: Env, keys: readonly string[]) => keys.filter((k) => !set(env, k));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
-export async function preflight(env: Env, deps: PreflightDeps = {}): Promise<PreflightResult[]> {
+export async function preflight(envIn: Env, deps: PreflightDeps = {}): Promise<PreflightResult[]> {
+  let env: Env = envIn;
   const readFile = deps.readFile ?? ((p: string) => readFileSync(p, 'utf8'));
   const exists = deps.exists ?? existsSync;
   const out: PreflightResult[] = [];
@@ -110,6 +111,19 @@ export async function preflight(env: Env, deps: PreflightDeps = {}): Promise<Pre
 
   // ---------- backend ----------
   if (manifest !== undefined) {
+    // Each API's description where the proxy will read it: fetched when it is a URL or auto, converted when Swagger 2.0 or GraphQL.
+    const apiEnv: Record<string, string | undefined> = { ...env };
+    try {
+      const found = await resolveApiSources(apiEnv, { readFile, ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }) });
+      if (found.length > 0) add({ id: 'apis', name: 'API descriptions', status: 'ok', detail: found.map((a) => `${a.name === 'main' ? 'Main API' : a.name}: ${a.kind}${a.kind === 'ops' ? ' file' : `, ${String(a.operations)} operations`}`).join(' · ') });
+    } catch (e) {
+      add({ id: 'apis', name: 'API descriptions', status: 'fail', detail: message(e), fix: 'Point openapi or graphql at a file or URL Cordon can read, or at auto on a running service.' });
+    }
+    env = apiEnv;
+    for (const o of (() => { try { return otherBackendsFromEnv(env, manifestOps(manifest), readFile); } catch (e) { add({ id: 'apis-ops', name: 'Other APIs', status: 'fail', detail: message(e) }); return []; } })()) {
+      const r = await probe(o.options.baseUrl, deps.fetchImpl);
+      add({ id: `api-${o.name}`, name: `API ${o.name}`, status: r.status === 'ok' ? 'ok' : 'fail', detail: `${String(Object.keys(o.options.ops).length)} operations. ${r.detail}`, ...(r.status === 'ok' ? {} : { fix: `Check the ${o.name} API's url and that Cordon can reach it.` }) });
+    }
     try {
       const b = backendFromEnv(env, manifestOps(manifest), readFile);
       const r = await probe(b.baseUrl, deps.fetchImpl);
@@ -120,9 +134,9 @@ export async function preflight(env: Env, deps: PreflightDeps = {}): Promise<Pre
     const spec = env.FACET_OPENAPI ?? env.CORDON_BACKEND_OPENAPI;
     if (spec !== undefined && spec !== '') {
       try {
-        const errors = checkManifest(manifest, parseYaml(readFile(spec), { maxAliasCount: 0 }) as unknown).filter((f) => f.level === 'error');
+        const errors = checkManifest(manifest, loadApiDescription(readFile(spec)).doc).filter((f) => f.level === 'error');
         add(errors.length === 0
-          ? { id: 'contract', name: 'Rules match the backend', status: 'ok', detail: 'Every field and operation the manifest uses is in the OpenAPI file.' }
+          ? { id: 'contract', name: 'Rules match the backend', status: 'ok', detail: 'Every field and operation the manifest uses is in the API descriptions.' }
           : { id: 'contract', name: 'Rules match the backend', status: 'fail', detail: errors.slice(0, 3).map((f) => `${f.path}: ${f.message}`).join(' · '), fix: 'Map or withhold each field the message names, in the manifest.' });
       } catch (e) {
         add({ id: 'contract', name: 'Rules match the backend', status: 'fail', detail: message(e) });

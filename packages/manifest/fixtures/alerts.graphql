@@ -1,0 +1,34 @@
+# The same Watchpost alerts, as a GraphQL API: a connection to list them, one by id, and mutations that
+# take the alert's id and an input object, as GitHub's, Shopify's and Linear's APIs are written.
+enum Severity { low medium high critical }
+enum AlertStatus { open investigating resolved }
+enum ResolutionKind { true_positive false_positive duplicate }
+
+type Alert {
+  id: ID!
+  title: String!
+  severity: Severity!
+  status: AlertStatus!
+  assignee_email: String
+  source_ip: String
+  created_at: String!
+  tags: [String!]!
+  history(first: Int!): [String!]!
+}
+
+type AlertConnection { nodes: [Alert!]! totalCount: Int! }
+
+input ResolveAlertInput { resolution: ResolutionKind! note: String }
+
+type Query {
+  "List alerts"
+  alerts(severity: Severity, status: AlertStatus, first: Int): AlertConnection!
+  alert(alertId: ID!): Alert
+}
+
+type Mutation {
+  "Resolve"
+  resolveAlert(alertId: ID!, input: ResolveAlertInput!): Alert!
+  "Assign"
+  assignAlert(alertId: ID!, assignee: String!): Alert!
+}
