@@ -110,6 +110,12 @@ export async function runCase(c: ProductCase): Promise<{ name: string; ok: boole
       else {
         const res = await engine.act({ token, capability: button.capability, input: c.action.input, surface: 'oss-e2e' });
         step(`run ${actionId} on record ${String(target?.id)}`, res.outcome === 'executed', `${res.outcome}: ${res.reason}`);
+        // An API can answer 200 and change nothing (a body it never read): read the record again and compare.
+        const again = await engine.render({ token, widget: c.widget, ...(c.params === undefined ? {} : { params: c.params }), surface: 'oss-e2e' });
+        const after = again.ok && again.payload.kind !== 'unavailable' ? again.payload.rows.find((x) => x.id === target?.id)?.values : undefined;
+        const checked = Object.entries(c.action.input).filter(([k]) => after !== undefined && Object.hasOwn(after, k));
+        const differ = checked.filter(([k, v]) => String(after?.[k]) !== String(v));
+        if (checked.length > 0) step('the change is in the product when read again', differ.length === 0, differ.length === 0 ? checked.map(([k, v]) => `${k} = ${String(v)}`).join(', ') : differ.map(([k, v]) => `${k}: wanted ${String(v)}, reads ${String(after?.[k])}`).join('; '));
       }
     }
 

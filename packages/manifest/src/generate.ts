@@ -38,6 +38,20 @@ const PAGING = /^(page|per_?page|page_?size|page_?token|page_?number|limit|offse
 const WRAPPERS = ['data', 'items', 'results', 'records', 'entries', 'values', 'list', 'objects'];
 const obj = (v: unknown): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
 
+/** A schema made of `allOf` parts, as one: their properties and required names together (paging fields and a list, say). */
+function merged(spec: Json, s: Schema | undefined, depth = 0): Schema | undefined {
+  if (s?.allOf === undefined || depth > 5) return s;
+  const parts = s.allOf.map((x) => merged(spec, deref(spec, x), depth + 1)).filter((x): x is Schema => x !== undefined);
+  const { allOf: _parts, ...rest } = s;
+  const type = rest.type ?? (parts.some((x) => x.properties !== undefined) ? 'object' : parts.find((x) => x.type !== undefined)?.type);
+  return {
+    ...rest,
+    ...(type === undefined ? {} : { type }),
+    properties: Object.assign({}, ...parts.map((x) => x.properties ?? {}), rest.properties ?? {}) as Record<string, Schema>,
+    required: [...new Set([...parts.flatMap((x) => x.required ?? []), ...(rest.required ?? [])])],
+  };
+}
+
 function deref(spec: Json, v: unknown): Schema | undefined {
   let cur = obj(v);
   for (let i = 0; i < 10 && cur !== undefined && typeof cur.$ref === 'string'; i++) {
@@ -120,16 +134,23 @@ function readOps(spec: Json, only: readonly string[]): Op[] {
       const formOnly = bodyRaw === undefined && obj(bodyContent?.['application/x-www-form-urlencoded']) !== undefined;
       const ok = Object.entries(obj(op.responses) ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
       const resRaw = jsonMedia(obj(deref(spec, ok) as unknown)?.content)?.schema;
-      const res = deref(spec, resRaw);
+      const res = merged(spec, deref(spec, resRaw));
       let isArray = typesOf(res).includes('array');
       let itemRaw: unknown = isArray ? res?.items : resRaw;
       let within: string | undefined;
       if (!isArray && res?.properties !== undefined) {
         // A list or a record inside a wrapper: `{ "data": [...] }`, `{ "ok": true, "channels": [...] }`, `{ "data": {...} }`.
         const props = Object.entries(res.properties).map(([k, v]) => [k, v, deref(spec, v)] as const);
-        const lists = props.filter(([, , v]) => typesOf(v).includes('array') && deref(spec, v?.items)?.properties !== undefined);
+        const typed = props.filter(([, , v]) => typesOf(v).includes('array') && deref(spec, v?.items)?.properties !== undefined);
+        // A list whose items the description leaves untyped (`items: { type: object }`) still is one; its record
+        // type is taken from the read of one record at the path below it, further down.
+        const arrays = props.filter(([, , v]) => typesOf(v).includes('array') && typesOf(deref(spec, v?.items)).includes('object'));
+        const lists = typed.length > 0 ? typed : arrays;
         const list = lists.find(([k]) => WRAPPERS.includes(k)) ?? (lists.length === 1 ? lists[0] : undefined);
-        const wrapped = props.find(([k, , v]) => k === 'data' && v?.properties !== undefined);
+        // One record in an envelope: `{ "data": {...} }`, or `{ "product": {...} }` as Medusa answers, when the
+        // envelope has no id of its own.
+        const objects = props.filter(([, , v]) => v?.properties !== undefined && !typesOf(v).includes('array'));
+        const wrapped = objects.find(([k]) => k === 'data') ?? (objects.length === 1 && !Object.hasOwn(res.properties, 'id') ? objects[0] : undefined);
         if (list !== undefined && PROP.test(list[0])) {
           within = list[0];
           isArray = true;
@@ -141,8 +162,14 @@ function readOps(spec: Json, only: readonly string[]): Op[] {
       }
       const item = deref(spec, itemRaw);
       const recordKey = item?.properties === undefined ? undefined : (refName(itemRaw) ?? Object.keys(item.properties).sort().join(','));
-      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: deref(spec, bodyRaw), response: item, responseIsArray: isArray, recordKey, within, formOnly });
+      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: merged(spec, deref(spec, bodyRaw)), response: item, responseIsArray: isArray, recordKey, within, formOnly });
     }
+  }
+  // A list with untyped records lists what the read below it returns: `/products` and `/products/{id}`.
+  for (const [i, o] of out.entries()) {
+    if (o.method !== 'get' || !o.responseIsArray || o.recordKey !== undefined) continue;
+    const one = out.find((x) => x.method === 'get' && !x.responseIsArray && x.recordKey !== undefined && /^\/\{[^/}]+\}$/.test(x.path.slice(o.path.length)) && x.path.startsWith(o.path));
+    if (one !== undefined) out[i] = { ...o, response: one.response, recordKey: one.recordKey };
   }
   return out;
 }

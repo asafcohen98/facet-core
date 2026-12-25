@@ -134,3 +134,33 @@ describe('records that live under another', () => {
     expect(Object.keys(w.actions)).toEqual(['edit_issue']);
   });
 });
+
+describe('descriptions written like Medusa\'s', () => {
+  // A list as `allOf` paging fields and an untyped array, one record in a `{ product: ... }` envelope, and an
+  // update body made of `allOf` parts.
+  const product = { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, subtitle: { type: 'string', nullable: true } } };
+  const spec = {
+    openapi: '3.0.0', info: { title: 'Shop', version: '1' },
+    components: { schemas: { Product: product, ProductResponse: { type: 'object', required: ['product'], properties: { product: { $ref: '#/components/schemas/Product' } } }, UpdateProduct: { type: 'object', properties: { title: { type: 'string' } } } } },
+    paths: {
+      '/admin/products': { get: { operationId: 'GetProducts', responses: { 200: { description: 'ok', content: { 'application/json': { schema: { allOf: [
+        { type: 'object', properties: { limit: { type: 'number' }, offset: { type: 'number' }, count: { type: 'number' } } },
+        { type: 'object', properties: { products: { type: 'array', items: { type: 'object' } } } },
+      ] } } } } } } },
+      '/admin/products/{id}': {
+        get: { operationId: 'GetProductsId', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'ok', content: { 'application/json': { schema: { $ref: '#/components/schemas/ProductResponse' } } } } } },
+        post: { operationId: 'PostProductsId', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], requestBody: { content: { 'application/json': { schema: { allOf: [{ $ref: '#/components/schemas/UpdateProduct' }, { type: 'object', properties: { subtitle: { type: 'string' } } }] } } } }, responses: { 200: { description: 'ok' } } },
+      },
+    },
+  };
+
+  it('finds the list, its records\' type from the lookup, the envelope and every body key', () => {
+    const g = generateManifest(spec);
+    expect(g.check).toEqual([]);
+    const w = loadManifest(g.yaml).widgets.products!;
+    expect(w.source).toMatchObject({ op: 'GetProducts', items: 'products' });
+    expect(w.lookup).toEqual({ op: 'GetProductsId', record: 'product' });
+    expect(Object.keys(w.fields).sort()).toEqual(['subtitle', 'title']);
+    expect(Object.keys(w.actions.update?.input ?? {}).sort()).toEqual(['subtitle', 'title']);
+  });
+});

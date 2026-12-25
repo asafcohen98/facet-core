@@ -3,6 +3,6 @@
   "env": { "CORDON_BACKEND_URL": "http://127.0.0.1:3000/api/v1", "CORDON_BACKEND_OPENAPI": "http://127.0.0.1:3000/swagger.v1.json", "CORDON_BACKEND_AUTH": "service-key", "CORDON_BACKEND_SERVICE_KEY": "${GITEA_TOKEN}" },
   "only": ["issue"],
   "widget": "issues",
-  "params": { "owner": "cordon", "repo": "shop" },
-  "action": { "id": "issue_edit_issue", "input": { "state": "closed" } }
+  "params": { "owner": "cordon", "repo": "shop", "state": "all" },
+  "action": { "id": "issue_edit_issue", "input": { "state": "closed", "title": "Add dark mode (checked through Cordon)" } }
 }

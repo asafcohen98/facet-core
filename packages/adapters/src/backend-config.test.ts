@@ -80,3 +80,11 @@ describe('a key in the API own header', () => {
     expect(() => key('k1', 'bad header')).toThrow(/header/);
   });
 });
+
+describe('a request body made of allOf parts', () => {
+  it('allows the keys of every part', async () => {
+    const { opsFromOpenApi } = await import('./backend-config');
+    const ops = opsFromOpenApi({ openapi: '3.0.0', components: { schemas: { A: { type: 'object', properties: { title: { type: 'string' } } } } }, paths: { '/p/{id}': { post: { operationId: 'update', requestBody: { content: { 'application/json': { schema: { allOf: [{ $ref: '#/components/schemas/A' }, { type: 'object', properties: { subtitle: { type: 'string' } } }] } } } } } } } });
+    expect([...(ops.update?.body ?? [])].sort()).toEqual(['subtitle', 'title']);
+  });
+});

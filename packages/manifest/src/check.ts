@@ -102,7 +102,10 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
     if (source !== undefined) {
       const names = new Set((source.parameters ?? []).map((p) => p.name));
       for (const p of w.source.params) if (!names.has(p)) err(`${at}.source.params`, `${w.source.op} takes no parameter ${p}`);
-      const rec = recordSchema(doc, source, w.source.items);
+      // A list whose records the description leaves untyped lists what its lookup returns.
+      const listed = recordSchema(doc, source, w.source.items);
+      const looked = listed?.properties === undefined && w.lookup !== undefined ? ops.get(w.lookup.op) : undefined;
+      const rec = looked === undefined ? listed : recordSchema(doc, looked, w.lookup?.record);
       const props = rec?.properties;
       if (props === undefined) err(`${at}.source`, `${w.source.op} does not describe the records it returns`);
       else {

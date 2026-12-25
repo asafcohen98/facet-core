@@ -52,6 +52,13 @@ export function opsFromOpenApi(specText: string | Record<string, unknown>): Reco
   const spec = typeof specText === 'string' ? obj(parse(specText, { maxAliasCount: 0 })) : obj(specText);
   const paths = obj(spec?.paths);
   if (spec === undefined || paths === undefined) throw new Error('not an OpenAPI document: no paths');
+  // A body made of `allOf` parts (Medusa's update bodies, generated SDK schemas) takes the keys of every part.
+  const bodyKeys = (doc: Json, s: Json, depth = 0): string[] => {
+    const own = Object.keys(obj(s.properties) ?? {});
+    if (!Array.isArray(s.allOf) || depth > 5) return own;
+    const parts = s.allOf.map((x) => deref(doc, obj(x))).filter((x): x is Json => x !== undefined);
+    return [...new Set([...parts.flatMap((x) => bodyKeys(doc, x, depth + 1)), ...own])];
+  };
   const ops: Record<string, RestOp> = {};
   for (const [path, item] of Object.entries(paths)) {
     const pathItem = obj(item);
@@ -69,7 +76,7 @@ export function opsFromOpenApi(specText: string | Record<string, unknown>): Reco
       const content = obj(deref(spec, op.requestBody)?.content);
       const media = content === undefined ? undefined : (content['application/json'] ?? Object.entries(content).find(([t]) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t))?.[1]);
       const schema = deref(spec, obj(obj(media)?.schema));
-      const body = schema === undefined ? undefined : Object.keys(obj(schema.properties) ?? {});
+      const body = schema === undefined ? undefined : bodyKeys(spec, schema);
       const graphql = graphqlCallOf(op['x-cordon-graphql']);
       if (graphql !== undefined) { ops[id] = { method: 'POST', path: '', graphql }; continue; }
       ops[id] = { method: m.toUpperCase() as RestOp['method'], path, ...(query.length === 0 ? {} : { query }), ...(body === undefined ? {} : { body }) };
