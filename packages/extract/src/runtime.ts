@@ -80,12 +80,25 @@ async function bodyText(body: unknown): Promise<string | undefined> {
 }
 
 /**
- * Inside an agent the page sits in a sandboxed frame that never navigates, so a form's own submission can
- * only fail (and an app that left it to the browser shows an error). The app's handlers still run: only
- * the browser's navigation is stopped, before any of them.
+ * Inside an agent the page sits in a sandboxed frame without forms, so the browser refuses a form's own
+ * submission, before the app ever hears of it: a search box's "Find" button does nothing. So a press on a
+ * submit button (or Enter in a field, which presses it) sends the app its submit event here, after the
+ * browser's own checks of the fields, and the browser's navigation never starts.
  */
-export function keepFormsInPage(target: Pick<EventTarget, 'addEventListener'>): void {
-  target.addEventListener('submit', (e) => { e.preventDefault(); }, { capture: true });
+export function keepFormsInPage(g: typeof globalThis): void {
+  g.addEventListener('click', (e) => {
+    const el = e.target as Element | null;
+    const b = el?.closest?.('button, input[type="submit" i], input[type="image" i]') as HTMLButtonElement | HTMLInputElement | null | undefined;
+    const form = b?.form;
+    // After the app's own click handlers: one that cancels the press keeps the form unsent, as in a browser.
+    if (e.defaultPrevented || b === null || b === undefined || form === null || form === undefined || b.type.toLowerCase() !== 'submit' && b.type.toLowerCase() !== 'image' || b.disabled) return;
+    e.preventDefault();
+    if (!form.noValidate && !b.formNoValidate && !form.reportValidity()) return;
+    const Submit = (g as { SubmitEvent?: typeof SubmitEvent }).SubmitEvent;
+    form.dispatchEvent(Submit === undefined ? new Event('submit', { bubbles: true, cancelable: true }) : new Submit('submit', { bubbles: true, cancelable: true, submitter: b }));
+  });
+  // A submit event, ours or one the browser still sends, never navigates the frame.
+  g.addEventListener('submit', (e) => { e.preventDefault(); }, { capture: true });
 }
 
 export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalThis = globalThis): CordonNetwork {

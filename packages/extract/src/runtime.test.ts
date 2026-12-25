@@ -91,15 +91,39 @@ describe('installCordonNetwork', () => {
 });
 
 describe('forms inside an agent', () => {
-  it('never navigate the frame, and the app still gets its submit event', async () => {
+  it('send the app its submit event on a press, check the fields first, and never navigate', async () => {
+    const { Window } = await import('happy-dom');
     const { keepFormsInPage } = await import('./runtime');
-    const target = new EventTarget();
-    keepFormsInPage(target);
-    let seen = false;
-    target.addEventListener('submit', () => { seen = true; });
-    const e = new Event('submit', { cancelable: true });
-    target.dispatchEvent(e);
-    expect(e.defaultPrevented).toBe(true);
-    expect(seen).toBe(true);
+    const win = new Window();
+    keepFormsInPage(win as unknown as typeof globalThis);
+    const doc = win.document;
+    const make = (tag: string, attrs: Record<string, string> = {}, text = '') => {
+      const el = doc.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      el.textContent = text;
+      return el;
+    };
+    const f1 = make('form');
+    f1.append(make('input', { name: 'q', required: '' }), make('button', {}, 'Find'));
+    const f2 = make('form');
+    f2.append(make('button', { type: 'button' }, 'Other'));
+    doc.body.append(f1, f2);
+    const [form, other] = [...win.document.querySelectorAll('form')];
+    const got: boolean[] = [];
+    form!.addEventListener('submit', (e) => got.push(e.defaultPrevented));
+    other!.addEventListener('submit', () => got.push(false));
+    const press = (sel: string) => (win.document.querySelector(sel) as unknown as { click(): void }).click();
+    press('form button');
+    expect(got).toEqual([]);
+    (win.document.querySelector('input') as unknown as { value: string }).value = 'Davis';
+    press('form button');
+    expect(got).toEqual([true]);
+    press('button[type="button"]');
+    expect(got).toEqual([true]);
+    // An app that cancels the press keeps its form unsent.
+    win.document.querySelector('form button')!.addEventListener('click', (e) => { e.preventDefault(); });
+    press('form button');
+    expect(got).toEqual([true]);
+    await win.happyDOM.close();
   });
 });
