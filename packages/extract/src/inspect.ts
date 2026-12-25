@@ -5,7 +5,7 @@
 // the console can show.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
 import { FIT_PROFILES, MEASURE_SCRIPT, checkPageFile, judgeFit, type FitMeasure } from '@facet/mcp-apps';
 import type { ApiMap } from './apimap';
 import { DESKTOP, openInHost } from './host';
@@ -147,6 +147,20 @@ export interface InspectOptions {
   readonly maxButtons?: number | undefined;
 }
 
+/**
+ * A picture of the widget as the host shows it. A page that never stops changing its size can't be pictured
+ * on its own: say so, as something that will not work in a chat, and picture the whole host page instead.
+ */
+async function picture(page: Page, path: string, errors: string[]): Promise<void> {
+  try {
+    await page.locator('iframe[data-check=app]').screenshot({ path, timeout: 10_000 });
+  } catch {
+    const resizes = (await page.evaluate('window.__CHECK_RESIZES__ || 0').catch(() => 0)) as number;
+    errors.push(`the page kept changing its size${resizes > 0 ? ` (${String(resizes)} times)` : ''}, so the host could never settle it; it may size itself to its frame (height: 100vh or 100%)`);
+    await page.screenshot({ path }).catch(() => undefined);
+  }
+}
+
 export async function inspectWidget(opts: InspectOptions): Promise<InspectReport> {
   mkdirSync(opts.out, { recursive: true });
   const browser = await chromium.launch();
@@ -155,7 +169,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
     const first = await openInHost(browser, opts.html, gw.answer);
     await first.settle();
     const text = ((await first.frame.locator('body').innerText().catch(() => '')) ?? '').trim().length;
-    await first.page.locator('iframe[data-check=app]').screenshot({ path: join(opts.out, 'shown.png') });
+    await picture(first.page, join(opts.out, 'shown.png'), first.errors);
     const labels = (await first.frame.locator('button:visible').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))).slice(0, opts.maxButtons ?? 8);
     const blocked = [...(await first.blocked())];
     const escaped = [...first.escaped];
@@ -184,7 +198,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
       await o.settle();
       const m = (await o.frame.evaluate(MEASURE_SCRIPT)) as FitMeasure;
       for (const x of judgeFit(p, p.label, m)) fit.push({ level: x.level === 'fail' ? 'fail' : 'warn', area: 'fit', message: `${x.where}: ${x.message}` });
-      await o.page.locator('iframe[data-check=app]').screenshot({ path: join(opts.out, `${p.id}.png`) });
+      await picture(o.page, join(opts.out, `${p.id}.png`), o.errors);
       await o.context.close();
     }
 

@@ -85,8 +85,14 @@ bridge.oninitialized = () => {
     await bridge.sendToolResult((await opening) as Parameters<AppBridge['sendToolResult']>[0]);
   })();
 };
+// As a chat does, the frame follows the page's height up to the host's limit, and the page scrolls past it.
+// Without the limit a page that sizes itself to its frame (height: 100vh) would grow it for ever.
+let resizes = 0;
 bridge.onsizechange = ({ height }) => {
-  if (typeof height === 'number' && height > 0) frame.style.height = `${String(Math.ceil(height))}px`;
+  if (typeof height !== 'number' || height <= 0) return;
+  resizes += 1;
+  (window as unknown as { __CHECK_RESIZES__: number }).__CHECK_RESIZES__ = resizes;
+  frame.style.height = `${String(Math.min(Math.ceil(height), cfg.maxHeight))}px`;
 };
 
 const win = frame.contentWindow;
