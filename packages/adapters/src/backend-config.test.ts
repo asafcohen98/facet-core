@@ -88,3 +88,27 @@ describe('a request body made of allOf parts', () => {
     expect([...(ops.update?.body ?? [])].sort()).toEqual(['subtitle', 'title']);
   });
 });
+
+describe('an API that takes form fields only, as Stripe does', () => {
+  const spec = { openapi: '3.0.0', paths: {
+    '/v1/charges': { get: { operationId: 'GetCharges', requestBody: { content: { 'application/x-www-form-urlencoded': { schema: { type: 'object', properties: {} } } } } } },
+    '/v1/charges/{charge}/refund': { post: { operationId: 'PostChargesChargeRefund', requestBody: { content: { 'application/x-www-form-urlencoded': { schema: { type: 'object', properties: { amount: { type: 'integer' }, reason: { type: 'string' } } } } } } } },
+  } };
+
+  it('sends writes as form fields, and never a body on a read', async () => {
+    const { opsFromOpenApi } = await import('./backend-config');
+    const { createRestBackend } = await import('./rest');
+    const ops = opsFromOpenApi(spec);
+    expect(ops.PostChargesChargeRefund).toMatchObject({ form: true, body: ['amount', 'reason'] });
+    const seen: { method: string; type: string | null; body: string | undefined }[] = [];
+    const fake = (async (url: URL, init: RequestInit) => {
+      seen.push({ method: String(init.method), type: new Headers(init.headers).get('content-type'), body: init.body as string | undefined });
+      return new Response(url.pathname.endsWith('/refund') ? '{"id":"re_1"}' : '{"data":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const b = createRestBackend({ baseUrl: 'http://stripe.local', serviceKey: 'sk_test', ops, fetch: fake, sendIdentity: false });
+    await b.read('GetCharges', {}, { tenantId: 't', userId: 'u' });
+    await b.execute('PostChargesChargeRefund', { charge: 'ch_1', amount: 50 }, { tenantId: 't', userId: 'u' });
+    expect(seen[0]).toEqual({ method: 'GET', type: null, body: undefined });
+    expect(seen[1]).toEqual({ method: 'POST', type: 'application/x-www-form-urlencoded', body: 'amount=50' });
+  });
+});

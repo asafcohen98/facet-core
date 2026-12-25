@@ -25,6 +25,8 @@ export interface ProductCase {
   readonly params?: Record<string, string>;
   readonly action?: { readonly id: string; readonly input: Record<string, unknown> };
   /** Extra manifest edits, as a vendor would make after the draft (dot path → value). */
+  /** false for a stand-in that keeps nothing (stripe-mock), or an action whose input names no field of the record. */
+  readonly recheck?: boolean;
   readonly edits?: Record<string, unknown>;
 }
 
@@ -115,7 +117,7 @@ export async function runCase(c: ProductCase): Promise<{ name: string; ok: boole
         const after = again.ok && again.payload.kind !== 'unavailable' ? again.payload.rows.find((x) => x.id === target?.id)?.values : undefined;
         const checked = Object.entries(c.action.input).filter(([k]) => after !== undefined && Object.hasOwn(after, k));
         const differ = checked.filter(([k, v]) => String(after?.[k]) !== String(v));
-        if (checked.length > 0) step('the change is in the product when read again', differ.length === 0, differ.length === 0 ? checked.map(([k, v]) => `${k} = ${String(v)}`).join(', ') : differ.map(([k, v]) => `${k}: wanted ${String(v)}, reads ${String(after?.[k])}`).join('; '));
+        if (checked.length > 0 && c.recheck !== false) step('the change is in the product when read again', differ.length === 0, differ.length === 0 ? checked.map(([k, v]) => `${k} = ${String(v)}`).join(', ') : differ.map(([k, v]) => `${k}: wanted ${String(v)}, reads ${String(after?.[k])}`).join('; '));
       }
     }
 

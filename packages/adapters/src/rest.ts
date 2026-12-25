@@ -10,6 +10,8 @@ export interface RestOp {
   readonly path: string;
   readonly query?: readonly string[];
   readonly body?: readonly string[];
+  /** The body goes as form fields (`application/x-www-form-urlencoded`), as Stripe's API takes it, not JSON. */
+  readonly form?: true;
   /** A GraphQL operation: POSTed to `path` (usually the endpoint itself, '') as `{ query, variables }`. */
   readonly graphql?: GraphqlCall;
 }
@@ -172,7 +174,11 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
       const v = values[q];
       if (!used.has(q) && (typeof v === 'string' || typeof v === 'number')) url.searchParams.set(q, String(v));
     }
-    const body = op.body === undefined ? undefined : JSON.stringify(Object.fromEntries(op.body.filter((k) => values[k] !== undefined).map((k) => [k, values[k]])));
+    // A GET never carries a body (Stripe's description gives its list reads an empty form one).
+    const sent = op.body === undefined || op.method === 'GET' ? undefined : op.body.filter((k) => values[k] !== undefined).map((k) => [k, values[k]] as const);
+    const body = sent === undefined ? undefined
+      : op.form === true ? new URLSearchParams(sent.filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').map(([k, v]) => [k, String(v)])).toString()
+      : JSON.stringify(Object.fromEntries(sent));
     const auth = await authHeaders(ctx);
     let res: Response;
     try {
@@ -180,7 +186,7 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
         method: op.method,
         headers: {
           ...auth, ...identity(ctx), accept: 'application/json',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(body === undefined ? {} : { 'content-type': op.form === true ? 'application/x-www-form-urlencoded' : 'application/json' }),
           // The same key for the same action (Cordon derives it from the capability or the approval), so a retry never runs twice.
           ...(ctx.idempotencyKey === undefined || op.method === 'GET' ? {} : { 'idempotency-key': ctx.idempotencyKey }),
         },

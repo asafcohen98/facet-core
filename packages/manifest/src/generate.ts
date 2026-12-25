@@ -132,6 +132,8 @@ function readOps(spec: Json, only: readonly string[]): Op[] {
       const bodyRaw = jsonMedia(bodyContent)?.schema;
       // Some APIs (Stripe's, for one) take form fields only; Cordon sends JSON, so those inputs are not drafted.
       const formOnly = bodyRaw === undefined && obj(bodyContent?.['application/x-www-form-urlencoded']) !== undefined;
+      // Cordon sends such a body as form fields, so its fields are drafted like a JSON body's.
+      const formRaw = formOnly ? obj(bodyContent?.['application/x-www-form-urlencoded'])?.schema : undefined;
       const ok = Object.entries(obj(op.responses) ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
       const resRaw = jsonMedia(obj(deref(spec, ok) as unknown)?.content)?.schema;
       const res = merged(spec, deref(spec, resRaw));
@@ -162,7 +164,7 @@ function readOps(spec: Json, only: readonly string[]): Op[] {
       }
       const item = deref(spec, itemRaw);
       const recordKey = item?.properties === undefined ? undefined : (refName(itemRaw) ?? Object.keys(item.properties).sort().join(','));
-      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: merged(spec, deref(spec, bodyRaw)), response: item, responseIsArray: isArray, recordKey, within, formOnly });
+      out.push({ id: op.operationId, method: m, path, params, summary: typeof op.summary === 'string' ? op.summary : undefined, body: merged(spec, deref(spec, bodyRaw ?? formRaw)), response: item, responseIsArray: isArray, recordKey, within, formOnly });
     }
   }
   // A list with untyped records lists what the read below it returns: `/products` and `/products/{id}`.
@@ -330,7 +332,6 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
           input[name] = spec2;
         }
         if (unusable !== undefined) { skipped.push({ path: w.id, message: unusable }); continue; }
-        if (w.formOnly) review.push({ path: aat, message: `${w.id} takes form fields, and Cordon sends JSON, so its inputs were not drafted. Check that your API accepts JSON here, or leave this action out` });
         const destructive = w.method === 'delete';
         const rules: Json[] = [];
         const del = decisions.length === 1 ? decisions[0] : decisions.find((d) => words(d.id).some((x) => x.length > 3 && words(w.id).some((y) => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))));

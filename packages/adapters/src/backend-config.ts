@@ -74,12 +74,15 @@ export function opsFromOpenApi(specText: string | Record<string, unknown>): Reco
       const params = [...shared, ...(Array.isArray(op.parameters) ? op.parameters : [])].map((p) => deref(spec, p)).filter((p): p is Json => p !== undefined);
       const query = params.filter((p) => p.in === 'query' && typeof p.name === 'string').map((p) => p.name as string);
       const content = obj(deref(spec, op.requestBody)?.content);
-      const media = content === undefined ? undefined : (content['application/json'] ?? Object.entries(content).find(([t]) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t))?.[1]);
+      const jsonBody = content === undefined ? undefined : (content['application/json'] ?? Object.entries(content).find(([t]) => /^application\/json\b|\+json\b|^\*\/\*$/.test(t))?.[1]);
+      // An operation that takes form fields only (Stripe's) gets its body as form fields.
+      const formBody = jsonBody === undefined ? content?.['application/x-www-form-urlencoded'] : undefined;
+      const media = jsonBody ?? formBody;
       const schema = deref(spec, obj(obj(media)?.schema));
       const body = schema === undefined ? undefined : bodyKeys(spec, schema);
       const graphql = graphqlCallOf(op['x-cordon-graphql']);
       if (graphql !== undefined) { ops[id] = { method: 'POST', path: '', graphql }; continue; }
-      ops[id] = { method: m.toUpperCase() as RestOp['method'], path, ...(query.length === 0 ? {} : { query }), ...(body === undefined ? {} : { body }) };
+      ops[id] = { method: m.toUpperCase() as RestOp['method'], path, ...(query.length === 0 ? {} : { query }), ...(body === undefined ? {} : { body }), ...(formBody !== undefined && body !== undefined ? { form: true as const } : {}) };
     }
   }
   return ops;
@@ -91,6 +94,7 @@ const OpsFile = z.strictObject({
     path: z.string().regex(/^\/[A-Za-z0-9_\-./{}]*$/),
     query: z.array(z.string().regex(NAME)).max(30).optional(),
     body: z.array(z.string().regex(NAME)).max(50).optional(),
+    form: z.literal(true).optional(),
   })),
 });
 
@@ -98,7 +102,7 @@ const OpsFile = z.strictObject({
 export function opsFromYaml(text: string): Record<string, RestOp> {
   const r = OpsFile.safeParse(parse(text, { maxAliasCount: 0 }));
   if (!r.success) throw new Error(`backend ops file: ${r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-  return Object.fromEntries(Object.entries(r.data.ops).map(([k, v]) => [k, { method: v.method, path: v.path, ...(v.query === undefined ? {} : { query: v.query }), ...(v.body === undefined ? {} : { body: v.body }) }]));
+  return Object.fromEntries(Object.entries(r.data.ops).map(([k, v]) => [k, { method: v.method, path: v.path, ...(v.query === undefined ? {} : { query: v.query }), ...(v.body === undefined ? {} : { body: v.body }), ...(v.form === undefined ? {} : { form: v.form }) }]));
 }
 
 /** How the proxy proves itself to the backend. Given the call's context where the method needs it. */

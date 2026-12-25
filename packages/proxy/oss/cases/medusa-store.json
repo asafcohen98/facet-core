@@ -1,0 +1,14 @@
+{
+  "name": "Medusa's Store API as a second API, with its key in its own header (x-publishable-api-key) and nothing about who asks",
+  "env": {
+    "CORDON_BACKEND_URL": "http://127.0.0.1:9000",
+    "CORDON_BACKEND_OPENAPI": "${MEDUSA_ADMIN_SPEC}",
+    "CORDON_BACKEND_AUTH": "service-key",
+    "CORDON_BACKEND_SERVICE_KEY": "${MEDUSA_TOKEN}",
+    "CORDON_APIS": "[{\"name\": \"store\", \"url\": \"http://127.0.0.1:9000\", \"openapi\": \"${MEDUSA_STORE_SPEC}\", \"auth\": {\"kind\": \"service-key\", \"key\": \"${MEDUSA_PK}\", \"header\": \"x-publishable-api-key\"}, \"identity\": false}, {\"name\": \"payments\", \"url\": \"http://127.0.0.1:12111\", \"openapi\": \"${STRIPE_SPEC}\", \"auth\": {\"kind\": \"service-key\", \"key\": \"sk_test_123\"}, \"identity\": false}]"
+  },
+  "only": [
+    "store/products"
+  ],
+  "widget": "store_store_products"
+}

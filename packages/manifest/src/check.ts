@@ -127,7 +127,8 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
       const aat = `${at}.actions.${aid}`;
       const exec = op(`${aat}.execute`, a.execute.op);
       if (exec !== undefined) {
-        const body = resolve(doc, json(exec.requestBody?.content));
+        const content = exec.requestBody?.content;
+        const body = resolve(doc, json(content) ?? (content?.['application/x-www-form-urlencoded']?.schema as Schema | undefined));
         const props = body?.properties ?? {};
         for (const [name, spec] of Object.entries(a.input)) {
           const p = props[name];
