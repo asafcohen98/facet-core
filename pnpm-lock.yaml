@@ -551,6 +551,9 @@ importers:
       fastify:
         specifier: 5.12.10
         version: 5.12.10
+      graphql:
+        specifier: 17.1.0
+        version: 17.1.0
       jose:
         specifier: 6.3.1
         version: 6.3.1

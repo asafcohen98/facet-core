@@ -13,6 +13,7 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { modelView, type UiPayload } from '@facet/contract';
 import type { Manifest } from '@facet/manifest';
+import { asConnection, type GraphqlBridge, type GraphqlRequest } from './graphql-bridge';
 import { HTTP_TOOL, listBody, recordOf, wrapAt, type HttpTargets } from './http-bridge';
 
 export const SERVER_INFO = { name: 'cordon', version: '0.7.0' } as const;
@@ -135,6 +136,8 @@ export interface FacetMcpDeps {
   readonly appHtml: (widget: string) => string | Promise<string>;
   /** How the company's API calls map to the manifest, for lifted widgets (facet_http). Omit to leave it off. */
   readonly http?: HttpTargets | undefined;
+  /** For a company API in GraphQL: how its app's own queries map to the manifest (facet_http too). */
+  readonly graphql?: GraphqlBridge | undefined;
   /** One part of a company page too large for one file (see company-apps), or undefined if it has none by that name. */
   readonly appPart?: ((widget: string, file: string) => Promise<string | undefined>) | undefined;
 }
@@ -260,7 +263,8 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
   // A lifted widget's own API calls (see http-bridge). Only calls the manifest maps are answered, each
   // through the Render or Action Gate with this person's token.
   const http = deps.http;
-  if (http !== undefined) {
+  const gql = deps.graphql;
+  if (http !== undefined || gql !== undefined) {
     const answer = (status: number, json?: unknown): CallToolResult => ({
       content: text(String(status)),
       structuredContent: { status, headers: { 'content-type': 'application/json' }, ...(json === undefined ? {} : { body: JSON.stringify(json) }) },
@@ -273,6 +277,82 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
       deps.cache.putLatest(owner, widget, payload, params);
       return { status: 200, payload };
     };
+    const rowIn = (p: UiPayload | undefined, id: string) => (p?.kind === 'table' || p?.kind === 'detail' ? p.rows.find((x) => x.id === id) : undefined);
+    // An action: the capability Cordon minted for this record and action when it rendered the list.
+    const act = async (widget: string, action: string, recordId: string, input: Record<string, unknown>): Promise<{ status: number; json?: unknown; error?: string }> => {
+      const w = deps.manifest.widgets[widget];
+      const find = (p: UiPayload | undefined) => (p === undefined || p.kind === 'unavailable' ? undefined : p.rows.find((x) => x.id === recordId)?.actions.find((a) => a.id === action));
+      let last = deps.cache.latest(owner, widget);
+      let cap = find(last?.payload);
+      if (cap === undefined || deps.cache.isUsed(cap.capability)) {
+        // No fresh capability: render again with the same parameters, so the gates decide afresh.
+        const again = await render(widget, last?.params ?? {});
+        last = again.payload === undefined ? undefined : { payload: again.payload, params: last?.params ?? {} };
+        cap = find(last?.payload);
+      }
+      if (cap === undefined) return { status: 403, error: `${w?.actions[action]?.label ?? 'This action'} is not available to you for this record.` };
+      deps.cache.markUsed(cap.capability);
+      const res = await deps.proxy.call(token, '/v1/actions', { capability: cap.capability, input, lifted: true });
+      const out = res.body as { outcome?: string; reason?: string; approvalId?: string; result?: unknown };
+      switch (out.outcome) {
+        case 'executed':
+          return out.result === undefined || out.result === null ? { status: 204 } : { status: 200, json: out.result };
+        case 'pending_approval':
+          return { status: 202, json: { status: 'pending_approval', reason: out.reason, ...(out.approvalId === undefined ? {} : { approvalId: out.approvalId }) }, error: `Waiting for approval: ${out.reason ?? ''}` };
+        case 'blocked':
+          return { status: 403, error: out.reason ?? 'Blocked.' };
+        default:
+          return { status: res.status === 200 ? 502 : res.status, error: out.reason ?? 'The action failed.' };
+      }
+    };
+    // A GraphQL request: each root field the manifest maps, through the gates; every other one null, with why.
+    const graphql = async (bridge: GraphqlBridge, req: GraphqlRequest, open: string): Promise<CallToolResult> => {
+      const data: Record<string, unknown> = {};
+      const errors: { message: string; path: string[] }[] = [];
+      const refuse = (key: string, message: string) => {
+        data[key] = null;
+        errors.push({ message, path: [key] });
+      };
+      for (const f of req.fields) {
+        if (f.name === '__typename') {
+          data[f.key] = req.operation === 'query' ? 'Query' : 'Mutation';
+          continue;
+        }
+        const t = f.target;
+        if (t === undefined) {
+          refuse(f.key, `Cordon does not answer ${f.name} inside an agent: the manifest does not map it.`);
+          continue;
+        }
+        // The open view decides which part of the company's API its page may reach.
+        if (t.widget !== open) {
+          refuse(f.key, `This widget cannot reach ${f.name}.`);
+          continue;
+        }
+        const w = deps.manifest.widgets[t.widget];
+        if (w === undefined) {
+          refuse(f.key, 'Unknown widget.');
+          continue;
+        }
+        if (t.kind === 'list') {
+          const r = await render(t.widget, t.params);
+          if (r.payload === undefined) refuse(f.key, 'Cordon could not render this.');
+          else if (r.payload.kind === 'unavailable') refuse(f.key, r.payload.reason);
+          else data[f.key] = bridge.shape(req, f, asConnection(r.payload.rows.map((row) => recordOf(w, row)), t.unwrap));
+        } else if (t.kind === 'record') {
+          // A record this person was shown: in their latest render of the widget, or in a new one.
+          const last = deps.cache.latest(owner, t.widget);
+          let row = rowIn(last?.payload, t.recordId);
+          if (row === undefined) row = rowIn((await render(t.widget, last?.params ?? {})).payload, t.recordId);
+          if (row === undefined) refuse(f.key, 'Not shown to you.');
+          else data[f.key] = bridge.shape(req, f, recordOf(w, row));
+        } else {
+          const r = await act(t.widget, t.action, t.recordId, t.input);
+          if (r.error !== undefined) refuse(f.key, r.error);
+          else data[f.key] = bridge.shape(req, f, r.json ?? null);
+        }
+      }
+      return answer(200, errors.length === 0 ? { data } : { data, errors });
+    };
     registerAppTool(server, HTTP_TOOL, {
       title: 'Cordon API bridge (widget apps only)',
       description: 'Used by a company\'s own widget inside the agent to call its API through Cordon. Not for the assistant.',
@@ -281,7 +361,11 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
     }, async ({ method, path, body, view }: { method: string; path: string; body?: string | undefined; view: string }) => {
       const open = opened(view);
       if (open === undefined) return notOpen();
-      const t = http(method, path);
+      if (gql !== undefined && method.toUpperCase() === 'POST' && body !== undefined) {
+        const req = gql.read(body);
+        if (req !== undefined) return 'error' in req ? answer(400, { errors: [{ message: req.error }] }) : graphql(gql, req, open);
+      }
+      const t = http?.(method, path);
       if (t === undefined) return answer(404, { error: 'Cordon does not answer this call inside an agent: the manifest does not map it.' });
       // The open view decides which part of the company's API its page may reach.
       if (t.widget !== open) return answer(403, { error: 'This widget cannot reach that part of the API.' });
@@ -294,11 +378,9 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
         return answer(200, listBody(w, r.payload));
       }
       if (t.kind === 'record') {
-        const last = deps.cache.latest(owner, t.widget);
-        const row = last?.payload.kind === 'table' || last?.payload.kind === 'detail' ? last.payload.rows.find((x) => x.id === t.recordId) : undefined;
+        const row = rowIn(deps.cache.latest(owner, t.widget)?.payload, t.recordId);
         return row === undefined ? answer(404, { error: 'Not shown to you.' }) : answer(200, wrapAt(w.lookup?.record, recordOf(w, row)));
       }
-      // An action: the capability Cordon minted for this record and action when it rendered the list.
       let input: Record<string, unknown> = {};
       if (body !== undefined && body.trim() !== '') {
         try {
@@ -309,29 +391,9 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
           return answer(400, { error: 'The body must be JSON.' });
         }
       }
-      const find = (p: UiPayload | undefined) => (p === undefined || p.kind === 'unavailable' ? undefined : p.rows.find((x) => x.id === t.recordId)?.actions.find((a) => a.id === t.action));
-      let last = deps.cache.latest(owner, t.widget);
-      let cap = find(last?.payload);
-      if (cap === undefined || deps.cache.isUsed(cap.capability)) {
-        // No fresh capability: render again with the same parameters, so the gates decide afresh.
-        const again = await render(t.widget, last?.params ?? {});
-        last = again.payload === undefined ? undefined : { payload: again.payload, params: last?.params ?? {} };
-        cap = find(last?.payload);
-      }
-      if (cap === undefined) return answer(403, { error: `${w.actions[t.action]?.label ?? 'This action'} is not available to you for this record.` });
-      deps.cache.markUsed(cap.capability);
-      const res = await deps.proxy.call(token, '/v1/actions', { capability: cap.capability, input, lifted: true });
-      const out = res.body as { outcome?: string; reason?: string; approvalId?: string; result?: unknown };
-      switch (out.outcome) {
-        case 'executed':
-          return out.result === undefined || out.result === null ? answer(204) : answer(200, out.result);
-        case 'pending_approval':
-          return answer(202, { status: 'pending_approval', reason: out.reason, ...(out.approvalId === undefined ? {} : { approvalId: out.approvalId }) });
-        case 'blocked':
-          return answer(403, { error: out.reason ?? 'Blocked.' });
-        default:
-          return answer(res.status === 200 ? 502 : res.status, { error: out.reason ?? 'The action failed.' });
-      }
+      const r = await act(t.widget, t.action, t.recordId, input);
+      if (r.status === 202) return answer(202, r.json);
+      return r.error !== undefined ? answer(r.status, { error: r.error }) : answer(r.status, r.json);
     });
   }
 

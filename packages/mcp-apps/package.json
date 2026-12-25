@@ -26,6 +26,7 @@
     "@modelcontextprotocol/ext-apps": "2.2.0",
     "@modelcontextprotocol/server": "2.6.0",
     "fastify": "5.12.10",
+    "graphql": "17.1.0",
     "jose": "6.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

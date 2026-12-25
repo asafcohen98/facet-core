@@ -201,6 +201,23 @@ which element shows your pages, name it with `--outlet Routes`. Pages your root 
 The Saleor dashboard (React Router 5, Apollo, its own `Router` wrapper, sign-in inside the router) lifts
 this way: its warehouse section renders inside its own providers.
 
+### An app that talks GraphQL
+
+A GraphQL app sends its own queries, written for its own screens: fragments, aliases, `@include`, a
+connection's `edges` and `pageInfo`. Give Cordon's MCP server your schema in `CORDON_BACKEND_OPENAPI`
+(SDL, or the JSON an introspection query returns), and it reads each root field of each query:
+
+- **A widget's list field** goes through the Render Gate and comes back in the shape the query asks:
+  `edges { node }` or `nodes`, `pageInfo`, `totalCount`, `__typename` from the schema. A field the gate
+  withheld from this person, or one Cordon does not hold, is null.
+- **A widget's record field** (`warehouse(id:)`) answers a record from this person's render of the widget.
+- **An action's mutation** goes through the Action Gate with the capability minted for that record.
+- **Any other root field** is null, with an error that says Cordon does not answer it inside an agent.
+
+Saleor's warehouse list query reaches Saleor this way, through the gates, and comes back in Saleor's own
+shape. The dashboard also asks, as it starts, for its shop's settings and limits and for its channels, which
+no widget maps, and it does not run without them.
+
 ### A page too large for one file
 
 Cordon serves company pages of up to 2 MiB, and a whole admin dashboard is far more: the Saleor dashboard's

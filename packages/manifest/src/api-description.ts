@@ -41,6 +41,21 @@ export interface GraphqlOperation {
   readonly inputFields?: readonly string[];
 }
 
+/** The GraphQL schema itself (SDL or introspection JSON), for what needs its types; undefined for any other description. */
+export function loadGraphqlSchema(text: string): GraphQLSchema | undefined {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith('{') && looksLikeSdl(trimmed)) return buildSchema(text);
+  let raw: unknown;
+  try {
+    raw = parse(text, { maxAliasCount: 0 });
+  } catch {
+    return undefined;
+  }
+  const doc = obj(raw);
+  const introspection = obj(obj(doc?.data)?.__schema) !== undefined ? obj(doc?.data) : obj(doc?.__schema) !== undefined ? doc : undefined;
+  return introspection === undefined ? undefined : buildClientSchema(introspection as unknown as IntrospectionQuery);
+}
+
 /** Reads an API description: OpenAPI 3, Swagger 2.0, or a GraphQL schema (SDL or introspection JSON). */
 export function loadApiDescription(text: string): ApiDescription {
   const trimmed = text.trimStart();

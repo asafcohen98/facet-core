@@ -320,4 +320,4 @@ export function manifestOps(m: Manifest): string[] {
 export * from './generate';
 export * from './connect';
 
-export { graphqlOperation, graphqlToOpenApi, loadApiDescription, mergeApiDescriptions, serverBasePath, swagger2ToOpenApi, type ApiDescription, type ApiKind, type ApiPart, type GraphqlOperation } from './api-description';
+export { graphqlOperation, graphqlToOpenApi, loadApiDescription, loadGraphqlSchema, mergeApiDescriptions, serverBasePath, swagger2ToOpenApi, type ApiDescription, type ApiKind, type ApiPart, type GraphqlOperation } from './api-description';
