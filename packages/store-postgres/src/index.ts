@@ -15,7 +15,12 @@ export interface Db extends Queryable {
   transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
 }
 
+// Several proxies starting at once (a deploy, a cold start) run this together. Postgres refuses two
+// concurrent CREATE SCHEMA IF NOT EXISTS or CREATE OR REPLACE FUNCTION on the same object, and the loser
+// exits. Sent as one string, the statements run as one implicit transaction, so this lock, taken first,
+// makes the others wait until the first is done.
 export const SCHEMA_SQL = `
+SELECT pg_advisory_xact_lock(hashtext('cordon.schema'));
 CREATE SCHEMA IF NOT EXISTS cordon;
 CREATE TABLE IF NOT EXISTS cordon.audit (
   tenant_id text NOT NULL,
