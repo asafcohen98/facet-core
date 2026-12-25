@@ -146,3 +146,12 @@ test("the vendor's platform admin sees the whole setup, connects a widget from t
   await expect(page.getByTestId('activity-northwind')).toContainText('verifies');
   await expect(page.getByTestId('activity-globex')).toBeVisible();
 });
+
+test('the console served by the proxy itself, as the hosted control plane runs it, loads under its own page policy', async ({ page }) => {
+  const refused: string[] = [];
+  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) refused.push(m.text()); });
+  const res = await page.goto(PROXY);
+  expect(res?.headers()['content-security-policy']).toContain("script-src 'self'");
+  await expect(page.getByTestId('sso-sign-in')).toBeVisible();
+  expect(refused).toEqual([]);
+});

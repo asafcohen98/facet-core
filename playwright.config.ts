@@ -50,6 +50,8 @@ export default defineConfig({
         FACET_PORT: '4300', FACET_TENANTS: 'northwind,globex', FACET_ALLOWED_ORIGINS: 'http://127.0.0.1:5181', FACET_SIGNING_KEY: '.facet/sso-signing',
         // The rest of the vendor's setup, from one file (the console's Stack page shows it).
         CORDON_STACK: '../../e2e/cordon.e2e.yaml', BILLING_SERVICE_KEY: 'billing_service_key_local_only',
+        // It also serves the console itself, as the hosted control plane does (the build below writes dist-sso).
+        CORDON_CONSOLE_DIR: '../../apps/console/dist-sso', CORDON_PUBLIC_URL: 'http://127.0.0.1:4300', CORDON_CONSOLE_CLIENT_ID: 'cordon-console',
       },
       stdout: 'ignore',
       stderr: 'pipe',
