@@ -1,7 +1,7 @@
 // pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTable \
 //   (or a Vue app: --app apps/watchpost-vue --widget src/AlertsTable.vue, the default export) \
 //   --route /teams/northwind/alerts --pattern /teams/:teamId/alerts --api https://api.watchpost.example \
-//   --out apps/watchpost/dist/cordon/alerts.html \
+//   --out apps/watchpost/dist/cordon/alerts.html [--outlet Routes, for a React Router 5 app] \
 //   [--check --openapi apps/watchpost/openapi.yaml --manifest apps/watchpost/cordon/manifest.yaml \
 //    --samples apps/watchpost/cordon/samples.json --report <dir> \
 //    [--publish https://cordon.example.com --source "CI main@abc1234"]]
@@ -24,6 +24,7 @@ const { values } = parseArgs({
     widget: { type: 'string' },
     route: { type: 'string' },
     pattern: { type: 'string' },
+    outlet: { type: 'string' },
     api: { type: 'string', multiple: true, default: [] },
     relative: { type: 'boolean', default: false },
     title: { type: 'string' },
@@ -69,6 +70,7 @@ const res = await extractWidget({
   relative: values.relative,
   title: values.title,
   out: values.out,
+  outlet: values.outlet,
 });
 process.stdout.write(`${values.out}: ${(res.bytes / 1024).toFixed(0)} KiB, ${res.framework}, router ${res.router}\n`);
 

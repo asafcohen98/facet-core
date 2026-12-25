@@ -97,3 +97,89 @@ describe('old font formats', () => {
     expect(trimFontFallbacks(css)).toBe('.a{color:red}@font-face{font-family:V;src:url(data:font/woff;base64,BB==)format("woff");font-weight:400}');
   });
 });
+
+describe('a React Router 5 app', () => {
+  const saleorLike = `import { ApolloProvider } from '@apollo/client';
+import { createRoot } from 'react-dom/client';
+import { Redirect, Switch } from 'react-router-dom';
+import { history, Route, Router } from '@dashboard/components/Router';
+import { Theme } from './theme';
+import { Toaster } from './toaster';
+errorTracker.init(history);
+const App = () => (
+  <ApolloProvider client={client}>
+    <Router>
+      <Theme>
+        <Shop>
+          <Flags>
+            <Boundary>
+              <Routes />
+            </Boundary>
+          </Flags>
+          <Toaster />
+        </Shop>
+      </Theme>
+    </Router>
+  </ApolloProvider>
+);
+const Orders = lazy(() => import('./orders'));
+const Routes = () => {
+  const user = useUser();
+  return user ? <Layout><Switch><Route path="/x" component={X} /></Switch></Layout> : <Login />;
+};
+createRoot(document.querySelector('#dashboard-app')!).render(import.meta.env.DEV ? <StrictMode><App /></StrictMode> : <App />);`;
+  const w = { file: '/app/src/warehouses/index.tsx', exportName: 'default', route: '/warehouses/V2FyZWhvdXNlOjE=', pattern: '/warehouses/' };
+
+  it("keeps its router and every provider, and shows the widget where the app's pages were", () => {
+    const e = widgetEntry('/app/src/index.tsx', saleorLike, w, 'r', { routerMajor: 5 });
+    expect(e.router).toBe('react-router@5');
+    expect(e.mountId).toBe('dashboard-app');
+    expect(e.code).toContain('import { default as __CordonWidget } from "/app/src/warehouses/index.tsx";');
+    expect(e.code).toContain('import { Route as __CordonRoute } from "react-router-dom";');
+    expect(e.code).toMatch(/<Boundary>\s*<__CordonRoute path="\/warehouses\/" component=\{__CordonWidget\} \/>\s*<\/Boundary>/);
+    expect(e.code).toContain('<Router>');
+    expect(e.code).toContain('<Toaster />');
+    // The app's own pages, sign-in gate included, are left defined but no longer shown.
+    expect(e.code).toContain('<Layout><Switch>');
+    expect(e.code).toContain('lazy(() => import("/app/src/orders"))');
+  });
+
+  it('uses the element it is told to', () => {
+    const e = widgetEntry('/app/src/index.tsx', saleorLike, w, 'r', { routerMajor: 5, outlet: 'Shop' });
+    expect(e.code).toMatch(/<Theme>\s*<__CordonRoute path="\/warehouses\/" component=\{__CordonWidget\} \/>\s*<\/Theme>/);
+    expect(() => widgetEntry('/app/src/index.tsx', saleorLike, w, 'r', { routerMajor: 5, outlet: 'Nope' })).toThrow(/found no <Nope>/);
+  });
+
+  it('puts the widget in place of its Switch', () => {
+    const main = `import { createRoot } from 'react-dom/client';
+import { BrowserRouter, Route, Switch } from 'react-router-dom';
+createRoot(document.getElementById('root')!).render(
+  <BrowserRouter>
+    <Nav />
+    <Switch>
+      <Route path="/a" component={A} />
+    </Switch>
+  </BrowserRouter>,
+);`;
+    const e = widgetEntry('/app/src/main.tsx', main, widget, 'r', { routerMajor: 5 });
+    expect(e.code).toMatch(/<BrowserRouter>\s*<Nav \/>\s*<__CordonRoute path="\/teams\/:teamId\/alerts" component=\{__CordonWidget\} \/>\s*<\/BrowserRouter>/);
+  });
+
+  it('opens its history at the widget', async () => {
+    const { historyShim } = await import('./root');
+    const s = historyShim(w, '/app/node_modules/history/esm/history.js');
+    expect(s).toContain('export * from "/app/node_modules/history/esm/history.js";');
+    expect(s).toContain('export function createBrowserHistory() { return createMemoryHistory({ initialEntries: ["/warehouses/V2FyZWhvdXNlOjE="] }); }');
+  });
+});
+
+describe("the app's own page", () => {
+  it('lends the widget page its inline config scripts and the elements in its body', async () => {
+    const { pageShell } = await import('./build');
+    const s = pageShell(`<!doctype html><html><head><title>x</title><script>window.__CONFIG__ = { API_URL: "/graphql/" };</script>
+<script src="/gtm.js"></script><script type="module">import "/src/x.ts"</script></head>
+<body><div id="dashboard-app"></div><div id="portal"></div><!-- note --><script type="module" src="/src/index.tsx"></script></body></html>`);
+    expect(s.headScripts).toEqual(['window.__CONFIG__ = { API_URL: "/graphql/" };']);
+    expect(s.body).toBe('<div id="dashboard-app"></div><div id="portal"></div>');
+  });
+});

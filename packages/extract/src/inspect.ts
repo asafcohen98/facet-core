@@ -163,7 +163,9 @@ async function picture(page: Page, path: string, errors: string[]): Promise<void
 
 export async function inspectWidget(opts: InspectOptions): Promise<InspectReport> {
   mkdirSync(opts.out, { recursive: true });
-  const browser = await chromium.launch();
+  // CORDON_CHROMIUM: a Chromium of your own, where Playwright's download is out of reach.
+  const own = process.env.CORDON_CHROMIUM;
+  const browser = await chromium.launch(own === undefined || own === '' ? {} : { executablePath: own, args: ['--no-sandbox', '--disable-gpu'] });
   try {
     const gw = sampleGateway(opts.samples ?? {}, opts.map);
     const first = await openInHost(browser, opts.html, gw.answer);

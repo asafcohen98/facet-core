@@ -79,6 +79,61 @@ async function bodyText(body: unknown): Promise<string | undefined> {
   throw new TypeError('Cordon: this request body type is not supported inside an agent');
 }
 
+/** A Storage kept in memory, for the life of the page. */
+export function memoryStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() {
+      return items.size;
+    },
+    key: (i: number) => [...items.keys()][i] ?? null,
+    getItem: (k: string) => items.get(String(k)) ?? null,
+    setItem: (k: string, v: string) => void items.set(String(k), String(v)),
+    removeItem: (k: string) => void items.delete(String(k)),
+    clear: () => items.clear(),
+  };
+}
+
+/**
+ * A host may sandbox the page without an origin of its own, where reading localStorage or sessionStorage
+ * throws. Apps read them as they start (a theme, a saved token), so there each is one kept in memory.
+ */
+export function keepStorageInPage(g: typeof globalThis): void {
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      void g[name];
+    } catch {
+      Object.defineProperty(g, name, { value: memoryStorage(), configurable: true, enumerable: true });
+    }
+  }
+}
+
+/**
+ * Inside an agent the page has no origin of its own (location.origin is the string "null"), and an app that
+ * builds its API's address with `new URL(apiUrl, location.origin)` throws there, even for an address that
+ * needs no base. So a base that can't be read is left out when the address is whole without it.
+ */
+export function keepUrlsWorking(g: typeof globalThis): void {
+  const Real = g.URL;
+  if ((Real as { __cordon?: true }).__cordon === true) return;
+  const canParse = (u: unknown, base?: unknown) => {
+    try {
+      new Real(u as string, base as string | undefined);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  class CordonURL extends Real {
+    static readonly __cordon = true;
+    constructor(url: string | URL, base?: string | URL) {
+      if (base !== undefined && !canParse(base) && canParse(url)) super(url);
+      else super(url, base);
+    }
+  }
+  g.URL = CordonURL as unknown as typeof URL;
+}
+
 /**
  * Inside an agent the page sits in a sandboxed frame without forms, so the browser refuses a form's own
  * submission, before the app ever hears of it: a search box's "Find" button does nothing. So a press on a

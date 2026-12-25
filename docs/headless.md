@@ -180,6 +180,28 @@ pnpm widget:extract --app apps/watchpost --widget src/AlertsTable.tsx#AlertsTabl
 It uses your app's own Vite config, and the result is one self-contained page, like any other company
 page that Cordon serves (`CORDON_WIDGET_APPS`).
 
+The page also takes from your `index.html` the inline scripts in its head (a config object your code
+reads at start, such as `window.__APP_CONFIG__`, with your template plugin's values filled in) and the
+elements in its body (the mount point and any portal targets). Inside the agent's sandboxed frame, where
+the page has no origin of its own, `localStorage` and `sessionStorage` are kept in memory, and
+`new URL(apiUrl, location.origin)` still reads a whole address.
+
+### React Router 5
+
+An app on React Router 5 often keeps its providers inside the router, and its own history in a module
+(`createBrowserHistory()`, passed to `<Router history={history}>`, and used to navigate from code). So
+its router and providers stay as they are, and two things change instead: `createBrowserHistory` and
+`createHashHistory` make a memory history that opens at the widget's page, and the part of the root that
+shows the app's pages (its `<Switch>`, or the end of the longest chain of providers, such as your
+`<Routes />`) becomes a `<Route>` that renders the widget with its route props. A root that renders a
+component declared in the same file (`<App />`) is read through to it. When the command can't tell
+which element shows your pages, name it with `--outlet Routes`. Pages your root loads with
+`lazy(() => import(...))` and no longer shows are left out of the build.
+
+The Saleor dashboard (React Router 5, Apollo, its own `Router` wrapper, sign-in inside the router) lifts
+this way: its warehouse section renders inside its own providers. Its page is still far over the 2 MiB
+limit, because the code it loads lazily (translations, GraphiQL, icons) is bundled into the one page.
+
 ### Vue
 
 A Vue app works the same way. The command finds the file that mounts it (`createApp(App)...mount(...)`)

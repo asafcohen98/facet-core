@@ -5,9 +5,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build, type Plugin, type Rolldown } from 'vite';
+import { build, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import { ANGULAR_ROUTER, angularCliBuild, angularCliStyleImports, angularRootTag, angularRouterShim, angularWidgetEntry, isAngularRoot } from './angular';
-import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
+import { historyShim, widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
 import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
 
@@ -72,6 +72,44 @@ export function inlineAssets(code: string, assets: readonly (readonly [string, s
   return out;
 }
 
+/**
+ * What the app's own page (index.html) puts around its code: the classic inline scripts in its head, which
+ * set globals the app reads at start (a config object, say), and the elements in its body the app mounts
+ * or portals into. Its own scripts with a src, its module scripts and everything else are left out.
+ */
+export function pageShell(html: string): { readonly headScripts: readonly string[]; readonly body: string | undefined } {
+  const head = /<head[^>]*>([\s\S]*?)<\/head>/i.exec(html)?.[1] ?? '';
+  const headScripts = [...head.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter(([, attrs = '']) => !/\bsrc\s*=/i.test(attrs) && !/\btype\s*=\s*["']?(module|importmap|application\/ld\+json)/i.test(attrs))
+    .map(([, , code = '']) => code.trim())
+    .filter((code) => code !== '');
+  const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+  const body = bodyMatch?.[1]?.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<!--[\s\S]*?-->/g, '').trim();
+  return { headScripts, body: body === undefined || body === '' ? undefined : body };
+}
+
+/** The app's index.html as its build would make it: the plugins that fill in its template run on it first. */
+async function appPage(config: ResolvedConfig | undefined, candidates: readonly string[]): Promise<string | undefined> {
+  const file = candidates.find((f) => existsSync(f));
+  if (file === undefined) return undefined;
+  let html = readFileSync(file, 'utf8');
+  if (config !== undefined) {
+    html = html.replace(/%(\w+)%/g, (m, k: string) => (k in config.env ? String(config.env[k]) : m));
+    for (const p of config.plugins) {
+      const hook = p.transformIndexHtml;
+      if (hook === undefined || typeof hook === 'function' || hook.order !== 'pre') continue;
+      try {
+        const out = await (hook.handler as (h: string, ctx: { path: string; filename: string }) => unknown)(html, { path: '/index.html', filename: file });
+        if (typeof out === 'string') html = out;
+        else if (out !== null && typeof out === 'object' && 'html' in out && typeof out.html === 'string') html = out.html;
+      } catch {
+        // A template plugin that needs Vite's own build of the page: its part stays unfilled.
+      }
+    }
+  }
+  return html;
+}
+
 /** The kinds of file a page may carry inside itself. */
 const MIME: Readonly<Record<string, string>> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
@@ -95,6 +133,8 @@ export interface ExtractOptions {
    * refuses the app's own calls when nothing reroutes them.
    */
   readonly withoutNetworkLayer?: boolean | undefined;
+  /** For a React Router 5 app whose pages can't be found on their own: the element in the root file that shows them. */
+  readonly outlet?: string | undefined;
 }
 
 export interface ExtractResult {
@@ -111,6 +151,18 @@ const RUNTIME_ID = 'virtual:cordon-runtime';
 const ENTRY_ID = 'virtual:cordon-entry';
 const VUE_ROUTER_ID = 'virtual:cordon-vue-router';
 const ANGULAR_ROUTER_ID = 'virtual:cordon-angular-router';
+const HISTORY_ID = '\0cordon-history:';
+
+/** The major version of the app's react-router, if it has one. */
+export function reactRouterMajor(appDir: string): number | undefined {
+  try {
+    const pkg = createRequire(join(appDir, 'package.json')).resolve('react-router/package.json');
+    const major = Number.parseInt(String((JSON.parse(readFileSync(pkg, 'utf8')) as { version?: string }).version), 10);
+    return Number.isNaN(major) ? undefined : major;
+  } catch {
+    return undefined;
+  }
+}
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const extApps = fileURLToPath(import.meta.resolve('@modelcontextprotocol/ext-apps'));
 const inlineScript = (js: string) => js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
@@ -121,8 +173,10 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 export function runtimeModule(apiOrigins: readonly string[], relative: boolean): string {
   return [
     `import { App } from ${JSON.stringify(extApps)};`,
-    `import { installCordonNetwork, keepFormsInPage, mcpTransport } from ${JSON.stringify(here('./runtime.ts'))};`,
+    `import { installCordonNetwork, keepFormsInPage, keepStorageInPage, keepUrlsWorking, mcpTransport } from ${JSON.stringify(here('./runtime.ts'))};`,
     `keepFormsInPage(globalThis);`,
+    `keepUrlsWorking(globalThis);`,
+    `keepStorageInPage(globalThis);`,
     `const app = new App({ name: 'cordon-widget', version: '1.0.0' }, {}, { autoResize: true });`,
     // Before connecting, so the tool result with the open view's key is not missed.
     `const toCordon = mcpTransport(app);`,
@@ -141,16 +195,39 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     framework === 'vue' ? vueWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID)
     : framework === 'svelte' ? svelteWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID, svelteRouted)
     : framework === 'angular' ? angularWidgetEntry(mainFile, source, opts.widget, RUNTIME_ID, angularRootTag(appDir))
-    : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID);
+    : widgetEntry(mainFile, source, opts.widget, RUNTIME_ID, { routerMajor: reactRouterMajor(appDir), outlet: opts.outlet });
+  const oldRouter = entry.router === 'react-router@5';
   let entryCode = entry.code;
   const entryType = framework === 'react' ? (/\.jsx?$/.test(mainFile) ? 'jsx' : 'tsx') : /\.m?js$/.test(mainFile) ? 'js' : 'ts';
   let usesVueRouter = false;
   let usesAngularRouter = false;
+  let resolved: ResolvedConfig | undefined;
   const virtual: Plugin = {
     name: 'cordon-widget-entry',
     enforce: 'pre',
-    resolveId: (id, importer) => {
+    // A plugin of the app's (a page-template one, say) may have set the build's input to its own page.
+    configResolved(c) {
+      resolved = c;
+      c.build.rollupOptions.input = ENTRY_ID;
+      // The page is one file, with no source map beside it, and the app's ways of splitting its bundle into
+      // chunks don't apply.
+      c.build.sourcemap = false;
+      const outs = c.build.rollupOptions.output;
+      for (const o of Array.isArray(outs) ? outs : outs === undefined ? [] : [outs]) {
+        const out = o as Record<string, unknown>;
+        delete out.manualChunks;
+        delete out.advancedChunks;
+        delete out.sourcemap;
+      }
+    },
+    async resolveId(id, importer) {
       if (id === RUNTIME_ID || id === ENTRY_ID) return `\0${id}`;
+      // React Router 5 keeps its location in a history from the 'history' package: a browser one becomes a
+      // memory one at the widget's page (see root.ts). The stand-in imports the real file the app would get.
+      if (oldRouter && id === 'history' && importer !== undefined && !importer.startsWith(HISTORY_ID)) {
+        const real = await this.resolve(id, importer, { skipSelf: true });
+        if (real !== null) return `${HISTORY_ID}${real.id}`;
+      }
       // A Vue app's router is made with a memory history at the widget's page (see vue.ts); the shim itself
       // imports the real vue-router.
       if (framework === 'vue' && id === 'vue-router' && importer !== `\0${VUE_ROUTER_ID}`) {
@@ -168,6 +245,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       return null;
     },
     load: (id) => {
+      if (id.startsWith(HISTORY_ID)) return { code: historyShim(opts.widget, id.slice(HISTORY_ID.length)), moduleType: 'js' };
       if (id === `\0${RUNTIME_ID}`) return opts.withoutNetworkLayer === true ? 'export {};' : runtimeModule(opts.apiOrigins, opts.relative === true);
       // The entry stands in for the app's root file: same folder, so its own relative paths still hold.
       if (id === `\0${ENTRY_ID}`) return { code: entryCode, moduleType: entryType };
@@ -186,7 +264,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     // After the entry's own imports, so Cordon's network layer still comes first.
     entryCode = [entryCode, ...cli.styles].join('\n');
   }
-  const result = await build({
+  const run = (cssMinify?: 'esbuild') => build({
     configFile: configFile ?? false,
     // The stand-in router lives in this package: its svelte imports must be the app's own copies.
     ...(framework === 'svelte' ? { resolve: { dedupe: ['svelte', SVELTE_ROUTER] } } : {}),
@@ -197,6 +275,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     build: {
       write: false,
       minify: true,
+      ...(cssMinify === undefined ? {} : { cssMinify }),
       target: 'es2022',
       cssCodeSplit: false,
       assetsInlineLimit: Number.MAX_SAFE_INTEGER,
@@ -210,6 +289,12 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       },
     },
   });
+  // Lightning CSS refuses some CSS that browsers take (a custom property named --x-0.5, say); esbuild's
+  // minifier takes it as it is.
+  const result = await run().catch((e: unknown) => {
+    if (e instanceof Error && /lightningcss/i.test(e.message)) return run('esbuild');
+    throw e;
+  });
   let js = '';
   let css = '';
   // Vite inlines what it can; an asset it keeps apart (an SVG font with a #fragment, say) goes in as a data URL.
@@ -218,6 +303,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     for (const item of o.output) {
       if (item.type === 'chunk') js += item.code;
       else if (item.fileName.endsWith('.css')) css += String(item.source);
+      else if (item.fileName.endsWith('.map')) continue;
       else {
         const type = MIME[extname(item.fileName).toLowerCase()];
         if (type === undefined) throw new Error(`unexpected asset ${item.fileName}: the page must be self-contained`);
@@ -229,6 +315,9 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   css = inlineAssets(trimFontFallbacks(css), assets);
   js = inlineAssets(js, assets);
   const title = escapeHtml(opts.title ?? opts.widget.exportName);
+  const shell = framework === 'react' ? pageShell((await appPage(resolved, [...new Set([resolved?.root ?? appDir, appDir, dirname(mainFile)])].map((d) => join(d, 'index.html')))) ?? '') : { headScripts: [], body: undefined };
+  const mount = entry.mountTag === undefined ? `<div id="${escapeHtml(entry.mountId)}"></div>` : `<${entry.mountTag}></${entry.mountTag}>`;
+  const body = shell.body !== undefined && entry.mountTag === undefined && new RegExp(`id=["']${entry.mountId.replace(/[^\w-]/g, '')}["']`).test(shell.body) ? shell.body : mount;
   const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -236,9 +325,10 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${title}</title>
     ${css === '' ? '' : `<style>${inlineStyle(css)}</style>`}
+    ${shell.headScripts.map((s) => `<script>${inlineScript(s)}</script>`).join('\n    ')}
   </head>
   <body>
-    ${entry.mountTag === undefined ? `<div id="${escapeHtml(entry.mountId)}"></div>` : `<${entry.mountTag}></${entry.mountTag}>`}
+    ${body}
     <script type="module">${inlineScript(js)}</script>
   </body>
 </html>

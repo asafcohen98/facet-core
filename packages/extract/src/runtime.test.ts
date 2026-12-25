@@ -127,3 +127,36 @@ describe('forms inside an agent', () => {
     await win.happyDOM.close();
   });
 });
+
+describe('keepUrlsWorking', () => {
+  it('reads a whole address even when the base is the frame\'s "null" origin, and leaves the rest as it was', async () => {
+    const { keepUrlsWorking } = await import('./runtime');
+    const g = { URL } as unknown as typeof globalThis;
+    keepUrlsWorking(g);
+    keepUrlsWorking(g);
+    expect(new g.URL('http://localhost:8000/graphql/', 'null').href).toBe('http://localhost:8000/graphql/');
+    expect(new g.URL('/graphql/', 'https://shop.example').href).toBe('https://shop.example/graphql/');
+    expect(() => new g.URL('/graphql/', 'null')).toThrow();
+    expect(new g.URL('https://a.example/x') instanceof URL).toBe(true);
+    expect(typeof g.URL.createObjectURL).toBe('function');
+  });
+});
+
+describe('keepStorageInPage', () => {
+  it('gives a page whose storage throws one kept in memory, and leaves working storage alone', async () => {
+    const { keepStorageInPage } = await import('./runtime');
+    const g = {} as Record<string, unknown>;
+    Object.defineProperty(g, 'localStorage', { configurable: true, get: () => { throw new Error('sandboxed'); } });
+    const session = { mine: true };
+    Object.defineProperty(g, 'sessionStorage', { configurable: true, get: () => session });
+    keepStorageInPage(g as unknown as typeof globalThis);
+    const ls = g.localStorage as Storage;
+    ls.setItem('theme', 'dark');
+    expect(ls.getItem('theme')).toBe('dark');
+    expect(ls.length).toBe(1);
+    expect(ls.key(0)).toBe('theme');
+    ls.removeItem('theme');
+    expect(ls.getItem('theme')).toBeNull();
+    expect(g.sessionStorage).toBe(session);
+  });
+});
