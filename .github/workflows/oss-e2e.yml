@@ -1,0 +1,68 @@
+name: oss-e2e
+
+# Cordon against real open-source products: their APIs through the proxy's engine, and a widget cut from
+# a real front end and opened as an agent would. Run by hand only (Actions tab, "Run workflow"), so it never
+# spends minutes on every push. The products' code is fetched here and never committed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oss-e2e
+  cancel-in-progress: true
+
+jobs:
+  products:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GITEA_PASSWORD: cordon-e2e-pass-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+
+      - name: Start Spring PetClinic REST and Gitea
+        run: |
+          docker run -d --name petclinic -p 9966:9966 springcommunity/spring-petclinic-rest
+          docker run -d --name gitea -p 3000:3000 -e GITEA__security__INSTALL_LOCK=true -e GITEA__server__ROOT_URL=http://127.0.0.1:3000/ gitea/gitea:latest
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:9966/petclinic/v3/api-docs >/dev/null && curl -sf http://127.0.0.1:3000/api/v1/version >/dev/null && break; sleep 3; done
+
+      - name: Seed Gitea (a local throwaway instance)
+        run: |
+          docker exec -u git gitea gitea admin user create --admin --username cordon --password "$GITEA_PASSWORD" --email cordon@example.com --must-change-password=false
+          TOKEN=$(docker exec -u git gitea gitea admin user generate-access-token --username cordon --token-name e2e --scopes write:repository,write:issue,write:user --raw)
+          echo "::add-mask::$TOKEN"
+          echo "GITEA_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          curl -sf -X POST http://127.0.0.1:3000/api/v1/user/repos -H "authorization: token $TOKEN" -H 'content-type: application/json' -d '{"name":"shop"}' >/dev/null
+          for t in "Checkout fails on Safari" "Refund button missing" "Add dark mode"; do
+            curl -sf -X POST http://127.0.0.1:3000/api/v1/repos/cordon/shop/issues -H "authorization: token $TOKEN" -H 'content-type: application/json' -d "{\"title\":\"$t\"}" >/dev/null
+          done
+
+      - name: PetClinic (OpenAPI 3.1 found by auto)
+        working-directory: packages/proxy
+        run: npx tsx oss/harness.ts oss/cases/petclinic.json
+      - name: Gitea (Swagger 2.0; issues under an owner and a repository)
+        working-directory: packages/proxy
+        run: npx tsx oss/harness.ts oss/cases/gitea.json
+
+      - name: PetClinic's Angular front end, its owner list as a widget, opened as an agent would
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          git clone -q --depth 1 https://github.com/spring-petclinic/spring-petclinic-angular.git "$RUNNER_TEMP/petclinic-angular"
+          (cd "$RUNNER_TEMP/petclinic-angular" && npm install --ignore-scripts --no-audit --no-fund && npm install --ignore-scripts --no-audit --no-fund -D @analogjs/vite-plugin-angular@3.2.1)
+          curl -sf http://127.0.0.1:9966/petclinic/v3/api-docs > "$RUNNER_TEMP/petclinic-openapi.json"
+          curl -sf http://127.0.0.1:9966/petclinic/api/owners | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(JSON.stringify({listOwners:{body:JSON.parse(s)}})))' > "$RUNNER_TEMP/petclinic-samples.json"
+          pnpm -s widget:extract --app "$RUNNER_TEMP/petclinic-angular" --main src/main.ts \
+            --widget src/app/owners/owner-list/owner-list.component.ts#OwnerListComponent --route /owners --pattern /owners \
+            --api http://localhost:9966 --out "$RUNNER_TEMP/widgets/petclinic-owners.html" \
+            --check --openapi "$RUNNER_TEMP/petclinic-openapi.json" --samples "$RUNNER_TEMP/petclinic-samples.json" --report oss-widget-check/petclinic
+
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: oss-widget-check, path: oss-widget-check, if-no-files-found: ignore }

@@ -34,8 +34,13 @@ const W = '__CordonWidget';
 
 function unwrap(node: ts.Expression): ts.Expression {
   let n = node;
-  while (ts.isParenthesizedExpression(n)) n = n.expression;
-  return n;
+  for (;;) {
+    if (ts.isParenthesizedExpression(n)) n = n.expression;
+    // `render(dev ? <StrictMode><App /></StrictMode> : <App />)`: the build the page is made from is a
+    // production one, so the branch taken there is the second.
+    else if (ts.isConditionalExpression(n) && isJsx(unwrap(n.whenFalse))) n = n.whenFalse;
+    else return n;
+  }
 }
 
 function findRender(sf: ts.SourceFile): ts.CallExpression {

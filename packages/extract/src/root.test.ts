@@ -62,3 +62,24 @@ root.render(
     expect(() => widgetEntry('/app/src/index.ts', 'export const x = 1;', widget, 'r')).toThrow(/found no root.render/);
   });
 });
+
+describe('a root that renders one tree in development and another in production', () => {
+  it('uses the production one', async () => {
+    const { widgetEntry: entry } = await import('./root');
+    const src = `import { createRoot } from 'react-dom/client';
+import { StrictMode } from 'react';
+import { App } from './App';
+createRoot(document.getElementById('root')!).render(import.meta.env.DEV ? (<StrictMode><App /></StrictMode>) : (<App />));`;
+    const e = entry('/app/src/main.tsx', src, { file: '/app/src/Widget.tsx', exportName: 'Widget', route: '/w' }, 'r');
+    expect(e.router).toBe('none');
+    expect(e.code).toContain(': (<__CordonWidget />)');
+  });
+});
+
+describe('assets Vite keeps apart', () => {
+  it('go into the page as data URLs, with their #fragment kept', async () => {
+    const { inlineAssets } = await import('./build');
+    const css = "@font-face{src:url(/assets/m-1.svg#montserrat) format('svg'),url(./assets/m-1.svg)}";
+    expect(inlineAssets(css, [['assets/m-1.svg', 'data:image/svg+xml;base64,AA==']])).toBe("@font-face{src:url(data:image/svg+xml;base64,AA==#montserrat) format('svg'),url(data:image/svg+xml;base64,AA==)}");
+  });
+});

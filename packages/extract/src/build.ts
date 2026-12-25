@@ -3,13 +3,26 @@
 // inline. Uses the app's own Vite config, so its plugins, aliases and CSS pipeline apply.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
 import { ANGULAR_ROUTER, angularCliBuild, angularCliStyleImports, angularRootTag, angularRouterShim, angularWidgetEntry, isAngularRoot } from './angular';
 import { widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
 import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
+
+/** Each reference to a built asset (assets/x.svg, ./assets/x.svg or /assets/x.svg) as its data URL. */
+export function inlineAssets(code: string, assets: readonly (readonly [string, string])[]): string {
+  let out = code;
+  for (const [name, url] of assets) out = out.replace(new RegExp(`(?:\\.?/)?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), url);
+  return out;
+}
+
+/** The kinds of file a page may carry inside itself. */
+const MIME: Readonly<Record<string, string>> = {
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.eot': 'application/vnd.ms-fontobject',
+};
 
 export interface ExtractOptions {
   /** The app's folder (where its vite.config lives). */
@@ -144,13 +157,22 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   });
   let js = '';
   let css = '';
+  // Vite inlines what it can; an asset it keeps apart (an SVG font with a #fragment, say) goes in as a data URL.
+  const assets: [string, string][] = [];
   for (const o of (Array.isArray(result) ? result : [result]) as Rolldown.RolldownOutput[]) {
     for (const item of o.output) {
       if (item.type === 'chunk') js += item.code;
       else if (item.fileName.endsWith('.css')) css += String(item.source);
-      else throw new Error(`unexpected asset ${item.fileName}: the page must be self-contained`);
+      else {
+        const type = MIME[extname(item.fileName).toLowerCase()];
+        if (type === undefined) throw new Error(`unexpected asset ${item.fileName}: the page must be self-contained`);
+        const bytes = typeof item.source === 'string' ? Buffer.from(item.source) : Buffer.from(item.source);
+        assets.push([item.fileName, `data:${type};base64,${bytes.toString('base64')}`]);
+      }
     }
   }
+  css = inlineAssets(css, assets);
+  js = inlineAssets(js, assets);
   const title = escapeHtml(opts.title ?? opts.widget.exportName);
   const html = `<!doctype html>
 <html lang="en">
