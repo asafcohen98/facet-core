@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { opsFromOpenApi } from '@facet/adapters';
 import { loadManifest } from '@facet/manifest';
-import { companyAppHtml, parseCompanyApps } from './company-apps';
+import { companyAppHtml, companyAppParts, parseCompanyApps } from './company-apps';
 import { httpTargets } from './http-bridge';
 import { PayloadCache, httpProxyClient } from './mcp';
 import { createMcpOAuth } from './oauth';
@@ -20,7 +20,10 @@ const CONFIG_SLOT = '<!--facet-widget-config-->';
 const genericApp = (widget: string) => template.replace(CONFIG_SLOT, () => `<script type="application/json" id="facet-widget-config">${JSON.stringify({ widget })}</script>`);
 // CORDON_WIDGET_APPS (`invoices=https://app.example.com/cordon/invoices.html,...`) shows the company's own
 // component for those widgets instead of the generic one. Data and actions still come through Cordon.
-const appHtml = companyAppHtml(parseCompanyApps(process.env.CORDON_WIDGET_APPS, Object.keys(manifest.widgets)), genericApp);
+const companyApps = parseCompanyApps(process.env.CORDON_WIDGET_APPS, Object.keys(manifest.widgets));
+const appHtml = companyAppHtml(companyApps, genericApp);
+// A page too large for one file comes with its parts beside it (<name>.parts.json); its loader asks for them.
+const appPart = companyAppParts(companyApps);
 
 // CORDON_BACKEND_OPENAPI (the company API's description, as the proxy reads it) lets a company widget lifted
 // with `pnpm widget:extract` call its own API inside the agent: each call the manifest maps goes through the
@@ -53,7 +56,7 @@ const oauth = resource === undefined || resource === '' ? undefined : createMcpO
 // instance can call another.
 const cache = new PayloadCache(Date.now, process.env.CORDON_VIEW_SECRET);
 const app = buildServer({ logger: true }, {
-  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache, appHtml, http },
+  deps: { manifest, proxy: httpProxyClient(env('FACET_PROXY_URL', 'http://127.0.0.1:4000')), cache, appHtml, http, appPart },
   allowedOrigins: env('FACET_MCP_ALLOWED_ORIGINS', 'http://127.0.0.1:5177,http://localhost:5177').split(','),
   ...(oauth === undefined ? {} : { oauth }),
 });

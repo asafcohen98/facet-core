@@ -37,6 +37,8 @@ export interface Finding {
 export interface InspectReport {
   readonly widget: string;
   readonly bytes: number;
+  /** For a page in parts: how many, and their size in all, which Cordon serves as the page needs them. */
+  readonly parts?: { readonly count: number; readonly bytes: number } | undefined;
   readonly router: string;
   readonly rendered: { readonly text: number; readonly errors: readonly string[] };
   readonly calls: readonly CallReport[];
@@ -127,7 +129,7 @@ export function reportMarkdown(r: InspectReport): string {
     '',
     fails === 0 ? 'Everything the check tried works inside an agent.' : `${String(fails)} thing(s) will not work inside an agent.`,
     '',
-    `Page: ${String(Math.round(r.bytes / 1024))} KiB, one file.`,
+    r.parts === undefined ? `Page: ${String(Math.round(r.bytes / 1024))} KiB, one file.` : `Page: ${String(Math.round(r.bytes / 1024))} KiB, plus ${String(r.parts.count)} parts (${String(Math.round(r.parts.bytes / 1024))} KiB) that Cordon serves as the page needs them.`,
     '',
     ...r.findings.map((f) => `- **${mark[f.level]}** (${f.area}) ${f.message}`),
     '',
@@ -141,6 +143,8 @@ export interface InspectOptions {
   readonly router: string;
   readonly samples?: Samples | undefined;
   readonly map?: ApiMap | undefined;
+  /** The parts of a page too large for one file, by name (see parts.ts). */
+  readonly parts?: Readonly<Record<string, string>> | undefined;
   /** Folder for report.md, report.json and screenshots. */
   readonly out: string;
   /** At most this many buttons are pressed, each on a fresh page. */
@@ -168,7 +172,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
   const browser = await chromium.launch(own === undefined || own === '' ? {} : { executablePath: own, args: ['--no-sandbox', '--disable-gpu'] });
   try {
     const gw = sampleGateway(opts.samples ?? {}, opts.map);
-    const first = await openInHost(browser, opts.html, gw.answer);
+    const first = await openInHost(browser, opts.html, gw.answer, DESKTOP, undefined, opts.parts);
     await first.settle();
     const text = ((await first.frame.locator('body').innerText().catch(() => '')) ?? '').trim().length;
     await picture(first.page, join(opts.out, 'shown.png'), first.errors);
@@ -181,7 +185,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
 
     const buttons: ButtonReport[] = [];
     for (const [i, label] of labels.entries()) {
-      const o = await openInHost(browser, opts.html, gw.answer);
+      const o = await openInHost(browser, opts.html, gw.answer, DESKTOP, undefined, opts.parts);
       await o.settle();
       const before = gw.calls.length;
       const blockedBefore = (await o.blocked()).length;
@@ -196,7 +200,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
 
     const fit: Finding[] = checkPageFile(opts.html).map((x) => ({ level: x.level, area: 'fit' as const, message: x.message }));
     for (const p of FIT_PROFILES) {
-      const o = await openInHost(browser, opts.html, sampleGateway(opts.samples ?? {}, opts.map).answer, { ...DESKTOP, width: p.width, theme: p.theme, platform: p.platform, touch: p.touch, maxHeight: p.maxHeight });
+      const o = await openInHost(browser, opts.html, sampleGateway(opts.samples ?? {}, opts.map).answer, { ...DESKTOP, width: p.width, theme: p.theme, platform: p.platform, touch: p.touch, maxHeight: p.maxHeight }, undefined, opts.parts);
       await o.settle();
       const m = (await o.frame.evaluate(MEASURE_SCRIPT)) as FitMeasure;
       for (const x of judgeFit(p, p.label, m)) fit.push({ level: x.level === 'fail' ? 'fail' : 'warn', area: 'fit', message: `${x.where}: ${x.message}` });
@@ -204,7 +208,8 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
       await o.context.close();
     }
 
-    const report = judge({ widget: opts.widget, bytes: opts.bytes, router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped, hostUse }, fit);
+    const parts = opts.parts === undefined ? undefined : { count: Object.keys(opts.parts).length, bytes: Object.values(opts.parts).reduce((n, p) => n + Buffer.byteLength(p), 0) };
+    const report = judge({ widget: opts.widget, bytes: opts.bytes, ...(parts === undefined ? {} : { parts }), router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped, hostUse }, fit);
     writeFileSync(join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(opts.out, 'report.md'), reportMarkdown(report));
     return report;

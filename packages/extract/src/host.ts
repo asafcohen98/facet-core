@@ -54,7 +54,7 @@ export interface Opened {
   readonly errors: string[];
   /** The page's own record of what its network layer refused, if it has one. */
   blocked(): Promise<string[]>;
-  /** Tools other than facet_http, and host features (chat message, model context, sampling, links). */
+  /** Tools other than facet_http and facet_part, and host features (chat message, model context, sampling, links). */
   hostUse(): Promise<string[]>;
   /** Calls that came without the key of the view the host opened (Cordon refuses those). */
   withoutView(): Promise<string[]>;
@@ -66,7 +66,11 @@ export interface Opened {
  * `open` is the widget tool's result, as the host got it when the assistant called the tool; the host
  * hands it to the page once the page connects, as Claude does. By default, a stand-in with a view key.
  */
-export async function openInHost(browser: Browser, appHtml: string, answer: (req: HostedRequest) => Promise<CordonResponse>, frameSpec: HostFrame = DESKTOP, open: () => Promise<OpenResult> = standInOpen): Promise<Opened> {
+/**
+ * `parts` are the parts of a page too large for one file (see parts.ts), which the host passes on from
+ * Cordon (facet_part) as the page's loader asks for them.
+ */
+export async function openInHost(browser: Browser, appHtml: string, answer: (req: HostedRequest) => Promise<CordonResponse>, frameSpec: HostFrame = DESKTOP, open: () => Promise<OpenResult> = standInOpen, parts: Readonly<Record<string, string>> = {}): Promise<Opened> {
   const js = await hostScript();
   const template = readFileSync(here('../check/index.html'), 'utf8');
   const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
@@ -84,6 +88,10 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
   await page.exposeFunction('__cordonAnswer', async (req: HostedRequest) => {
     last = Date.now();
     return answer(req);
+  });
+  await page.exposeFunction('__cordonPart', async (file: string) => {
+    last = Date.now();
+    return Object.hasOwn(parts, file) ? parts[file] : null;
   });
   let opened: OpenResult | undefined;
   await page.exposeFunction('__cordonOpen', async () => {
@@ -116,7 +124,7 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
     blocked: () => f.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { blocked: string[] } }).__CORDON_NET__?.blocked ?? []),
     hostUse: () => page.evaluate(() => {
       const st = (window as unknown as { __CHECK_STATE__: { toolCalls: string[]; hostUse: string[] } }).__CHECK_STATE__;
-      return [...st.toolCalls.filter((t) => t !== 'facet_http').map((t) => `tools/call ${t}`), ...st.hostUse];
+      return [...st.toolCalls.filter((t) => t !== 'facet_http' && t !== 'facet_part').map((t) => `tools/call ${t}`), ...st.hostUse];
     }),
     withoutView: () => page.evaluate(() => (window as unknown as { __CHECK_STATE__: { withoutView: string[] } }).__CHECK_STATE__.withoutView),
     settle: async (quietMs = 800, maxMs = 8000) => {

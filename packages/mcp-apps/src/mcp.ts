@@ -17,6 +17,8 @@ import { HTTP_TOOL, listBody, recordOf, wrapAt, type HttpTargets } from './http-
 
 export const SERVER_INFO = { name: 'cordon', version: '0.7.0' } as const;
 export const PAYLOAD_TOOL = 'facet_payload';
+/** The app-only tool that hands a company page in parts (one too large for one file) its next part. */
+export const PART_TOOL = 'facet_part';
 export const ACT_TOOL = 'facet_act';
 export const VERSION_TOOL = 'facet_version';
 export const REFRESH_TOOL = 'facet_refresh';
@@ -133,6 +135,8 @@ export interface FacetMcpDeps {
   readonly appHtml: (widget: string) => string | Promise<string>;
   /** How the company's API calls map to the manifest, for lifted widgets (facet_http). Omit to leave it off. */
   readonly http?: HttpTargets | undefined;
+  /** One part of a company page too large for one file (see company-apps), or undefined if it has none by that name. */
+  readonly appPart?: ((widget: string, file: string) => Promise<string | undefined>) | undefined;
 }
 
 const text = (t: string): CallToolResult['content'] => [{ type: 'text', text: t }];
@@ -328,6 +332,23 @@ export function createFacetMcpServer(deps: FacetMcpDeps, token: string): McpServ
         default:
           return answer(res.status === 200 ? 502 : res.status, { error: out.reason ?? 'The action failed.' });
       }
+    });
+  }
+
+  const appPart = deps.appPart;
+  if (appPart !== undefined) {
+    registerAppTool(server, PART_TOOL, {
+      title: 'Cordon page parts (widget apps only)',
+      description: 'Used by a company\'s own widget inside the agent to load the rest of its page. Not for the assistant.',
+      inputSchema: z.object({ file: z.string().regex(/^[\w.~-]{1,120}$/), view: viewArg }),
+      _meta: { ui: { visibility: ['app'] } },
+    }, async ({ file, view }: { file: string; view: string }) => {
+      const open = opened(view);
+      if (open === undefined) return notOpen();
+      // Only the open widget's own page, and only a part it has: the company's code, which holds no one's data.
+      const part = await appPart(open, file);
+      if (part === undefined) return { isError: true, content: text(`This page has no part ${file}.`) };
+      return { content: text(`Part ${file} of the page.`), structuredContent: { part } };
     });
   }
 

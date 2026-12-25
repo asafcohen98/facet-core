@@ -1,4 +1,4 @@
-// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--app react|vue|svelte|angular] [--out dir]`.
+// The browser half of the proof: `pnpm --filter @facet/extract browser-check [--app react|vue|svelte|angular] [--parts] [--out dir]`.
 // It lifts Watchpost's alerts table with the extractor (the React app, or the same product written in Vue with
 // vue-router, Pinia and Vue Query, in Svelte with svelte-spa-router, stores and Svelte Query, or in Angular with
 // its router, HttpClient and TanStack Query), opens it in a stand-in MCP host with the host's CSP (no
@@ -11,6 +11,8 @@
 //      and nothing at all reached the network; it asked nothing else of the host, and every call carried
 //      the open view's key (the same call without it, as a model would make it, is refused);
 //   5. with Cordon's network layer left out, the host's CSP still refuses the app's own API calls.
+// With --parts the page goes into the agent in parts, as one too large for one file does (see parts.ts): a
+// loader in the page asks Cordon for the app's code, and all of the above must still hold.
 // It writes report.md and screenshots, and exits with 1 if any check fails.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -23,7 +25,7 @@ import { extractWidget } from '../src/build';
 import { openInHost } from '../src/host';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const { values } = parseArgs({ options: { out: { type: 'string', default: 'widget-check' }, app: { type: 'string', default: 'react' } } });
+const { values } = parseArgs({ options: { out: { type: 'string', default: 'widget-check' }, app: { type: 'string', default: 'react' }, parts: { type: 'boolean', default: false } } });
 const EDITIONS = {
   react: { dir: 'watchpost', main: 'src/main.tsx', file: 'src/AlertsTable.tsx', exportName: 'AlertsTable', name: 'React', providers: 'React Query, theme and store' },
   vue: { dir: 'watchpost-vue', main: 'src/main.ts', file: 'src/AlertsTable.vue', exportName: 'default', name: 'Vue', providers: 'Vue Query, the theme plugin and Pinia' },
@@ -47,6 +49,7 @@ const lift = (withoutNetworkLayer: boolean) =>
     apiOrigins: ['https://api.watchpost.example'],
     title: 'Watchpost alerts',
     withoutNetworkLayer,
+    ...(values.parts ? { maxBytes: 1 } : {}),
   });
 const lifted = await lift(false);
 const bare = await lift(true);
@@ -58,14 +61,15 @@ interface Check {
 }
 const checks: Check[] = [];
 const check = (name: string, ok: boolean, detail = '') => checks.push({ name, ok, detail });
-const browser = await chromium.launch();
+const own = process.env.CORDON_CHROMIUM;
+const browser = await chromium.launch(own === undefined || own === '' ? {} : { executablePath: own, args: ['--no-sandbox', '--disable-gpu'] });
 
 const hostState = async (page: Page) => page.evaluate(() => (window as unknown as { __CHECK_STATE__: { toolCalls: string[] } }).__CHECK_STATE__);
 
 // 1 to 4: the lifted widget.
 {
   const gateway = await watchpostCordon();
-  const opened = await openInHost(browser, lifted.html, gateway.answer, undefined, gateway.open);
+  const opened = await openInHost(browser, lifted.html, gateway.answer, undefined, gateway.open, lifted.parts);
   const { context, page, frame, escaped, csp, errors, blocked: readBlocked } = opened;
   // Exact text: the row's title also appears inside its Acknowledge button.
   const shown = await frame.getByText('Disk almost full', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
@@ -87,7 +91,11 @@ const hostState = async (page: Page) => page.evaluate(() => (window as unknown a
   await page.locator('iframe[data-check=app]').screenshot({ path: join(out, 'after-click.png') });
   const state = await hostState(page);
   const blocked = await readBlocked();
-  check('Every API call went to Cordon through the MCP bridge', state.toolCalls.length > 0 && state.toolCalls.every((t) => t === 'facet_http') && gateway.seen.includes('POST /v1/alerts/a1/acknowledge'), gateway.seen.join(', '));
+  check('Every API call went to Cordon through the MCP bridge', state.toolCalls.includes('facet_http') && state.toolCalls.every((t) => t === 'facet_http' || (values.parts && t === 'facet_part')) && gateway.seen.includes('POST /v1/alerts/a1/acknowledge'), gateway.seen.join(', '));
+  if (values.parts) {
+    const asked = state.toolCalls.filter((t) => t === 'facet_part').length;
+    check('The page came in parts, each from Cordon through the bridge', lifted.parts !== undefined && asked > 0, `${String(Math.round(lifted.bytes / 1024))} KiB page, ${String(Object.keys(lifted.parts ?? {}).length)} part(s), ${String(asked)} asked for`);
+  }
   check("The app's start-up analytics were refused in the page", blocked.length === 1 && blocked[0] === 'https://telemetry.watchpost.example/v1/events', blocked.join(', '));
   check('Nothing reached the network', escaped.length === 0 && csp.length === 0, [...escaped, ...csp].join(' | '));
   const host = await opened.hostUse();
@@ -112,7 +120,7 @@ await browser.close();
 const lines = [
   `# Watchpost alerts table (${edition.name}), lifted into an agent`,
   '',
-  `Page: ${String(Math.round(lifted.bytes / 1024))} KiB, one file. Router found and swapped: ${lifted.router}.`,
+  `Page: ${String(Math.round(lifted.bytes / 1024))} KiB, ${lifted.parts === undefined ? 'one file' : `with ${String(Object.keys(lifted.parts).length)} part(s) Cordon serves`}. Router found and swapped: ${lifted.router}.`,
   '',
   ...checks.map((c) => `- ${c.ok ? 'PASS' : 'FAIL'} ${c.name}${c.detail === '' ? '' : `: ${c.detail}`}`),
   '',

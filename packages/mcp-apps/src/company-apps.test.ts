@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { companyAppHtml, parseCompanyApps } from './company-apps';
+import { companyAppHtml, companyAppParts, parseCompanyApps, partsUrl } from './company-apps';
 
 const html = (body: string, type = 'text/html; charset=utf-8', status = 200) => new Response(body, { status, headers: { 'content-type': type } });
 
@@ -43,5 +43,35 @@ describe('companyAppHtml', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/not text\/html.*last copy/));
     const fresh = companyAppHtml(apps, fallback, { fetch: (async () => html('x'.repeat(50))) as unknown as typeof fetch, maxBytes: 10, warn });
     expect(await fresh('invoices')).toBe('generic:invoices');
+  });
+});
+
+describe('companyAppParts', () => {
+  const apps = parseCompanyApps('invoices=https://acme.example/cordon/invoices.html', ['invoices', 'credits']);
+
+  it('reads the parts from beside the page, once, and has none for a widget without a page', async () => {
+    expect(partsUrl(new URL('https://acme.example/cordon/invoices.html?v=2')).href).toBe('https://acme.example/cordon/invoices.parts.json');
+    expect(partsUrl(new URL('https://acme.example/cordon/invoices')).href).toBe('https://acme.example/cordon/invoices.parts.json');
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (u: URL) => {
+      urls.push(u.href);
+      return new Response(JSON.stringify({ parts: { 'widget.js': 'code', 'font-0': 'data:font/woff2;base64,AA==' } }), { headers: { 'content-type': 'application/json' } });
+    });
+    const part = companyAppParts(apps, { fetch: fetchMock as unknown as typeof fetch });
+    expect(await part('invoices', 'widget.js')).toBe('code');
+    expect(await part('invoices', 'font-0')).toBe('data:font/woff2;base64,AA==');
+    expect(await part('invoices', 'nope')).toBeUndefined();
+    expect(await part('credits', 'widget.js')).toBeUndefined();
+    expect(urls).toEqual(['https://acme.example/cordon/invoices.parts.json']);
+  });
+
+  it('has no parts, and says why, when the file cannot be read', async () => {
+    const warn = vi.fn();
+    const part = companyAppParts(apps, { fetch: (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch, warn });
+    expect(await part('invoices', 'widget.js')).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be loaded (HTTP 500)'));
+    const missing = companyAppParts(apps, { fetch: (async () => new Response('', { status: 404 })) as unknown as typeof fetch, warn });
+    expect(await missing('invoices', 'widget.js')).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

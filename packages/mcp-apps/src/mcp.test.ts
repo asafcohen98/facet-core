@@ -7,7 +7,7 @@ import type { ActionOutcome, UiView } from '@facet/contract';
 import { loadManifest } from '@facet/manifest';
 import { buildProxy, createDemoStack } from '@facet/proxy';
 import { describe, expect, it } from 'vitest';
-import { ACT_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, VIEW_META, VIEW_TTL_MS, httpProxyClient, ownerOf } from './mcp';
+import { ACT_TOOL, PART_TOOL, PAYLOAD_TOOL, PayloadCache, REFRESH_TOOL, VERSION_TOOL, VIEW_META, VIEW_TTL_MS, httpProxyClient, ownerOf } from './mcp';
 
 /** The open view's key: in the tool result's _meta, for the widget's page and not the model. */
 const viewOf = (r: { _meta?: Record<string, unknown> | undefined }) => r._meta?.[VIEW_META] as string;
@@ -126,5 +126,28 @@ describe('live changes in an open widget', () => {
     const vera = await connectTestClient(mcp, await tokenFor('vera@northwind'));
     const veraView = viewOf(await vera.callTool({ name: 'invoices', arguments: {} }));
     expect((await vera.callTool({ name: REFRESH_TOOL, arguments: { renderId, view: veraView } })).isError).toBe(true);
+  });
+});
+
+describe('a company page in parts', () => {
+  const parts: Record<string, Record<string, string>> = { invoices: { 'widget.js': '__cordon.define("widget.js",function(){});' } };
+  const withParts = buildServer({}, {
+    deps: { manifest: loadManifest(manifestText), proxy: httpProxyClient('http://proxy.test', injectFetch(proxy)), cache: new PayloadCache(), appHtml: (w) => `<html><body>${w}</body></html>`, appPart: async (w, f) => parts[w]?.[f] },
+    allowedOrigins: [],
+  });
+
+  it("hands the open widget's page its own parts, app-only, and nothing without the open view's key", async () => {
+    const sam = await connectTestClient(withParts, await tokenFor('sam@northwind'));
+    const tools = (await sam.listTools()).tools;
+    expect(isToolVisibilityAppOnly(tools.find((t) => t.name === PART_TOOL)!)).toBe(true);
+    const view = viewOf(await sam.callTool({ name: 'invoices', arguments: {} }));
+    const got = await sam.callTool({ name: PART_TOOL, arguments: { file: 'widget.js', view } });
+    expect((got.structuredContent as { part: string }).part).toContain('__cordon.define');
+    expect((await sam.callTool({ name: PART_TOOL, arguments: { file: 'p-none.js', view } })).isError).toBe(true);
+    expect((await sam.callTool({ name: PART_TOOL, arguments: { file: 'widget.js', view: 'x'.repeat(40) } })).isError).toBe(true);
+    // Another widget's page is not this view's to read.
+    const credits = viewOf(await sam.callTool({ name: 'credits', arguments: {} }));
+    expect((await sam.callTool({ name: PART_TOOL, arguments: { file: 'widget.js', view: credits } })).isError).toBe(true);
+    expect((await sam.callTool({ name: PART_TOOL, arguments: { file: '../secrets', view } })).isError).toBe(true);
   });
 });

@@ -199,8 +199,25 @@ which element shows your pages, name it with `--outlet Routes`. Pages your root 
 `lazy(() => import(...))` and no longer shows are left out of the build.
 
 The Saleor dashboard (React Router 5, Apollo, its own `Router` wrapper, sign-in inside the router) lifts
-this way: its warehouse section renders inside its own providers. Its page is still far over the 2 MiB
-limit, because the code it loads lazily (translations, GraphiQL, icons) is bundled into the one page.
+this way: its warehouse section renders inside its own providers.
+
+### A page too large for one file
+
+Cordon serves company pages of up to 2 MiB, and a whole admin dashboard is far more: the Saleor dashboard's
+warehouse section is 19.8 MB as one file (4.4 MB of code it runs at start, 10 MB it loads only when asked,
+5 MB of fonts). When the one-file page is over the limit, the command makes it in parts instead:
+
+- **The page** keeps the app's styles and a small loader (689 KiB for Saleor).
+- **The parts**, written beside the page as `<name>.parts.json`: the app's code as chunks, a chunk over
+  1 MB in pieces, and each font. Put the file next to the page you list in `CORDON_WIDGET_APPS`; Cordon
+  reads it from there.
+- **Inside the agent** the loader asks Cordon for the parts the app needs at start, through the host's
+  bridge (`facet_part`, with the open view's key, like the app's API calls), and runs them as inline
+  scripts, which the host's CSP allows while it refuses every fetch. The app's own lazy imports load their
+  parts when the app asks for them, and a font loads the first time the page draws text in it.
+
+The page and its parts hold the app's code and fonts only, never anyone's data, and Cordon hands a page's
+parts only to that widget's open view.
 
 ### Vue
 

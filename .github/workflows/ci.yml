@@ -72,6 +72,8 @@ jobs:
           retention-days: 14
       - name: Watchpost's alerts table (router, React Query, store) lifted into an AI agent, reaching only Cordon
         run: pnpm --filter @facet/extract browser-check --out ../../widget-check
+      - name: The same widget in parts, as a page too large for one file goes, its code loaded through Cordon
+        run: pnpm --filter @facet/extract browser-check --parts --out ../../widget-check/parts
       - name: The same widget written in Vue (vue-router, Pinia, Vue Query), lifted the same way, reaching only Cordon
         run: pnpm --filter @facet/extract browser-check --app vue --out ../../widget-check/vue
       - name: The extract command's own check on the Vue widget finds the same CSV export

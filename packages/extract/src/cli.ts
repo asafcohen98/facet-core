@@ -72,7 +72,8 @@ const res = await extractWidget({
   out: values.out,
   outlet: values.outlet,
 });
-process.stdout.write(`${values.out}: ${(res.bytes / 1024).toFixed(0)} KiB, ${res.framework}, router ${res.router}\n`);
+const partsBytes = res.parts === undefined ? 0 : Object.values(res.parts).reduce((n, p) => n + Buffer.byteLength(p), 0);
+process.stdout.write(`${values.out}: ${(res.bytes / 1024).toFixed(0)} KiB, ${res.framework}, router ${res.router}${res.parts === undefined ? '' : `, plus ${String(Object.keys(res.parts).length)} parts (${(partsBytes / 1024).toFixed(0)} KiB) Cordon serves as the page needs them`}\n`);
 
 if (values.check) {
   const read = (f: string | undefined) => (f === undefined ? undefined : readFileSync(resolve(f), 'utf8'));
@@ -82,6 +83,7 @@ if (values.check) {
     html: res.html,
     bytes: res.bytes,
     router: res.router,
+    parts: res.parts,
     map: openapi === undefined ? undefined : apiMap(openapi, read(values.manifest)),
     samples: values.samples === undefined ? undefined : (JSON.parse(read(values.samples) ?? '{}') as Samples),
     out: resolve(values.report ?? values.out.replace(/\.html?$/i, '') + '-report'),

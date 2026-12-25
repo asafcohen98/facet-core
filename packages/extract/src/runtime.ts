@@ -3,6 +3,7 @@
 // agent's MCP bridge, so the app reaches nothing but Cordon, and Cordon decides what each answer holds.
 // Any other destination (analytics, a third-party API, a websocket) is refused here, and the host's CSP
 // refuses it again if something slips past.
+import { PART_TOOL } from './parts';
 
 /** A request the app made to its own API, by method and path (with query). */
 export interface CordonRequest {
@@ -39,6 +40,7 @@ export interface CordonNetwork {
 
 /** The MCP App tool that carries the app's API calls to Cordon. */
 export const HTTP_TOOL = 'facet_http';
+export { PART_TOOL };
 /** Where the widget tool's result carries the open view's key: `_meta`, which the host gives the page and not the model. */
 export const VIEW_META = 'cordon/view';
 
@@ -311,7 +313,7 @@ export interface CordonBridge {
  * with the open view's key from the widget tool's result. Cordon refuses facet_http without that key, so
  * a model that calls the tool itself gets nothing. Calls made before the result arrives wait for it.
  */
-export function mcpTransport(bridge: CordonBridge, opts: { waitMs?: number } = {}): CordonTransport & { receive(result: unknown): void } {
+export function mcpTransport(bridge: CordonBridge, opts: { waitMs?: number } = {}): CordonTransport & { receive(result: unknown): void; part(file: string): Promise<string> } {
   let view: string | undefined;
   let waiters: (() => void)[] = [];
   const receive = (result: unknown) => {
@@ -344,5 +346,14 @@ export function mcpTransport(bridge: CordonBridge, opts: { waitMs?: number } = {
     if (res.isError === true || sc === undefined || typeof sc.status !== 'number') return { status: 502, body: JSON.stringify({ error: 'Cordon did not answer this request' }) };
     return { status: sc.status, headers: (sc.headers ?? {}) as Record<string, string>, body: typeof sc.body === 'string' ? sc.body : undefined };
   };
-  return Object.assign(send, { receive });
+  // One part of a page too large for one file (see parts.ts), with the same key.
+  const part = async (file: string): Promise<string> => {
+    const key = await opened();
+    if (key === undefined) throw new Error('Cordon did not open this view');
+    const res = await bridge.callServerTool({ name: PART_TOOL, arguments: { file, view: key } });
+    const sc = res.structuredContent as { part?: unknown } | undefined;
+    if (res.isError === true || typeof sc?.part !== 'string') throw new Error(`Cordon did not send part ${file}`);
+    return sc.part;
+  };
+  return Object.assign(send, { receive, part });
 }

@@ -5,8 +5,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { MAX_APP_BYTES } from '@facet/mcp-apps';
 import { build, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import { ANGULAR_ROUTER, angularCliBuild, angularCliStyleImports, angularRootTag, angularRouterShim, angularWidgetEntry, isAngularRoot } from './angular';
+import { wrapPart, type FontPart, type PartsPlan } from './parts';
 import { historyShim, widgetEntry, type WidgetEntry, type WidgetSpec } from './root';
 import { isSvelteRoot, SVELTE_ROUTER, SVELTE_ROUTER_SHIM, svelteWidgetEntry, usesSvelteRouter } from './svelte';
 import { isVueRoot, vueRouterShim, vueWidgetEntry } from './vue';
@@ -135,6 +137,8 @@ export interface ExtractOptions {
   readonly withoutNetworkLayer?: boolean | undefined;
   /** For a React Router 5 app whose pages can't be found on their own: the element in the root file that shows them. */
   readonly outlet?: string | undefined;
+  /** A page larger than this goes into the agent in parts (see parts.ts). Cordon's limit by default. */
+  readonly maxBytes?: number | undefined;
 }
 
 export interface ExtractResult {
@@ -143,6 +147,11 @@ export interface ExtractResult {
   readonly router: WidgetEntry['router'];
   /** The app's framework, read from its root file. */
   readonly framework: Framework;
+  /**
+   * For a page too large for one file: the parts Cordon serves to its loader, by name (written beside the
+   * page as <name>.parts.json).
+   */
+  readonly parts?: Readonly<Record<string, string>> | undefined;
 }
 
 export type Framework = 'react' | 'vue' | 'svelte' | 'angular';
@@ -202,6 +211,8 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   let usesVueRouter = false;
   let usesAngularRouter = false;
   let resolved: ResolvedConfig | undefined;
+  // One file, or (for a page too large for one) CommonJS chunks the loader runs as parts.
+  let output: Rolldown.OutputOptions = { format: 'es', codeSplitting: false, entryFileNames: 'widget.js' };
   const virtual: Plugin = {
     name: 'cordon-widget-entry',
     enforce: 'pre',
@@ -212,13 +223,7 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       // The page is one file, with no source map beside it, and the app's ways of splitting its bundle into
       // chunks don't apply.
       c.build.sourcemap = false;
-      const outs = c.build.rollupOptions.output;
-      for (const o of Array.isArray(outs) ? outs : outs === undefined ? [] : [outs]) {
-        const out = o as Record<string, unknown>;
-        delete out.manualChunks;
-        delete out.advancedChunks;
-        delete out.sourcemap;
-      }
+      c.build.rollupOptions.output = output;
     },
     async resolveId(id, importer) {
       if (id === RUNTIME_ID || id === ENTRY_ID) return `\0${id}`;
@@ -246,7 +251,8 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
     },
     load: (id) => {
       if (id.startsWith(HISTORY_ID)) return { code: historyShim(opts.widget, id.slice(HISTORY_ID.length)), moduleType: 'js' };
-      if (id === `\0${RUNTIME_ID}`) return opts.withoutNetworkLayer === true ? 'export {};' : runtimeModule(opts.apiOrigins, opts.relative === true);
+      // In parts, the loader has already set up Cordon's network layer before the app's code arrives.
+      if (id === `\0${RUNTIME_ID}`) return opts.withoutNetworkLayer === true || output.format === 'cjs' ? 'export {};' : runtimeModule(opts.apiOrigins, opts.relative === true);
       // The entry stands in for the app's root file: same folder, so its own relative paths still hold.
       if (id === `\0${ENTRY_ID}`) return { code: entryCode, moduleType: entryType };
       if (id === `\0${VUE_ROUTER_ID}`) return { code: vueRouterShim(opts.widget), moduleType: 'js' };
@@ -283,42 +289,50 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
       rollupOptions: {
         input: ENTRY_ID,
         onwarn: (w, warn) => {
-          if (w.code !== 'MODULE_LEVEL_DIRECTIVE') warn(w);
+          if (w.code !== 'MODULE_LEVEL_DIRECTIVE' && !(output.format === 'cjs' && /import\.meta/.test(w.message))) warn(w);
         },
-        output: { format: 'es', codeSplitting: false, entryFileNames: 'widget.js' },
+        output,
       },
     },
   });
-  // Lightning CSS refuses some CSS that browsers take (a custom property named --x-0.5, say); esbuild's
-  // minifier takes it as it is.
-  const result = await run().catch((e: unknown) => {
-    if (e instanceof Error && /lightningcss/i.test(e.message)) return run('esbuild');
-    throw e;
-  });
-  let js = '';
-  let css = '';
-  // Vite inlines what it can; an asset it keeps apart (an SVG font with a #fragment, say) goes in as a data URL.
-  const assets: [string, string][] = [];
-  for (const o of (Array.isArray(result) ? result : [result]) as Rolldown.RolldownOutput[]) {
-    for (const item of o.output) {
-      if (item.type === 'chunk') js += item.code;
-      else if (item.fileName.endsWith('.css')) css += String(item.source);
-      else if (item.fileName.endsWith('.map')) continue;
-      else {
-        const type = MIME[extname(item.fileName).toLowerCase()];
-        if (type === undefined) throw new Error(`unexpected asset ${item.fileName}: the page must be self-contained`);
-        const bytes = typeof item.source === 'string' ? Buffer.from(item.source) : Buffer.from(item.source);
-        assets.push([item.fileName, `data:${type};base64,${bytes.toString('base64')}`]);
+  let cssMinify: 'esbuild' | undefined;
+  const bundle = async (): Promise<Bundle> => {
+    // Lightning CSS refuses some CSS that browsers take (a custom property named --x-0.5, say); esbuild's
+    // minifier takes it as it is.
+    const result = await run(cssMinify).catch((e: unknown) => {
+      if (cssMinify === undefined && e instanceof Error && /lightningcss/i.test(e.message)) {
+        cssMinify = 'esbuild';
+        return run(cssMinify);
+      }
+      throw e;
+    });
+    const out: Bundle = { chunks: [], css: '', assets: [] };
+    // Vite inlines what it can; an asset it keeps apart (an SVG font with a #fragment, say) goes in as a data URL.
+    for (const o of (Array.isArray(result) ? result : [result]) as Rolldown.RolldownOutput[]) {
+      for (const item of o.output) {
+        if (item.type === 'chunk') out.chunks.push(item);
+        else if (item.fileName.endsWith('.css')) out.css += String(item.source);
+        else if (item.fileName.endsWith('.map')) continue;
+        else {
+          const type = MIME[extname(item.fileName).toLowerCase()];
+          if (type === undefined) throw new Error(`unexpected asset ${item.fileName}: the page must be self-contained`);
+          const bytes = typeof item.source === 'string' ? Buffer.from(item.source) : Buffer.from(item.source);
+          out.assets.push([item.fileName, `data:${type};base64,${bytes.toString('base64')}`]);
+        }
       }
     }
-  }
-  css = inlineAssets(trimFontFallbacks(css), assets);
-  js = inlineAssets(js, assets);
+    out.css = inlineAssets(trimFontFallbacks(out.css), out.assets);
+    return out;
+  };
+
+  const one = await bundle();
+  // The app's index.html is read once the first build has resolved its config.
   const title = escapeHtml(opts.title ?? opts.widget.exportName);
   const shell = framework === 'react' ? pageShell((await appPage(resolved, [...new Set([resolved?.root ?? appDir, appDir, dirname(mainFile)])].map((d) => join(d, 'index.html')))) ?? '') : { headScripts: [], body: undefined };
   const mount = entry.mountTag === undefined ? `<div id="${escapeHtml(entry.mountId)}"></div>` : `<${entry.mountTag}></${entry.mountTag}>`;
-  const body = shell.body !== undefined && entry.mountTag === undefined && new RegExp(`id=["']${entry.mountId.replace(/[^\w-]/g, '')}["']`).test(shell.body) ? shell.body : mount;
-  const html = `<!doctype html>
+  const page = (css: string, script: string) => {
+    const body = shell.body !== undefined && entry.mountTag === undefined && new RegExp(`id=["']${entry.mountId.replace(/[^\w-]/g, '')}["']`).test(shell.body) ? shell.body : mount;
+    return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -329,15 +343,107 @@ export async function extractWidget(opts: ExtractOptions): Promise<ExtractResult
   </head>
   <body>
     ${body}
-    <script type="module">${inlineScript(js)}</script>
+    <script type="module">${inlineScript(script)}</script>
   </body>
 </html>
 `;
+  };
+
+  let html = page(one.css, inlineAssets(one.chunks.map((c) => c.code).join(''), one.assets));
+  let parts: Record<string, string> | undefined;
+  if (Buffer.byteLength(html) > (opts.maxBytes ?? MAX_APP_BYTES) && opts.withoutNetworkLayer !== true) {
+    // Too large for one file: CommonJS chunks, the code the app runs at start split into parts of a size a
+    // host passes along easily, and the app's lazy imports as parts of their own.
+    output = { format: 'cjs', entryFileNames: 'widget.js', chunkFileNames: 'p-[hash].js' };
+    const split = await bundle();
+    const fonts = splitFonts(split.css);
+    parts = {};
+    const deps: Record<string, string[]> = {};
+    const pieces: Record<string, number> = {};
+    for (const c of split.chunks) {
+      const text = wrapPart(c.fileName, inlineAssets(c.code, split.assets), c.dynamicImports);
+      deps[c.fileName] = [...c.imports];
+      // A chunk larger than one call carries (the app's start-up code, say) goes in pieces, joined again in
+      // the page. Its modules stay together: splitting them into chunks of their own would make cycles
+      // that CommonJS, unlike the app's own modules, cannot run.
+      if (text.length <= PART_CHARS) parts[c.fileName] = text;
+      else {
+        const n = Math.ceil(text.length / PART_CHARS);
+        pieces[c.fileName] = n;
+        for (let i = 0; i < n; i++) parts[`${c.fileName}~${String(i)}`] = text.slice(i * PART_CHARS, (i + 1) * PART_CHARS);
+      }
+    }
+    for (const f of fonts.fonts) parts[f.file] = f.data;
+    const plan: PartsPlan = { entry: split.chunks.find((c) => c.isEntry)?.fileName ?? 'widget.js', deps, pieces, fonts: fonts.fonts.map(({ file, family }): FontPart => ({ file, family })) };
+    html = page(fonts.css, await loaderScript(opts.apiOrigins, opts.relative === true, plan));
+  }
   if (opts.out !== undefined) {
     mkdirSync(dirname(resolve(opts.out)), { recursive: true });
     writeFileSync(resolve(opts.out), html);
+    if (parts !== undefined) writeFileSync(partsFile(resolve(opts.out)), JSON.stringify({ parts }));
   }
-  return { html, bytes: Buffer.byteLength(html), router: usesVueRouter ? 'vue-router' : usesAngularRouter ? ANGULAR_ROUTER : entry.router, framework };
+  return { html, bytes: Buffer.byteLength(html), router: usesVueRouter ? 'vue-router' : usesAngularRouter ? ANGULAR_ROUTER : entry.router, framework, ...(parts === undefined ? {} : { parts }) };
+}
+
+interface Bundle {
+  chunks: Rolldown.OutputChunk[];
+  css: string;
+  assets: [string, string][];
+}
+
+/** A part's largest size, in characters: what one call through the host carries. */
+const PART_CHARS = 1_000_000;
+
+/** Where the parts of a page go: beside it, as <name>.parts.json. */
+export function partsFile(page: string): string {
+  return /\.html?$/i.test(page) ? page.replace(/\.html?$/i, '.parts.json') : `${page}.parts.json`;
+}
+
+/**
+ * Fonts out of the page: each @font-face rule with its font inlined keeps its descriptors but names a local
+ * font that does not exist, and its font (the WOFF2 one, if it offers several) becomes a part the loader
+ * adds when the page first wants it.
+ */
+export function splitFonts(css: string): { css: string; fonts: (FontPart & { data: string })[] } {
+  const fonts: (FontPart & { data: string })[] = [];
+  const out = css.replace(/@font-face\s*\{/g, '\u0000$&').split('\u0000').map((part) => {
+    if (!part.startsWith('@font-face')) return part;
+    const open = part.indexOf('{');
+    const close = closing(part, open);
+    if (close < 0) return part;
+    const decls = splitTop(part.slice(open + 1, close), ';');
+    const src = decls.find((d) => /^\s*src\s*:/.test(d));
+    const family = decls.find((d) => /^\s*font-family\s*:/.test(d));
+    if (src === undefined || family === undefined) return part;
+    const urls = splitTop(src.slice(src.indexOf(':') + 1), ',').map((e) => /url\(\s*["']?(data:[^"')]+)["']?\s*\)/.exec(e)?.[1]).filter((u): u is string => u !== undefined);
+    const data = urls.find((u) => u.startsWith('data:font/woff2')) ?? urls.find((u) => u.startsWith('data:font/woff')) ?? urls[0];
+    if (data === undefined || !data.includes(';base64,')) return part;
+    const file = `font-${String(fonts.length)}`;
+    fonts.push({ file, family: family.slice(family.indexOf(':') + 1).trim(), data });
+    const kept = decls.map((d) => (d === src ? `src:local("cordon-${file}")` : d));
+    return `${part.slice(0, open + 1)}${kept.join(';')}${part.slice(close)}`;
+  }).join('');
+  return { css: out, fonts };
+}
+
+/** The loader a page in parts carries: Cordon's network layer, then the parts, as the app needs them. */
+async function loaderScript(apiOrigins: readonly string[], relative: boolean, plan: PartsPlan): Promise<string> {
+  const id = '\0cordon-loader';
+  const code = [
+    runtimeModule(apiOrigins, relative),
+    `import { installParts } from ${JSON.stringify(here('./parts.ts'))};`,
+    `void installParts(globalThis, ${JSON.stringify(plan)}, async (file) => { await ready; return toCordon.part(file); }).start();`,
+  ].join('\n');
+  const built = await build({
+    configFile: false,
+    logLevel: 'warn',
+    root: here('.'),
+    plugins: [{ name: 'cordon-loader', resolveId: (i) => (i === id ? i : null), load: (i) => (i === id ? { code, moduleType: 'js' } : null) }],
+    build: { write: false, minify: true, target: 'es2022', modulePreload: false, rollupOptions: { input: id, output: { format: 'es', codeSplitting: false, entryFileNames: 'loader.js' } } },
+  });
+  let js = '';
+  for (const o of (Array.isArray(built) ? built : [built]) as Rolldown.RolldownOutput[]) for (const item of o.output) if (item.type === 'chunk') js += item.code;
+  return js;
 }
 
 async function angularCliPlugins(appDir: string): Promise<{ plugins: Plugin[]; styles: string[] }> {

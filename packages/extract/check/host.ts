@@ -21,7 +21,7 @@ interface OpenResult {
   structuredContent?: Record<string, unknown>;
   _meta?: Record<string, unknown>;
 }
-const w = window as unknown as { __CHECK__: HostConfig; __cordonAnswer: (req: unknown) => Promise<Answer>; __cordonOpen: () => Promise<OpenResult>; __CHECK_STATE__: { toolCalls: string[]; hostUse: string[]; withoutView: string[] } };
+const w = window as unknown as { __CHECK__: HostConfig; __cordonAnswer: (req: unknown) => Promise<Answer>; __cordonOpen: () => Promise<OpenResult>; __cordonPart: (file: string) => Promise<string | null>; __CHECK_STATE__: { toolCalls: string[]; hostUse: string[]; withoutView: string[] } };
 const cfg = w.__CHECK__;
 // What the page asked of the host beyond Cordon's bridge: each is a way to reach the conversation or the
 // model (a chat message, the model's context, a sampling request) or the person (a link, a download).
@@ -52,6 +52,13 @@ const bridge = new AppBridge(null, { name: 'cordon-widget-check', version: '1.0.
 });
 bridge.oncalltool = async (params) => {
   state.toolCalls.push(params.name);
+  if (params.name === 'facet_part') {
+    const a = (params.arguments ?? {}) as { file?: string; view?: string };
+    const key = (await opening)._meta?.['cordon/view'];
+    if (a.view !== key) state.withoutView.push(`part ${a.file ?? ''}`);
+    const part = await w.__cordonPart(a.file ?? '');
+    return part === null ? { isError: true, content: text(`No part ${a.file ?? ''}`) } : { content: text(`part ${a.file ?? ''}`), structuredContent: { part } };
+  }
   if (params.name !== 'facet_http') return { isError: true, content: text(`Unknown tool ${params.name}`) };
   const a = (params.arguments ?? {}) as { method?: string; path?: string; headers?: Record<string, string>; body?: string; view?: string };
   const key = (await opening)._meta?.['cordon/view'];
