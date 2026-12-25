@@ -37,6 +37,8 @@ export interface GraphqlOperation {
   readonly input?: string;
   /** A connection: the records sit under `nodes`, or under `edges[].node`. */
   readonly unwrap?: 'nodes' | 'edges';
+  /** The fields of the input object, the only ones Cordon puts inside it. */
+  readonly inputFields?: readonly string[];
 }
 
 /** Reads an API description: OpenAPI 3, Swagger 2.0, or a GraphQL schema (SDL or introspection JSON). */
@@ -263,10 +265,17 @@ export function graphqlToOpenApi(schema: GraphQLSchema): Json {
     seen.add(f.name);
     const rec = recordOf(f.type);
     const args = f.args.filter((a) => NAME.test(a.name));
-    const idArg = args.find((a) => isNonNullType(a.type) && isScalarType(unwrapType(a.type).named) && (a.name === 'id' || /(^|[a-z])Id$/.test(a.name) || a.name.endsWith('_id')));
-    const inputArg = kind === 'mutation' ? args.filter((a) => a !== idArg).find((a, _i, rest) => rest.length === 1 && isInputObjectType(unwrapType(a.type).named)) : undefined;
+    // The argument a record is read or changed by: a required id, or else an optional `id: ID` among other ways
+    // to name it, as Saleor's `product(id, slug, externalReference)` and `productUpdate(id, externalReference, input)`.
+    const idArg = args.find((a) => isNonNullType(a.type) && isScalarType(unwrapType(a.type).named) && (a.name === 'id' || /(^|[a-z])Id$/.test(a.name) || a.name.endsWith('_id')))
+      ?? (rec.list ? undefined : args.find((a) => a.name === 'id' && !isListType(a.type) && unwrapType(a.type).named.name === 'ID'));
+    // The one input object a mutation takes, beside plain arguments.
+    const inputs = kind === 'mutation' ? args.filter((a) => a !== idArg && isInputObjectType(unwrapType(a.type).named)) : [];
+    const inputArg = inputs.length === 1 ? inputs[0] : undefined;
 
-    const vars = args.map((a) => `$${a.name}: ${typeName(a.type)}`).join(', ');
+    // A connection that must be told how many records to send (Saleor's do) gets 50 unless asked for another number.
+    const firstArg = rec.unwrap === undefined ? undefined : args.find((a) => a.name === 'first' && !isNonNullType(a.type) && typeName(a.type) === 'Int');
+    const vars = args.map((a) => `$${a.name}: ${typeName(a.type)}${a === firstArg ? ' = 50' : ''}`).join(', ');
     const call = args.map((a) => `${a.name}: $${a.name}`).join(', ');
     const sel = isObjectType(rec.type) ? selection(rec.type, 1, { left: MAX_FIELDS }) : '';
     const body = sel === '' ? '' : rec.unwrap === 'nodes' ? ` { nodes { ${sel} } }` : rec.unwrap === 'edges' ? ` { edges { node { ${sel} } } }` : ` { ${sel} }`;
@@ -276,6 +285,7 @@ export function graphqlToOpenApi(schema: GraphQLSchema): Json {
       ...(idArg === undefined ? {} : { idArg: idArg.name }),
       ...(inputArg === undefined ? {} : { input: inputArg.name }),
       ...(rec.unwrap === undefined ? {} : { unwrap: rec.unwrap }),
+      ...(inputArg === undefined ? {} : { inputFields: Object.keys((unwrapType(inputArg.type).named as unknown as { getFields(): Record<string, unknown> }).getFields()).filter((n) => NAME.test(n)) }),
     };
 
     const result = isObjectType(rec.type) ? recordRef(rec.type) : isLeaf(rec.type) ? scalarSchema(rec.type) : { type: 'object' };
@@ -304,7 +314,11 @@ export function graphqlToOpenApi(schema: GraphQLSchema): Json {
         properties[a.name] = list ? { type: 'array', items: scalarSchema(named) } : scalarSchema(named);
         if (isNonNullType(a.type) && a.defaultValue === undefined) required.push(a.name);
       }
-      const owner = idArg === undefined || !isObjectType(rec.type) ? undefined : lookupPath.get(rec.type.name);
+      // A mutation that answers with the record itself, or with a payload that holds it (`ProductUpdate { product,
+      // errors }`, as Saleor and Shopify answer), sits under that record's lookup.
+      const held = isObjectType(rec.type) ? Object.values(rec.type.getFields()).map((x) => unwrapType(x.type)).filter((x) => !x.list && isObjectType(x.named) && lookupPath.has(x.named.name)) : [];
+      const ownerType = isObjectType(rec.type) && lookupPath.has(rec.type.name) ? rec.type.name : held.length === 1 ? held[0]?.named.name : undefined;
+      const owner = idArg === undefined || ownerType === undefined ? undefined : lookupPath.get(ownerType);
       const finalPath = idArg === undefined ? `/${f.name}` : owner === undefined ? `/${f.name}/{${idArg.name}}` : `${owner.replace(/\{[^}]+\}$/, `{${idArg.name}}`)}/${f.name}`;
       paths[finalPath] = {
         ...(obj(paths[finalPath]) ?? {}),

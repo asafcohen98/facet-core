@@ -112,3 +112,22 @@ describe('an API that takes form fields only, as Stripe does', () => {
     expect(seen[1]).toEqual({ method: 'POST', type: 'application/x-www-form-urlencoded', body: 'amount=50' });
   });
 });
+
+describe('GraphQL mutations that answer with their own errors', () => {
+  it('fail when the payload lists errors, and send only the input object\'s own fields', async () => {
+    const { createRestBackend } = await import('./rest');
+    const bodies: { variables: Record<string, unknown> }[] = [];
+    const answers = [{ data: { productUpdate: { product: null, errors: [{ field: 'name', message: 'too long' }] } } }, { data: { productUpdate: { product: { id: 'P1' }, errors: [] } } }];
+    const fake = (async (_url: URL, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as { variables: Record<string, unknown> });
+      return new Response(JSON.stringify(answers.shift()), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const graphql = { kind: 'mutation' as const, field: 'productUpdate', document: 'mutation X($id: ID, $input: ProductInput!) { productUpdate(id: $id, input: $input) { product { id } errors { field message } } }', args: ['id', 'input'], idArg: 'id', input: 'input', inputFields: ['name'] };
+    const b = createRestBackend({ baseUrl: 'http://saleor.local/graphql/', serviceKey: 'k', ops: { productUpdate: { method: 'POST', path: '', graphql } }, fetch: fake });
+    const bad = await b.execute('productUpdate', { id: 'P1', name: 'x'.repeat(300), search: 'Juice' }, { tenantId: 't', userId: 'u' });
+    expect(bad).toMatchObject({ ok: false, status: 422 });
+    const good = await b.execute('productUpdate', { id: 'P1', name: 'Apple', search: 'Juice' }, { tenantId: 't', userId: 'u' });
+    expect(good).toMatchObject({ ok: true });
+    expect(bodies[1]!.variables).toEqual({ id: 'P1', input: { name: 'Apple' } });
+  });
+});

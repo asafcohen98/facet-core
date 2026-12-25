@@ -34,6 +34,7 @@ function deref(spec: Json, v: unknown): Json | undefined {
 const GraphqlCallSchema = z.object({
   kind: z.enum(['query', 'mutation']), field: z.string().regex(NAME), document: z.string().min(1).max(20_000),
   args: z.array(z.string().regex(NAME)).max(50), idArg: z.string().regex(NAME).optional(), input: z.string().regex(NAME).optional(), unwrap: z.enum(['nodes', 'edges']).optional(),
+  inputFields: z.array(z.string().regex(NAME)).max(100).optional(),
 });
 /** An operation the API description built from a GraphQL schema carries what to send (see @facet/manifest's loadApiDescription). */
 function graphqlCallOf(v: unknown): RestOp['graphql'] {
@@ -41,7 +42,7 @@ function graphqlCallOf(v: unknown): RestOp['graphql'] {
   const r = GraphqlCallSchema.safeParse(v);
   if (!r.success) throw new Error('x-cordon-graphql: not a GraphQL operation Cordon can send');
   const g = r.data;
-  return { kind: g.kind, field: g.field, document: g.document, args: g.args, ...(g.idArg === undefined ? {} : { idArg: g.idArg }), ...(g.input === undefined ? {} : { input: g.input }), ...(g.unwrap === undefined ? {} : { unwrap: g.unwrap }) };
+  return { kind: g.kind, field: g.field, document: g.document, args: g.args, ...(g.idArg === undefined ? {} : { idArg: g.idArg }), ...(g.input === undefined ? {} : { input: g.input }), ...(g.unwrap === undefined ? {} : { unwrap: g.unwrap }), ...(g.inputFields === undefined ? {} : { inputFields: g.inputFields }) };
 }
 
 /**

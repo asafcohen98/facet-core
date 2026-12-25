@@ -332,7 +332,9 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
           input[name] = spec2;
         }
         if (unusable !== undefined) { skipped.push({ path: w.id, message: unusable }); continue; }
-        const destructive = w.method === 'delete';
+        // A DELETE, or a write named for undoing something (`productDelete`, `orderCancel`, `POST /charges/{id}/void`):
+        // GraphQL and RPC-style APIs send every write as a POST, so the name is what tells.
+        const destructive = w.method === 'delete' || words(w.id).some((x) => /^(delete|remove|destroy|purge|void|cancel)/.test(x));
         const rules: Json[] = [];
         const del = decisions.length === 1 ? decisions[0] : decisions.find((d) => words(d.id).some((x) => x.length > 3 && words(w.id).some((y) => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))));
         if (del !== undefined) {

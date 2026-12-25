@@ -26,6 +26,8 @@ export interface GraphqlCall {
   /** The one input-object argument a mutation takes: the action's inputs go inside it. */
   readonly input?: string;
   readonly unwrap?: 'nodes' | 'edges';
+  /** The input object's fields: only these go inside it (the widget's parameters ride along with every action). */
+  readonly inputFields?: readonly string[];
 }
 
 /** The variables of a GraphQL call, from what Cordon passes: the record's id, filters or an action's inputs. */
@@ -36,7 +38,7 @@ export function graphqlVariables(g: GraphqlCall, values: Readonly<Record<string,
     const v = Object.hasOwn(values, a) ? values[a] : a === g.idArg ? values.id : undefined;
     if (v !== undefined) vars[a] = v;
   }
-  if (g.input !== undefined) vars[g.input] = Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== undefined && k !== g.idArg && !(k === 'id' && g.idArg !== undefined) && !g.args.includes(k)));
+  if (g.input !== undefined) vars[g.input] = Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== undefined && k !== g.idArg && !(k === 'id' && g.idArg !== undefined) && !g.args.includes(k) && (g.inputFields === undefined || g.inputFields.includes(k))));
   return vars;
 }
 
@@ -162,6 +164,12 @@ export function createRestBackend(o: RestBackendOptions): BackendAdapter {
     const { value, errors } = graphqlValue(g, parsed);
     // GraphQL answers 200 with `errors` for a failed field: the call failed if the field came back empty.
     const failed = !res.ok || (errors.length > 0 && (value === undefined || value === null));
+    // A mutation can also answer with its own list of what went wrong (`{ errors: [...] }` in Saleor's payloads,
+    // `userErrors` in Shopify's): it did not happen.
+    const own = g.kind === 'mutation' && typeof value === 'object' && value !== null
+      ? ['errors', 'userErrors'].map((k) => (value as Record<string, unknown>)[k]).find((x): x is unknown[] => Array.isArray(x) && x.length > 0)
+      : undefined;
+    if (!failed && own !== undefined) return { status: 422, ok: false, body: { errors: own }, graphql: true as const };
     return { status: failed && notFound(errors) ? 404 : res.status, ok: !failed, body: failed ? { errors } : (value ?? null), graphql: true as const };
   };
   const call = async (opName: string, values: Readonly<Record<string, unknown>>, ctx: BackendContext): Promise<{ status: number; ok: boolean; body: unknown; graphql?: true }> => {

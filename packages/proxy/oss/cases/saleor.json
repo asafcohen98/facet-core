@@ -1,0 +1,8 @@
+{
+  "name": "Saleor (Python, GraphQL found by introspection; React dashboard): payload mutations with their own errors",
+  "env": { "CORDON_BACKEND_URL": "http://127.0.0.1:8000/graphql/", "CORDON_BACKEND_GRAPHQL": "auto", "CORDON_BACKEND_AUTH": "service-key", "CORDON_BACKEND_SERVICE_KEY": "${SALEOR_TOKEN}" },
+  "only": ["order", "product"],
+  "widget": "products",
+  "params": { "search": "Juice" },
+  "action": { "id": "product_update", "input": { "name": "Apple Juice (checked through Cordon)" } }
+}

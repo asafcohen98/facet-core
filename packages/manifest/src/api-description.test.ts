@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { buildSchema, introspectionFromSchema } from 'graphql';
 import { describe, expect, it } from 'vitest';
-import { generateManifest, graphqlOperation, loadApiDescription, mergeApiDescriptions, serverBasePath, swagger2ToOpenApi } from './index';
+import { generateManifest, graphqlOperation, loadApiDescription, loadManifest, mergeApiDescriptions, serverBasePath, swagger2ToOpenApi } from './index';
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
 type Json = Record<string, unknown>;
@@ -62,7 +62,7 @@ describe('GraphQL', () => {
     const list = graphqlOperation(at(doc, 'paths', '/alerts', 'get'));
     expect(list).toEqual({
       kind: 'query', field: 'alerts', args: ['severity', 'status', 'first'], unwrap: 'nodes',
-      document: 'query Cordon_alerts($severity: Severity, $status: AlertStatus, $first: Int) { alerts(severity: $severity, status: $status, first: $first) { nodes { id title severity status assignee_email source_ip created_at tags } } }',
+      document: 'query Cordon_alerts($severity: Severity, $status: AlertStatus, $first: Int = 50) { alerts(severity: $severity, status: $status, first: $first) { nodes { id title severity status assignee_email source_ip created_at tags } } }',
     });
     expect(graphqlOperation(at(doc, 'paths', '/alert/{alertId}', 'get'))).toMatchObject({ kind: 'query', field: 'alert', idArg: 'alertId', args: ['alertId'] });
     const resolve = graphqlOperation(at(doc, 'paths', '/alert/{alertId}/resolveAlert', 'post'));
@@ -105,5 +105,35 @@ describe('several APIs as one', () => {
   it('refuses what is not an API description', () => {
     expect(() => loadApiDescription('just: yaml')).toThrow(/not an API description/);
     expect(() => loadApiDescription('[1, 2]')).toThrow(/not an API description/);
+  });
+});
+
+describe('GraphQL written like Saleor\'s', () => {
+  const sdl = `
+    type Product { id: ID! name: String! }
+    type ProductError { field: String message: String }
+    type ProductCountableEdge { node: Product! }
+    type ProductCountableConnection { edges: [ProductCountableEdge!]! }
+    input ProductInput { name: String }
+    type ProductUpdate { product: Product errors: [ProductError!]! }
+    type ProductDelete { product: Product errors: [ProductError!]! }
+    type Query { products(search: String, first: Int): ProductCountableConnection product(id: ID, slug: String): Product }
+    type Mutation { productUpdate(id: ID, externalReference: String, input: ProductInput!): ProductUpdate productDelete(id: ID): ProductDelete }
+  `;
+  const doc = loadApiDescription(sdl).doc as { paths: Record<string, Record<string, { 'x-cordon-graphql': { document: string; idArg?: string; input?: string; inputFields?: string[] } }>> };
+
+  it('reads a record by an optional id, puts payload mutations under it, and pages connections', () => {
+    expect(Object.keys(doc.paths).sort()).toEqual(['/product/{id}', '/product/{id}/productDelete', '/product/{id}/productUpdate', '/products']);
+    const update = doc.paths['/product/{id}/productUpdate']!.post!['x-cordon-graphql'];
+    expect(update).toMatchObject({ idArg: 'id', input: 'input', inputFields: ['name'] });
+    expect(doc.paths['/products']!.get!['x-cordon-graphql'].document).toContain('$first: Int = 50');
+  });
+
+  it('drafts the delete as needing approval, though GraphQL sends it as a POST', () => {
+    const g = generateManifest(doc);
+    const w = loadManifest(g.yaml).widgets.products!;
+    expect(w.lookup?.op).toBe('product');
+    expect(w.actions.product_delete).toMatchObject({ default: 'approval', agents: 'never' });
+    expect(w.actions.product_update).toMatchObject({ default: 'allow' });
   });
 });
