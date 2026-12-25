@@ -164,3 +164,21 @@ describe('descriptions written like Medusa\'s', () => {
     expect(Object.keys(w.actions.update?.input ?? {}).sort()).toEqual(['subtitle', 'title']);
   });
 });
+
+describe('a record that holds one list', () => {
+  it('is a record (an owner with its pets), not an envelope around the pets', () => {
+    const pet = { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } };
+    const owner = { type: 'object', properties: { id: { type: 'integer' }, lastName: { type: 'string' }, pets: { type: 'array', items: pet } } };
+    const p = (n: string) => ({ name: n, in: 'path', required: true, schema: { type: 'integer' } });
+    const spec = { openapi: '3.0.0', info: { title: 'Clinic', version: '1' }, components: { schemas: { Owner: owner } }, paths: {
+      '/owners': { get: { operationId: 'listOwners', responses: { 200: { description: 'ok', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Owner' } } } } } } } },
+      '/owners/{ownerId}': {
+        get: { operationId: 'getOwner', parameters: [p('ownerId')], responses: { 200: { description: 'ok', content: { 'application/json': { schema: { $ref: '#/components/schemas/Owner' } } } } } },
+        put: { operationId: 'updateOwner', parameters: [p('ownerId')], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { lastName: { type: 'string' } } } } } }, responses: { 204: { description: 'ok' } } },
+      },
+    } };
+    const w = loadManifest(generateManifest(spec).yaml).widgets.owners!;
+    expect(w.lookup?.op).toBe('getOwner');
+    expect(Object.keys(w.actions)).toEqual(['update_owner']);
+  });
+});

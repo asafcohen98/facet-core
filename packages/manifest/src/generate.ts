@@ -148,11 +148,13 @@ function readOps(spec: Json, only: readonly string[]): Op[] {
         // type is taken from the read of one record at the path below it, further down.
         const arrays = props.filter(([, , v]) => typesOf(v).includes('array') && typesOf(deref(spec, v?.items)).includes('object'));
         const lists = typed.length > 0 ? typed : arrays;
-        const list = lists.find(([k]) => WRAPPERS.includes(k)) ?? (lists.length === 1 ? lists[0] : undefined);
+        // A record that holds one list (an owner and its pets) is a record, not an envelope: an envelope has no id.
+        const envelope = !Object.hasOwn(res.properties, 'id');
+        const list = lists.find(([k]) => WRAPPERS.includes(k)) ?? (lists.length === 1 && envelope ? lists[0] : undefined);
         // One record in an envelope: `{ "data": {...} }`, or `{ "product": {...} }` as Medusa answers, when the
         // envelope has no id of its own.
         const objects = props.filter(([, , v]) => v?.properties !== undefined && !typesOf(v).includes('array'));
-        const wrapped = objects.find(([k]) => k === 'data') ?? (objects.length === 1 && !Object.hasOwn(res.properties, 'id') ? objects[0] : undefined);
+        const wrapped = objects.find(([k]) => k === 'data') ?? (objects.length === 1 && envelope ? objects[0] : undefined);
         if (list !== undefined && PROP.test(list[0])) {
           within = list[0];
           isArray = true;
