@@ -1,0 +1,6 @@
+{
+  "name": "Spring PetClinic (Java, Spring REST, OpenAPI 3.1 found by auto; Angular front end)",
+  "env": { "CORDON_BACKEND_URL": "http://127.0.0.1:9966/petclinic", "CORDON_BACKEND_OPENAPI": "auto", "CORDON_BACKEND_AUTH": "none" },
+  "widget": "visits",
+  "action": { "id": "update_visit", "input": { "date": "2026-12-25", "description": "Checked through Cordon" } }
+}

@@ -70,3 +70,13 @@ describe('OAuth client credentials to the backend', () => {
     await expect(backend.read('getTicket', { id: 'T-1' }, { tenantId: 'northwind', userId: 'sam' })).rejects.toThrow('token endpoint answered 401');
   });
 });
+
+describe('a key in the API own header', () => {
+  it('goes as Bearer by default, in the named header otherwise, and never in one Cordon sets itself', async () => {
+    const { serviceKeyAuth: key } = await import('./backend-config');
+    expect(await key('k1').headers({ tenantId: 't', userId: 'u' })).toEqual({ authorization: 'Bearer k1' });
+    expect(await key('k1', 'X-Api-Key').headers({ tenantId: 't', userId: 'u' })).toEqual({ 'x-api-key': 'k1' });
+    expect(() => key('k1', 'X-Tenant-Id')).toThrow(/header/);
+    expect(() => key('k1', 'bad header')).toThrow(/header/);
+  });
+});

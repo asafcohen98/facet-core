@@ -13,6 +13,8 @@ export interface ApprovalRequest {
   readonly action: string;
   readonly label: string;
   readonly recordId: string;
+  /** Where the record sits, beyond its id (the capability's scope): re-read and acted on there. */
+  readonly scope?: Readonly<Record<string, string>>;
   /** How people name the record (the first text field models may see, e.g. NW-1001). Display only: not in the hash. */
   readonly recordName?: string;
   readonly input: Readonly<Record<string, Json>>;
@@ -39,8 +41,9 @@ export interface Approval extends ApprovalRequest {
 }
 
 export function requestHash(r: ApprovalRequest): string {
-  const { tenantId, widget, action, recordId, input, requestedBy, requestedAt } = r;
-  return createHash('sha256').update(canonicalJson({ v: 1, tenantId, widget, action, recordId, input, requestedBy, requestedAt })).digest('hex');
+  const { tenantId, widget, action, recordId, scope, input, requestedBy, requestedAt } = r;
+  // A scope is part of what was asked for; requests without one hash as they always did.
+  return createHash('sha256').update(canonicalJson({ v: 1, tenantId, widget, action, recordId, ...(scope === undefined ? {} : { scope }), input, requestedBy, requestedAt })).digest('hex');
 }
 
 const signedBytes = (id: string, hash: string, approverId: string, decidedAt: string): Uint8Array =>

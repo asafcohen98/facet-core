@@ -397,3 +397,59 @@ describe('Rules a customer organisation adds (only stricter)', () => {
     expect(await plain.act({ token: `agent:${await as('sam@northwind')}`, capability: refundOf(q, 'NW-1002').capability, input: { amount: 10 }, surface: 'mcp' })).toMatchObject({ outcome: 'pending_approval' });
   });
 });
+
+describe('A record is re-read and changed where it was listed', () => {
+  // The refund form here also asks for an `id`, as a generated draft can: the record's id must still win.
+  const text = readFileSync(fileURLToPath(new URL('../../../config/manifest.billing.yaml', import.meta.url)), 'utf8')
+    .replace("          reason: { type: string, label: Reason, maxLength: 200, required: false }\n", "          reason: { type: string, label: Reason, maxLength: 200, required: false }\n          id: { type: string, label: Invoice, required: false }\n");
+  const withId = loadManifest(text);
+
+  it('lookups and writes get the widget parameters, and an input named id cannot redirect the action', async () => {
+    const seen: { op: string; args: Record<string, unknown> }[] = [];
+    const real = createMockBilling({ clock: () => clock });
+    const spy = {
+      read: async (op: string, p: Readonly<Record<string, string>>, ctx: Parameters<typeof real.read>[2]) => { seen.push({ op, args: { ...p } }); return real.read(op, p, ctx); },
+      execute: async (op: string, i: Readonly<Record<string, unknown>>, ctx: Parameters<typeof real.execute>[2]) => { seen.push({ op, args: { ...i } }); return real.execute(op, i, ctx); },
+    };
+    const { privatePem, publicPem } = generatePem();
+    const e = createEngine({ manifest: withId, auth, flags, backend: spy, keys: await loadSigningKeys(privatePem, publicPem), store, clock: () => clock });
+    const r = await e.render({ token: await as('sam@northwind'), widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
+    if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
+    const cap = refundOf(r.payload, 'NW-1002').capability;
+    const out = await e.act({ token: await as('sam@northwind'), capability: cap, input: { amount: 10, id: 'NW-1001' }, surface: 'test' });
+    expect(out, JSON.stringify(out)).toMatchObject({ outcome: 'executed' });
+    const lookup = seen.find((s) => s.op === 'getInvoice')!;
+    expect(lookup.args).toEqual({ customer: 'LUMEN-114', id: 'inv_o_1002' });
+    const write = seen.find((s) => s.op === 'createRefund')!;
+    expect(write.args).toMatchObject({ customer: 'LUMEN-114', id: 'inv_o_1002', amount: 10 });
+  });
+
+  it('an approved request is carried out where the record was listed', async () => {
+    const seen: { op: string; args: Record<string, unknown> }[] = [];
+    const real = createMockBilling({ clock: () => clock });
+    const spy = {
+      read: async (op: string, p: Readonly<Record<string, string>>, ctx: Parameters<typeof real.read>[2]) => { seen.push({ op, args: { ...p } }); return real.read(op, p, ctx); },
+      execute: async (op: string, i: Readonly<Record<string, unknown>>, ctx: Parameters<typeof real.execute>[2]) => { seen.push({ op, args: { ...i } }); return real.execute(op, i, ctx); },
+    };
+    const { privatePem, publicPem } = generatePem();
+    const e = createEngine({ manifest, auth, flags, backend: spy, keys: await loadSigningKeys(privatePem, publicPem), store, clock: () => clock });
+    const r = await e.render({ token: await as('sam@northwind'), widget: 'invoices', params: { customer: 'LUMEN-114' }, surface: 'test' });
+    if (!r.ok || r.payload.kind === 'unavailable') throw new Error('expected a view');
+    const asked = await e.act({ token: await as('sam@northwind'), capability: refundOf(r.payload, 'NW-1001').capability, input: { amount: 740 }, surface: 'test' });
+    expect(asked).toMatchObject({ outcome: 'pending_approval' });
+    const listed = await e.listApprovals(await as('fiona@northwind'));
+    expect(listed.ok && listed.approvals.find((a) => a.id === asked.approvalId)).toMatchObject({ scope: { customer: 'LUMEN-114' } });
+    expect(await e.decide(await as('fiona@northwind'), asked.approvalId!, 'approve', 'test')).toMatchObject({ outcome: 'executed' });
+    expect(seen.filter((x) => x.op === 'createRefund').at(-1)!.args).toMatchObject({ customer: 'LUMEN-114', amount: 740 });
+  });
+
+  it('a capability whose scope was changed does not verify', async () => {
+    const r = await invoices('sam@northwind');
+    const cap = refundOf(r, 'NW-1002').capability;
+    const [h, p, s] = cap.split('.');
+    const claims = JSON.parse(Buffer.from(p!, 'base64url').toString()) as Record<string, unknown>;
+    const forged = `${h!}.${Buffer.from(JSON.stringify({ ...claims, scp: { customer: 'OTHER-1' } })).toString('base64url')}.${s!}`;
+    const out = await engine.act({ token: await as('sam@northwind'), capability: forged, input: { amount: 10 }, surface: 'test' });
+    expect(out).toMatchObject({ outcome: 'blocked' });
+  });
+});

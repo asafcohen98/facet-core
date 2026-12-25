@@ -20,7 +20,8 @@ const source = z.string().min(1).max(2000);
 const oneSource = (a: { openapi?: string | undefined; graphql?: string | undefined; ops?: string | undefined }) => [a.openapi, a.graphql, a.ops].filter((x) => x !== undefined).length <= 1;
 const apiAuth = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('cordon-jwt'), audience: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('service-key'), key: secret }).strict(),
+  /** `header`: the API's own header for its key (`x-api-key`); without it, `Authorization: Bearer`. */
+  z.object({ kind: z.literal('service-key'), key: secret, header: z.string().max(64).optional() }).strict(),
   z.object({ kind: z.literal('client-credentials'), tokenUrl: url, clientId: z.string().min(1), clientSecret: secret, scope: z.string().optional(), audience: z.string().optional() }).strict(),
   z.object({ kind: z.literal('none') }).strict(),
 ]);
@@ -143,7 +144,7 @@ export function stackEnv(s: StackFile, env: Env = {}): Record<string, string> {
   if (s.apis.length > 0) {
     const authOf = (a: StackFile['apis'][number], i: number) => {
       const x = a.auth;
-      return x.kind === 'service-key' ? { kind: x.kind, key: resolveSecret(x.key, env, `apis.${String(i)}.auth.key`) }
+      return x.kind === 'service-key' ? { ...x, key: resolveSecret(x.key, env, `apis.${String(i)}.auth.key`) }
         : x.kind === 'client-credentials' ? { ...x, clientSecret: resolveSecret(x.clientSecret, env, `apis.${String(i)}.auth.clientSecret`) }
         : x;
     };
@@ -156,7 +157,10 @@ export function stackEnv(s: StackFile, env: Env = {}): Record<string, string> {
   const a = s.api.auth;
   put('CORDON_BACKEND_AUTH', a.kind);
   if (a.kind === 'cordon-jwt') put('CORDON_BACKEND_AUDIENCE', a.audience);
-  if (a.kind === 'service-key') put('CORDON_BACKEND_SERVICE_KEY', sec(a.key, 'api.auth.key'));
+  if (a.kind === 'service-key') {
+    put('CORDON_BACKEND_SERVICE_KEY', sec(a.key, 'api.auth.key'));
+    put('CORDON_BACKEND_KEY_HEADER', a.header);
+  }
   if (a.kind === 'client-credentials') {
     put('CORDON_BACKEND_TOKEN_URL', a.tokenUrl);
     put('CORDON_BACKEND_CLIENT_ID', a.clientId);
@@ -370,7 +374,7 @@ export function exportStack(env: Env): string {
       auth: authKind === 'cordon-jwt' ? { kind: authKind, audience: env.CORDON_BACKEND_AUDIENCE ?? '' }
         : authKind === 'client-credentials' ? pick({ kind: authKind, tokenUrl: env.CORDON_BACKEND_TOKEN_URL, clientId: env.CORDON_BACKEND_CLIENT_ID, clientSecret: '${CORDON_BACKEND_CLIENT_SECRET}', scope: env.CORDON_BACKEND_SCOPE, audience: env.CORDON_BACKEND_AUDIENCE })
         : authKind === 'none' ? { kind: authKind }
-        : { kind: 'service-key', key: env.CORDON_BACKEND_SERVICE_KEY !== undefined ? '${CORDON_BACKEND_SERVICE_KEY}' : '${BILLING_SERVICE_KEY}' },
+        : pick({ kind: 'service-key', key: env.CORDON_BACKEND_SERVICE_KEY !== undefined ? '${CORDON_BACKEND_SERVICE_KEY}' : '${BILLING_SERVICE_KEY}', header: env.CORDON_BACKEND_KEY_HEADER }),
       tenantHeader: env.CORDON_BACKEND_TENANT_HEADER, userHeader: env.CORDON_BACKEND_USER_HEADER,
     }),
     apis: declaredApis(env).length === 0 ? undefined : declaredApis(env),

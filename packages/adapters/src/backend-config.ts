@@ -137,9 +137,16 @@ export function cordonAssertionAuth(o: CordonAssertionOptions): BackendAuth {
   };
 }
 
-export const serviceKeyAuth = (key: string): BackendAuth => {
+/** Header names an API may take its key in: `authorization` (as `Bearer`), or one of its own such as `x-api-key`. */
+const HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+const RESERVED = /^(host|content-length|content-type|cookie|connection|transfer-encoding|x-tenant-id|x-user-id|idempotency-key)$/i;
+
+/** A static key, as `Authorization: Bearer <key>`, or in the API's own header (`x-api-key: <key>`). */
+export const serviceKeyAuth = (key: string, header?: string): BackendAuth => {
   if (key.trim() === '') throw new Error('the backend service key is empty');
-  return { headers: () => Promise.resolve({ authorization: `Bearer ${key}` }) };
+  if (header !== undefined && (!HEADER.test(header) || RESERVED.test(header))) throw new Error(`a key can't go in the ${header} header`);
+  const h = header === undefined || header.toLowerCase() === 'authorization' ? { authorization: `Bearer ${key}` } : { [header.toLowerCase()]: key };
+  return { headers: () => Promise.resolve(h) };
 };
 
 export const noBackendAuth: BackendAuth = { headers: () => Promise.resolve({}) };

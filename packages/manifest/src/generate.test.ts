@@ -108,3 +108,29 @@ describe('real-world API shapes', () => {
     expect(Object.keys(loadManifest(generateManifest(read('../fixtures/alerts.openapi.yaml'), { only: ['nothing-here'] }).yaml).widgets)).toEqual([]);
   });
 });
+
+describe('records that live under another', () => {
+  // Issues under a repository, addressed as Gitea and GitHub do: /repos/{owner}/{repo}/issues/{index}.
+  const issue = { type: 'object', properties: { id: { type: 'integer' }, number: { type: 'integer' }, title: { type: 'string' }, state: { type: 'string', enum: ['open', 'closed'] } } };
+  const path = (p: string) => ({ name: p, in: 'path', required: true, schema: { type: 'string' } });
+  const spec = {
+    openapi: '3.0.3', info: { title: 'Issues', version: '1' },
+    paths: {
+      '/repos/{owner}/{repo}/issues': { get: { operationId: 'listIssues', parameters: [path('owner'), path('repo')], responses: { 200: { description: 'ok', content: { 'application/json': { schema: { type: 'array', items: issue } } } } } } },
+      '/repos/{owner}/{repo}/issues/{index}': {
+        get: { operationId: 'getIssue', parameters: [path('owner'), path('repo'), path('index')], responses: { 200: { description: 'ok', content: { 'application/json': { schema: issue } } } } },
+        patch: { operationId: 'editIssue', parameters: [path('owner'), path('repo'), path('index')], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { title: { type: 'string' }, state: { type: 'string', enum: ['open', 'closed'] } } } } } }, responses: { 201: { description: 'ok' } } },
+      },
+    },
+  };
+
+  it('pairs the list with its lookup, addresses records by their number, and drafts their actions', () => {
+    const g = generateManifest(spec);
+    expect(g.check).toEqual([]);
+    const w = loadManifest(g.yaml).widgets.issues!;
+    expect(w.source).toMatchObject({ op: 'listIssues', params: ['owner', 'repo'] });
+    expect(w.lookup?.op).toBe('getIssue');
+    expect(w.recordId).toBe('number');
+    expect(Object.keys(w.actions)).toEqual(['edit_issue']);
+  });
+});

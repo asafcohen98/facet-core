@@ -100,14 +100,14 @@ export function capabilitiesFromEnv(env: Env): 'store' | { redisUrl: string } {
 /** How Cordon proves itself to one API. */
 export type ApiAuth =
   | { readonly kind: 'none' }
-  | { readonly kind: 'service-key'; readonly key: string }
+  | { readonly kind: 'service-key'; readonly key: string; readonly header?: string | undefined }
   | { readonly kind: 'client-credentials'; readonly tokenUrl: string; readonly clientId: string; readonly clientSecret: string; readonly scope?: string | undefined; readonly audience?: string | undefined }
   | { readonly kind: 'cordon-jwt'; readonly audience: string };
 
 function backendAuth(a: ApiAuth, issuer: string | undefined, signingKey: CordonAssertionOptions['key'] | undefined) {
   switch (a.kind) {
     case 'none': return noBackendAuth;
-    case 'service-key': return serviceKeyAuth(a.key);
+    case 'service-key': return serviceKeyAuth(a.key, a.header);
     case 'client-credentials': return clientCredentialsAuth({ tokenUrl: a.tokenUrl, clientId: a.clientId, clientSecret: a.clientSecret, ...(a.scope === undefined ? {} : { scope: a.scope }), ...(a.audience === undefined ? {} : { audience: a.audience }) });
     case 'cordon-jwt':
       if (signingKey === undefined) throw new Error('cordon-jwt needs Cordon\'s signing key');
@@ -124,7 +124,7 @@ export function mainApiAuth(env: Env): ApiAuth {
   const kind = env.CORDON_BACKEND_AUTH ?? 'service-key';
   switch (kind) {
     case 'none': return { kind };
-    case 'service-key': return { kind, key: env.CORDON_BACKEND_SERVICE_KEY ?? env.BILLING_SERVICE_KEY ?? 'billing_service_key_local_only' };
+    case 'service-key': return { kind, key: env.CORDON_BACKEND_SERVICE_KEY ?? env.BILLING_SERVICE_KEY ?? 'billing_service_key_local_only', header: env.CORDON_BACKEND_KEY_HEADER };
     case 'client-credentials': return {
       kind, tokenUrl: required(env, 'CORDON_BACKEND_TOKEN_URL'), clientId: required(env, 'CORDON_BACKEND_CLIENT_ID'), clientSecret: required(env, 'CORDON_BACKEND_CLIENT_SECRET'),
       scope: env.CORDON_BACKEND_SCOPE, audience: env.CORDON_BACKEND_AUDIENCE,
@@ -144,7 +144,7 @@ export const mainApiSpec = (env: Env): string | undefined => env.CORDON_BACKEND_
  *     or introspection JSON; the URL is the GraphQL endpoint), or CORDON_BACKEND_OPS (a YAML ops file);
  *     none: the demo billing API's operations. A URL or `auto` is fetched at start-up (see api-sources.ts).
  *   CORDON_BACKEND_AUTH = cordon-jwt (a 60 s token Cordon signs per call; CORDON_BACKEND_AUDIENCE, issuer CORDON_PUBLIC_URL)
- *                       | service-key (CORDON_BACKEND_SERVICE_KEY or BILLING_SERVICE_KEY)
+ *                       | service-key (CORDON_BACKEND_SERVICE_KEY or BILLING_SERVICE_KEY; CORDON_BACKEND_KEY_HEADER to send it as x-api-key and the like)
  *                       | client-credentials (CORDON_BACKEND_TOKEN_URL, _CLIENT_ID, _CLIENT_SECRET, _SCOPE?, _AUDIENCE?)
  *                       | none
  *   CORDON_BACKEND_TENANT_HEADER / CORDON_BACKEND_USER_HEADER (defaults x-tenant-id / x-user-id)
@@ -175,7 +175,7 @@ export function backendFromEnv(
 
 const ApiAuthSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }).strict(),
-  z.object({ kind: z.literal('service-key'), key: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('service-key'), key: z.string().min(1), header: z.string().max(64).optional() }).strict(),
   z.object({ kind: z.literal('client-credentials'), tokenUrl: z.url(), clientId: z.string().min(1), clientSecret: z.string().min(1), scope: z.string().optional(), audience: z.string().optional() }).strict(),
   z.object({ kind: z.literal('cordon-jwt'), audience: z.string().min(1) }).strict(),
 ]);

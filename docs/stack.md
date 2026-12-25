@@ -97,6 +97,14 @@ Each API keeps its own address, description and credentials. An operation's path
 address (`https://app.acme.example/bff` + `/v2/alerts`). The contract check reads every API's description
 at once, so a field your BFF starts returning fails the check like one from your own API.
 
+A key goes as `Authorization: Bearer <key>`. For an API that takes it in a header of its own, name it:
+`auth: { kind: service-key, key: "${SEARCH_KEY}", header: x-api-key }`.
+
+Records that live under another, like an issue under its repository (`/repos/{owner}/{repo}/issues/{index}`),
+are read back and acted on at the address they were listed under: the widget's parameters go into the signed
+button, so a button for `cordon/shop` issue 3 can only ever touch that issue. A form field named like the
+record's id never replaces it.
+
 ## In the console
 
 - **Stack** shows the setup as one picture, each part checked now (the same checks as Integrations), and

@@ -355,7 +355,7 @@ export function createEngine(d: EngineDeps): Engine {
             ...(s.options === undefined ? {} : { options: [...s.options] }),
           };
         });
-        const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId, ...(principal.agent === undefined ? {} : { agent: principal.agent }) }, now());
+        const { token, capability } = await issueCapability(d.keys, { tenantId: principal.tenantId, userId: principal.userId, widget: req.widget, action: aid, recordId: id, renderId, ...(principal.agent === undefined ? {} : { agent: principal.agent }), ...(Object.keys(params).length === 0 ? {} : { scope: params }) }, now());
         capabilityIds.set(token, capability.jti);
         actions.push({ id: aid, label: a.label, capability: token, expiresAt: new Date(capability.expiresAt * 1000).toISOString(), inputs, notes });
         offered[aid] = { offered: true };
@@ -408,14 +408,15 @@ export function createEngine(d: EngineDeps): Engine {
   type Verdict = { decision: 'allow' | 'approval' | 'block'; rule: string; reason: string; approvers: readonly string[] };
 
   /** Rules in order, first match wins; a delegate rule matches when the backend answers anything but allow. */
-  async function decideRules(widget: string, aid: string, a: ActionSpec, ctx: Ctx, record: unknown, input: Readonly<Record<string, unknown>>, timing: { backendMs: number }): Promise<Verdict> {
+  async function decideRules(widget: string, aid: string, a: ActionSpec, ctx: Ctx, record: unknown, input: Readonly<Record<string, unknown>>, timing: { backendMs: number }, where?: Readonly<Record<string, string>>): Promise<Verdict> {
     const scope = scopeOf(ctx, record, input);
     for (const r of a.rules) {
       if (isDelegate(r)) {
         const tb = performance.now();
         let answer: unknown;
         try {
-          answer = await d.backend.read(r.delegate.op, { id: String(readPath(record, manifest.widgets[widget]?.recordId ?? 'id')), ...Object.fromEntries(Object.entries(input).map(([k, v]) => [k, String(v)])) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.userId });
+          // As for the write itself: where the record lives, the form's values, and the record's own id last.
+          answer = await d.backend.read(r.delegate.op, { ...where, ...Object.fromEntries(Object.entries(input).map(([k, v]) => [k, String(v)])), id: String(readPath(record, manifest.widgets[widget]?.recordId ?? 'id')) }, { tenantId: ctx.principal.tenantId, userId: ctx.principal.userId });
         } catch {
           return { decision: 'block', rule: ruleRef(widget, aid, `${r.id}:error`), reason: 'The service could not confirm this action.', approvers: [] };
         } finally {
@@ -523,14 +524,14 @@ export function createEngine(d: EngineDeps): Engine {
     let rec: unknown;
     const tb = performance.now();
     try {
-      rec = await d.backend.read(w.lookup.op, { id: cap.recordId }, backendCtx(principal, cap.jti));
+      rec = await d.backend.read(w.lookup.op, { ...cap.scope, id: cap.recordId }, backendCtx(principal, cap.jti));
       if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return deny(cap.widget, 'backend:record-not-found', 'That record no longer exists.', bound, 404);
     } finally {
       timing.backendMs += performance.now() - tb;
     }
-    const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing);
+    const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing, cap.scope);
     // An agent never gets more than its person: what the rules allow, agents: approval sends to a human.
     const verdict: Verdict = narrowed(cap.widget, cap.action, a, ruled, own, agents, principal, v.input, req.lifted === true);
     const ctxExtra = { input: v.input as Record<string, Json> };
@@ -540,7 +541,7 @@ export function createEngine(d: EngineDeps): Engine {
       const requestedAt = iso();
       const recordName = Object.entries(w.fields).filter(([, f]) => f.toModel).map(([k]) => (rec as Record<string, unknown> | null)?.[k]).find((x): x is string => typeof x === 'string' && x.length <= 80);
       const req0 = {
-        tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, ...(recordName === undefined ? {} : { recordName }), input: v.input,
+        tenantId: principal.tenantId, widget: cap.widget, action: cap.action, label: a.label, recordId: cap.recordId, ...(cap.scope === undefined ? {} : { scope: cap.scope }), ...(recordName === undefined ? {} : { recordName }), input: v.input,
         requestedBy: actor, requestedAt, expiresAt: new Date(now() + manifest.approvals.ttlSeconds * 1000).toISOString(),
         approvers: [...verdict.approvers], rule: verdict.rule, reason: verdict.reason, renderId: cap.renderId,
       };
@@ -552,7 +553,8 @@ export function createEngine(d: EngineDeps): Engine {
     }
 
     const te = performance.now();
-    const res = await d.backend.execute(a.execute.op, { id: cap.recordId, ...v.input }, backendCtx(principal, cap.jti, `cordon-${cap.jti}`));
+    // The record's id always wins over an input of the same name: an action only ever touches its own record.
+    const res = await d.backend.execute(a.execute.op, { ...cap.scope, ...v.input, id: cap.recordId }, backendCtx(principal, cap.jti, `cordon-${cap.jti}`));
     timing.backendMs += performance.now() - te;
     const out: ActResult = res.ok
       ? { outcome: 'executed', rule: verdict.rule, reason: verdict.reason, result: res.body, status: 200 }
@@ -603,7 +605,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (!g.ok) return refuse(g.rule, g.reason);
     let rec: unknown;
     try {
-      rec = await d.backend.read(w.lookup.op, { id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id));
+      rec = await d.backend.read(w.lookup.op, { ...a.scope, id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id));
       if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return refuse('backend:record-not-found', 'That record no longer exists.', 404);
@@ -618,7 +620,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (!(await verifyApproval(d.keys, approved))) return refuse('approval:tampered', 'The request changed after it was made.');
     await audit({ ...base, outcome: 'approved', rule: a.rule, context: contextJson(ctx, { approvalId: a.id }) });
 
-    const res = await d.backend.execute(spec.execute.op, { id: a.recordId, ...a.input }, backendCtx({ tenantId: a.tenantId, userId: a.requestedBy.userId, ...(a.requestedBy.agent === undefined ? {} : { agent: a.requestedBy.agent }) }, a.id, `cordon-approval-${a.id}`));
+    const res = await d.backend.execute(spec.execute.op, { ...a.scope, ...a.input, id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: a.requestedBy.userId, ...(a.requestedBy.agent === undefined ? {} : { agent: a.requestedBy.agent }) }, a.id, `cordon-approval-${a.id}`));
     await d.store.updateApproval(a.tenantId, a.id, 'approved', { ...approved, status: res.ok ? 'executed' : 'failed', result: { status: res.status, ok: res.ok } });
     notifyChange('approval', a.tenantId);
     const outcome = res.ok ? 'executed' : 'failed';

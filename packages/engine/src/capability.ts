@@ -20,7 +20,22 @@ export interface Capability {
   readonly renderId: string;
   /** The AI agent the render was for, if any: the capability then only works for that same agent. */
   readonly agent?: string;
+  /**
+   * The widget's parameters the record was listed under (`owner` and `repo` for an issue): a record whose
+   * address needs more than its own id is re-read and acted on at that same address, never another.
+   */
+  readonly scope?: Readonly<Record<string, string>>;
   readonly expiresAt: number;
+}
+
+const SCOPE_KEY = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
+/** A scope as a capability may carry it: at most 10 names, each a plain parameter name with a short text value. */
+function scopeOf(v: unknown): Record<string, string> | undefined | false {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const entries = Object.entries(v);
+  if (entries.length > 10 || !entries.every(([k, x]) => SCOPE_KEY.test(k) && typeof x === 'string' && x.length <= 200)) return false;
+  return Object.fromEntries(entries) as Record<string, string>;
 }
 
 export class CapabilityError extends Error {
@@ -33,7 +48,7 @@ export async function issueCapability(keys: SigningKeys, c: Omit<Capability, 'jt
   const iat = Math.floor(now / 1000);
   const exp = iat + CAPABILITY_TTL_SECONDS;
   const jti = randomUUID();
-  const token = await new SignJWT({ tid: c.tenantId, wid: c.widget, act: c.action, rec: c.recordId, rid: c.renderId, ...(c.agent === undefined ? {} : { agt: c.agent }) })
+  const token = await new SignJWT({ tid: c.tenantId, wid: c.widget, act: c.action, rec: c.recordId, rid: c.renderId, ...(c.agent === undefined ? {} : { agt: c.agent }), ...(c.scope === undefined || Object.keys(c.scope).length === 0 ? {} : { scp: c.scope }) })
     .setProtectedHeader({ alg: SIGNING_ALG, kid: keys.kid, typ: TYP })
     .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject(c.userId).setJti(jti).setIssuedAt(iat).setExpirationTime(exp)
     .sign(keys.privateKey);
@@ -53,10 +68,12 @@ export async function verifyCapability(keys: SigningKeys, token: string, now: nu
       algorithms: [SIGNING_ALG], issuer: ISSUER, audience: AUDIENCE, typ: TYP,
       requiredClaims: ['sub', 'jti', 'iat', 'exp'], currentDate: new Date(now), clockTolerance: 2, maxTokenAge: CAPABILITY_TTL_SECONDS + 2,
     });
-    const { tid, wid, act, rec, rid, sub, jti, exp, agt } = payload;
+    const { tid, wid, act, rec, rid, sub, jti, exp, agt, scp } = payload;
+    const scope = scopeOf(scp);
+    if (scope === false) throw new CapabilityError('invalid', 'Malformed capability.');
     if (!str(tid) || !str(wid) || !str(act) || !str(rec) || !str(rid) || !str(sub) || !str(jti) || typeof exp !== 'number') throw new CapabilityError('invalid', 'Malformed capability.');
     if (agt !== undefined && !str(agt)) throw new CapabilityError('invalid', 'Malformed capability.');
-    return { jti, tenantId: tid, userId: sub, widget: wid, action: act, recordId: rec, renderId: rid, ...(agt === undefined ? {} : { agent: agt }), expiresAt: exp };
+    return { jti, tenantId: tid, userId: sub, widget: wid, action: act, recordId: rec, renderId: rid, ...(agt === undefined ? {} : { agent: agt }), ...(scope === undefined ? {} : { scope }), expiresAt: exp };
   } catch (e) {
     if (e instanceof CapabilityError) throw e;
     if (e instanceof errors.JWTExpired) throw new CapabilityError('expired', 'This action expired; render the widget again.');

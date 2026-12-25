@@ -178,8 +178,22 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
   for (const o of ops) if (o.method === 'get' && o.recordKey !== undefined && !isDecision(o)) groups.set(o.recordKey, [...(groups.get(o.recordKey) ?? []), o]);
 
   for (const [recordKey, reads] of groups) {
-    const list = reads.filter((o) => o.responseIsArray).sort((a, b) => pathParams(a).length - pathParams(b).length)[0];
-    const lookup = reads.find((o) => !o.responseIsArray && pathParams(o).length === 1 && o.path.endsWith(`{${pathParams(o)[0]?.name ?? ''}}`));
+    const lists = reads.filter((o) => o.responseIsArray).sort((a, b) => pathParams(a).length - pathParams(b).length);
+    // A record read by its id at the end of its path. Records that live under another (an issue under its
+    // owner and repository) are read with the list's own path parameters and the id: pair such a list
+    // and lookup first, so the widget's actions can reach the record where it lives.
+    const readsOne = (o: Op) => !o.responseIsArray && pathParams(o).length >= 1 && o.path.endsWith(`{${pathParams(o).at(-1)?.name ?? ''}}`);
+    let list: Op | undefined;
+    let lookup: Op | undefined;
+    for (const l of lists) {
+      const under = new Set(pathParams(l).map((p) => p.name));
+      const k = reads.find((o) => readsOne(o) && pathParams(o).length === under.size + 1 && pathParams(o).slice(0, -1).every((p) => under.has(p.name)));
+      if (k !== undefined) { list = l; lookup = k; break; }
+    }
+    if (list === undefined) {
+      list = lists[0];
+      lookup = reads.find((o) => readsOne(o) && pathParams(o).length === 1);
+    }
     const detail = list === undefined ? reads.find((o) => !o.responseIsArray && o !== lookup && pathParams(o).length >= 1) : undefined;
     const source = list ?? detail;
     const record = source?.response;
@@ -193,8 +207,10 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
     while (Object.hasOwn(widgets, wid)) wid = `${wid}_2`;
     const at = `widgets.${wid}`;
     const props = record.properties;
-    const lookupParam = lookup === undefined ? undefined : pathParams(lookup)[0]?.name;
-    const idField = ['id', lookupParam, 'uuid', 'key', 'gid', 'slug'].find((k): k is string => k !== undefined && Object.hasOwn(props, k) && isScalar(deref(spec, props[k])))
+    const lookupParam = lookup === undefined ? undefined : pathParams(lookup).at(-1)?.name;
+    // The field the lookup's id comes from: one named like its path parameter first, then `number` for an
+    // `{index}` (issue numbers, as Gitea and GitHub address issues), then the usual names.
+    const idField = [lookupParam, lookupParam === 'index' ? 'number' : undefined, 'id', 'uuid', 'key', 'gid', 'slug'].find((k): k is string => k !== undefined && Object.hasOwn(props, k) && isScalar(deref(spec, props[k])))
       ?? Object.keys(props).find((p) => /(^|_)id$|Id$/.test(p) && PROP.test(p) && isScalar(deref(spec, props[p])));
     // Without an id the widget still shows its records, keyed by their first plain field, with no actions.
     const recordId = idField ?? Object.keys(props).find((p) => PROP.test(p) && !NEVER.test(snake(p)) && isScalar(deref(spec, props[p])));
