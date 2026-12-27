@@ -29,8 +29,13 @@ session, plus anyone who can read or write Cordon's own storage.
 | A lifted widget's code (or a dependency in it) leaks what the person sees, or injects instructions | The frame has no network (host CSP, plus Cordon's layer refusing any destination but the API it maps), and no credentials. It can still talk to the host: `widget:extract --check` fails a widget that sends a chat message, updates the model's context, asks for sampling or calls another tool, and flags links and downloads. |
 | Agent hides behind the person's app in the log | The log's actor names the agent, and the surface comes from the token, not the `x-facet-surface` header. |
 | Single use or approvals split across instances | With `FACET_STORE=postgres` (or Redis for capabilities) every instance shares them. In memory, Integrations shows a warning: safe with one instance only. |
+| Data leaves the company's network through Cordon itself | No telemetry, update checks or vendor calls: Cordon calls only the addresses in its settings, which the pre-flight check lists. A test fails the build if installed code gains an address of its own or a telemetry SDK. The console's CSP lets the page call only the proxy and the IdP. |
+| A role taken away in the IdP lives on through an MCP client's refreshes | One sign-in through the broker lasts a fixed time (`CORDON_BROKER_SESSION_HOURS`, default 8), refreshes included; then the person signs in at the IdP again. The Action Gate still asks the policy engine live on every action. |
+| A company install left on the demo sign-in by a missed setting | With `FACET_DEMO=0` the proxy refuses to start until sign-in is the company's own. |
 | Forged policy webhook or flag answer | Calls to company services are signed (HMAC `x-cordon-signature`) or carry a bearer token; answers must be 200, JSON and under 64 KB, and redirects are refused. |
 
 Not covered yet: limits shared across instances (each instance counts on its own, so the
 effective limit grows with the number of replicas), signing keys held in a KMS or
-HSM, and an independent security review.
+HSM, roles inside a broker sign-in refreshed before it ends (they are read at sign-in), images that
+run TypeScript through tsx with their dev dependencies (larger than a compiled build), and an
+independent security review or penetration test.

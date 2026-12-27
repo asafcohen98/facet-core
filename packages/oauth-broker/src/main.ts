@@ -27,6 +27,12 @@ const optional = <K extends string>(k: string, key: K): { [P in K]?: string } =>
   return (v === undefined ? {} : { [key]: v }) as { [P in K]?: string };
 };
 
+const hours = (v: string): number => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0 || n > 24 * 30) throw new Error('CORDON_BROKER_SESSION_HOURS must be a number of hours, more than 0 and at most 720');
+  return Math.round(n * 3600);
+};
+
 const storeKind = opt('CORDON_BROKER_STORE') ?? 'memory';
 if (storeKind !== 'memory' && storeKind !== 'postgres') throw new Error('CORDON_BROKER_STORE must be memory or postgres');
 const store = storeKind === 'postgres' ? await createPostgresBrokerStore(new pg.Pool({ connectionString: opt('DATABASE_URL_UNPOOLED') ?? need('DATABASE_URL'), max: 5 })) : undefined;
@@ -51,6 +57,8 @@ const app = await buildBroker({
     ? await brokerKeyFromPem(need('CORDON_BROKER_SIGNING_PRIVATE_KEY_PEM'), need('CORDON_BROKER_SIGNING_PUBLIC_KEY_PEM'))
     : await brokerKeyFromFile(opt('CORDON_BROKER_SIGNING_KEY') ?? '.facet/broker-signing', { create: opt('CORDON_BROKER_SIGNING_KEY') === undefined }),
   redirectHosts: list('CORDON_BROKER_REDIRECT_HOSTS'),
+  // CORDON_BROKER_SESSION_HOURS: how long one sign-in from an MCP client lasts before the company IdP is asked again (default 8).
+  ...(opt('CORDON_BROKER_SESSION_HOURS') === undefined ? {} : { refreshTokenSeconds: hours(opt('CORDON_BROKER_SESSION_HOURS') ?? '') }),
   logger: true,
 });
 if (list('CORDON_BROKER_RESOURCES').length === 0) throw new Error('CORDON_BROKER_RESOURCES is required');

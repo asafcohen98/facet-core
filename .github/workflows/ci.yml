@@ -19,6 +19,7 @@ env:
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
   OSV_IMAGE: ghcr.io/google/osv-scanner:v2.8.0
   HELM_IMAGE: alpine/helm:3.16.4
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
 
 jobs:
   # ---------- build, unit tests, end-to-end ----------
@@ -166,6 +167,22 @@ jobs:
           curl -fsS http://127.0.0.1:4000/.well-known/jwks.json | grep -q '"kid"'
           test "$(docker exec proxy id -u)" = "1000"
           docker logs proxy | tail -5
+      - name: The console image sends its page policy, calling only Cordon and the sign-in provider
+        run: |
+          docker run -d --name console --read-only --tmpfs /tmp --tmpfs /var/cache/nginx -p 8080:8080 \
+            -e CORDON_PROXY_URL=https://cordon-api.acme.example -e CORDON_OIDC_ISSUER=https://login.acme.example/realms/acme -e CORDON_OIDC_CLIENT_ID=cordon-console cordon-console:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          csp="$(curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')"
+          echo "$csp"
+          echo "$csp" | grep -q "connect-src 'self' https://cordon-api.acme.example https://login.acme.example;"
+          echo "$csp" | grep -q "script-src 'self';"
+          if curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | grep -qi '^server: nginx/'; then echo 'nginx version shown'; exit 1; fi
+      - name: No known critical vulnerability with a fix in the images (Trivy)
+        run: |
+          for img in cordon-proxy:ci cordon-mcp:ci cordon-broker:ci cordon-console:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image --quiet --scanners vuln \
+              --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$img"
+          done
       - name: Helm chart lints and renders
         run: |
           docker run --rm -v "$PWD/deploy/helm:/charts:ro" "$HELM_IMAGE" lint /charts/cordon

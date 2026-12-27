@@ -27,7 +27,11 @@ export interface PendingAuthorization {
 }
 export interface UpstreamRequest { readonly pending: PendingAuthorization; readonly verifier: string; readonly nonce: string; readonly expiresAt: number }
 export interface IssuedCode { readonly clientId: string; readonly redirectUri: string; readonly codeChallenge: string; readonly resource: string; readonly user: BrokerUser; readonly expiresAt: number }
-export interface RefreshGrant { readonly clientId: string; readonly user: BrokerUser; readonly resource: string; readonly family: string; readonly expiresAt: number }
+export interface RefreshGrant {
+  readonly clientId: string; readonly user: BrokerUser; readonly resource: string; readonly family: string; readonly expiresAt: number;
+  /** When the sign-in itself ends, however often it is refreshed: then the person signs in at the company IdP again. */
+  readonly sessionEndsAt?: number;
+}
 
 export interface BrokerStore {
   /** False when the store is full. */

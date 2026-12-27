@@ -125,3 +125,16 @@ export async function providersFromEnv(env: Env, deps: ProviderDeps = {}): Promi
   const composed = fromProviders({ identity, policy, flags, renderCacheTtlMs: ms(env, 'CORDON_RENDER_CACHE_TTL_MS', 15_000) });
   return { ...composed, kinds };
 }
+
+/**
+ * A company install (FACET_DEMO=0, as the pilot kit, the Helm chart and the Acme install set) never starts on
+ * the made-up demo people: a missed CORDON_IDENTITY_PROVIDER line stops the proxy with a message, instead of
+ * running a demo where the company expected its own sign-in.
+ */
+export function assertCompanyMode(env: Env): void {
+  if ((env.FACET_DEMO ?? '').trim() !== '0') return;
+  const kinds = providerKindsFromEnv(env);
+  if (kinds.identity === 'demo' && (env.FACET_AUTH ?? '').trim() !== 'oidc') {
+    throw new Error('FACET_DEMO=0 marks a company install, but sign-in is still the demo\'s. Set CORDON_IDENTITY_PROVIDER=oidc and the CORDON_OIDC_* lines (docs/pilot-install.md).');
+  }
+}

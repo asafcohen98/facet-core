@@ -17,7 +17,7 @@ import { auditWebhooksFromEnv, startAuditForwarder } from './audit-webhook';
 import { backendFromEnv, otherBackendsFromEnv, capabilitiesFromEnv, limitsFromEnv, tenantRulesFromEnv, oidcOptionsFromEnv, policyFromEnv, servingFromEnv, snapshotsFromEnv, storeKindFromEnv } from './config';
 import { createClient, withRedisCapabilities, type RedisCommands } from '@facet/store-redis';
 import { buildProxy } from './server';
-import { allDemo, providerKindsFromEnv, providersFromEnv } from './providers';
+import { allDemo, assertCompanyMode, providerKindsFromEnv, providersFromEnv } from './providers';
 import { createDemoStack, flagdFileWriter } from './demo';
 import { healthChecks } from './health';
 import { serveConsole } from './console-files';
@@ -44,6 +44,7 @@ const serviceKey = env('BILLING_SERVICE_KEY', 'billing_service_key_local_only');
 const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5177,http://localhost:5177,http://127.0.0.1:5179,http://localhost:5179').split(',');
 const authMode = env('FACET_AUTH', 'demo');
 if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
+assertCompanyMode(process.env);
 
 // CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
 // accepts during a rotation (see docs/operations.md).

@@ -81,9 +81,30 @@ fail  Policy engine: opa:8181 did not answer.
 Once it passes, `docker compose up -d`. The console's Setup page shows the same checks live, and the
 Pilot report page gives the numbers to review at the end of the pilot.
 
+## Network: what Cordon connects to
+
+Cordon calls only the addresses in your `.env`: your IdP's keys, your policy engine, your flag service, your
+backend (and its token endpoint), your audit collector if you set one, and its own Postgres. It sends no
+telemetry, checks for no updates and calls nothing of the vendor's. The check lists every destination under
+"Where Cordon connects", and a test in the repository (`packages/proxy/src/egress.test.ts`) fails the build
+if Cordon's code gains an address of its own or a telemetry or analytics library.
+
+The console runs in your admins' browsers with a Content-Security-Policy that lets the page call only the
+proxy and your IdP. If your IdP's token or key endpoints are on another host than its issuer, add that
+host to `CORDON_CONSOLE_CONNECT`.
+
+The ports listen on this machine only (`CORDON_BIND=127.0.0.1`). Put your TLS reverse proxy or load
+balancer in front of the proxy (4000), the console (8080) and the MCP server (4100); Postgres is never
+published. The check warns when a public address is plain http.
+
+A company install (`FACET_DEMO=0`, as the pilot kit sets) refuses to start while sign-in is still the
+demo's, so a missed line never leaves a demo running where you expected your own IdP.
+
 ## What stays with you
 
-Cordon never holds your users' passwords or your backend's data beyond the snapshots in the log (which
-you can encrypt with `CORDON_SNAPSHOT_KEYS` and expire with `CORDON_SNAPSHOT_RETENTION_DAYS`). Keep the
+Cordon never holds your users' passwords or your backend's data beyond the snapshots in the log: the
+exact screens people saw, with only the fields they were allowed. Encrypt them with
+`CORDON_SNAPSHOT_KEYS` (`openssl rand -base64 32`) and expire them with `CORDON_SNAPSHOT_RETENTION_DAYS`
+(30 in `.env.example`); the check warns while either is unset. Keep the
 `cordon-keys` volume: it holds the key that signs action tokens, and a new key on every restart would
 cut off any action in flight.

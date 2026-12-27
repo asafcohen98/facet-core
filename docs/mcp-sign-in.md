@@ -51,6 +51,7 @@ MCP client ──(7) /mcp + token──▶ Cordon MCP server
    | `CORDON_BROKER_EXCHANGE_CLIENT_ID`, `_SECRET`, `_AUDIENCE` | the MCP server's client for token exchange (secret of 32+ characters) and the proxy's audience |
    | `CORDON_BROKER_REDIRECT_HOSTS` | optional: only these client redirect hosts, e.g. `claude.ai,chatgpt.com` |
    | `CORDON_BROKER_SIGNING_KEY` | path of its Ed25519 key, without `.pem` |
+   | `CORDON_BROKER_SESSION_HOURS` | optional: how long one sign-in lasts, refreshes included (default 8); then the person signs in at the IdP again, so a role taken away there takes effect |
    | `CORDON_BROKER_STORE` | `memory` (one broker instance) or `postgres` with `DATABASE_URL`, so any number of instances share clients, sign-ins, codes and refresh tokens |
 
 3. **On the MCP server** set `CORDON_MCP_RESOURCE` (its public URL), `CORDON_MCP_AUTH_ISSUER` (the
@@ -62,7 +63,8 @@ MCP client ──(7) /mcp + token──▶ Cordon MCP server
 
 ## Not yet
 
-- The broker keeps sign-ins in progress and refresh tokens in memory: run one replica.
+- With `CORDON_BROKER_STORE=memory` the broker keeps sign-ins in progress and refresh tokens in memory: run one replica, or use `postgres`.
+- The roles in a broker sign-in are read from the IdP when the person signs in, and stay until it ends (`CORDON_BROKER_SESSION_HOURS`). Keep permissions in the policy engine, which the Action Gate asks on every action, to make a change take effect at once.
 - Clients that identify themselves with a metadata document URL instead of registering are not
   accepted yet; Claude and ChatGPT both register.
 - Consent is asked at every sign-in; it is not remembered per client.
