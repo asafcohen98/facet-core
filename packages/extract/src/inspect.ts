@@ -57,8 +57,12 @@ export type Samples = Record<string, { status?: number; body?: unknown; headers?
 /** Cordon's side during the check: sample answers for calls the manifest maps, a refusal for the rest. */
 export function sampleGateway(samples: Samples, map: ApiMap | undefined) {
   const calls: CallReport[] = [];
+  // Every call as the page sent it, body included, for `manifest:suggest`: kept beside the report on this
+  // machine only, never in the report the console gets.
+  const recorded: { method: string; path: string; body?: string }[] = [];
   const answer = async (req: CordonRequest): Promise<CordonResponse> => {
     const call = `${req.method} ${req.path}`;
+    if (recorded.length < 500) recorded.push({ method: req.method, path: req.path, ...(req.body === undefined ? {} : { body: req.body.slice(0, 100_000) }) });
     const m = map?.(req.method, req.path) ?? { usedBy: ['(no manifest given)'] };
     if (m.usedBy.length === 0) {
       calls.push({ call, operationId: m.operationId, usedBy: [], answer: 'unmapped', status: 404 });
@@ -74,7 +78,7 @@ export function sampleGateway(samples: Samples, map: ApiMap | undefined) {
     const body = s.body === undefined ? undefined : typeof s.body === 'string' ? s.body : JSON.stringify(s.body);
     return { status, headers: { 'content-type': 'application/json', ...(s.headers ?? {}) }, ...(body === undefined ? {} : { body }) };
   };
-  return { answer, calls };
+  return { answer, calls, recorded };
 }
 
 const uniq = <T,>(xs: readonly T[]) => [...new Set(xs)];
@@ -211,6 +215,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
     const parts = opts.parts === undefined ? undefined : { count: Object.keys(opts.parts).length, bytes: Object.values(opts.parts).reduce((n, p) => n + Buffer.byteLength(p), 0) };
     const report = judge({ widget: opts.widget, bytes: opts.bytes, ...(parts === undefined ? {} : { parts }), router: opts.router, rendered: { text, errors }, calls: gw.calls, buttons, blocked, escaped, hostUse }, fit);
     writeFileSync(join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    writeFileSync(join(opts.out, 'calls.json'), `${JSON.stringify(gw.recorded, null, 2)}\n`);
     writeFileSync(join(opts.out, 'report.md'), reportMarkdown(report));
     return report;
   } finally {

@@ -250,6 +250,27 @@ context:
 With `shop` and `channels` listed, Saleor's warehouse page opens inside the agent with its real warehouses,
 read through the gates.
 
+### Let the page say what it reads (`manifest:suggest`)
+
+You don't have to find these reads by hand. `widget:extract --check` keeps every call the page made, with its
+body, in `calls.json` beside its report (on your machine only; the report Cordon's console gets has no bodies).
+For a GraphQL app, `manifest:suggest` reads the queries in it and adds to your manifest what the page reads:
+
+```bash
+pnpm manifest:suggest schema.json --manifest cordon/manifest.yaml --calls widget-report/calls.json --out suggested.yaml
+```
+
+- **A field of a widget's records** the page selects becomes a field of that widget, with the generator's
+  safe defaults: sensitive-looking ones hidden or masked for everyone but `admin`, none sent to the AI model.
+- **Any other read** becomes a background read with only the fields the page selects, for you to confirm
+  it is your organisation's settings and not customer records.
+- **A write no action maps** is listed for you, never drafted: only you can say who may take it.
+- Names that look private (`privateMetadata`) are left out and listed.
+
+A page that fails on a read Cordon did not answer stops before it sends the next one, so check the page
+with the suggested manifest and suggest again until nothing is added. Saleor's warehouse page took two
+rounds: the first added the shop settings, the channels and a field; the second, the channels' warehouses.
+
 ### A page too large for one file
 
 Cordon serves company pages of up to 2 MiB, and a whole admin dashboard is far more: the Saleor dashboard's

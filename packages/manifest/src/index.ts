@@ -442,5 +442,6 @@ export function pickFields(value: unknown, paths: readonly string[]): unknown {
 
 export * from './generate';
 export * from './connect';
+export * from './suggest';
 
 export { graphqlOperation, graphqlToOpenApi, loadApiDescription, loadGraphqlSchema, mergeApiDescriptions, serverBasePath, swagger2ToOpenApi, type ApiDescription, type ApiKind, type ApiPart, type GraphqlOperation } from './api-description';

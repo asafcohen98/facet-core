@@ -89,6 +89,10 @@ if (values.check) {
     out: resolve(values.report ?? values.out.replace(/\.html?$/i, '') + '-report'),
   });
   process.stdout.write(`\n${reportMarkdown(report)}`);
+  if (values.openapi !== undefined && values.manifest !== undefined) {
+    const dir = resolve(values.report ?? values.out.replace(/\.html?$/i, '') + '-report');
+    process.stdout.write(`\nTo add what the page reads to your manifest: pnpm manifest:suggest ${values.openapi} --manifest ${values.manifest} --calls ${dir}/calls.json --out suggested.yaml\n`);
+  }
   if (values.publish !== undefined && adminToken !== undefined) {
     const sent = await publishReport({ cordon: values.publish, token: adminToken, report, ...(values.source === undefined ? {} : { source: values.source }) });
     if (!sent.ok) {

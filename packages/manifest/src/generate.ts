@@ -94,12 +94,12 @@ const plural = (s: string) => (/(s|x|ch|sh)$/.test(s) ? `${s}es` : /[^aeiou]y$/.
 const MONEY = /(amount|price|total|balance|paid|refund|cost|fee|revenue|credit|spend|mrr|arr)/;
 const STATUS = /^(status|state|stage|severity|priority|phase)$/;
 const IDENTITY = /^(number|name|title|status|state|severity|priority|customer|subject|stage|type|kind)$/;
-const NEVER = /(password|secret|token|api_key|private_key|hash|^private_|_private_)/;
+export const NEVER = /(password|secret|token|api_key|private_key|hash|^private_|_private_)/;
 const MASK = /(email|phone|mobile)/;
 const RESTRICT = /(card|last4|iban|account_number|routing_number|ssn|tax_id|tax_number|vat_number|(^|_)notes?$|internal|address|ip_address|source_ip|^ip$|dob|birth|salary|national_id)/;
 
 /** A nested field's label: `shippingZones.edges[].node.name` reads "Shipping zones name". */
-const labelOf = (key: string) => label(key.split('.').map((p) => p.replace(/\[\]$/, '')).filter((p) => !['edges', 'node', 'nodes'].includes(p)).join('_')).slice(0, 120);
+export const labelOf = (key: string) => label(key.split('.').map((p) => p.replace(/\[\]$/, '')).filter((p) => !['edges', 'node', 'nodes'].includes(p)).join('_')).slice(0, 120);
 
 /** Nested fields a record holds, a few levels deep and 25 per object at most: each plain value inside it, by its key. */
 function innerFields(spec: Json, s: Schema, prefix: string): [string, Schema][] {
@@ -128,7 +128,7 @@ function innerFields(spec: Json, s: Schema, prefix: string): [string, Schema][] 
   return out.filter(([k]) => (k.match(/\[\]/g) ?? []).length <= 2 && k.split('.').length <= 6);
 }
 
-function fieldFor(raw: string, s: Schema, shown?: string): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
+export function fieldFor(raw: string, s: Schema, shown?: string): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
   const name = snake(raw);
   const spec: Json = { label: shown ?? label(raw) };
   const t = typesOf(s);
