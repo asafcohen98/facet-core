@@ -36,6 +36,41 @@ export interface CordonNetwork {
   readonly blocked: string[];
   /** Requests sent to Cordon, as METHOD path. */
   readonly sent: string[];
+  /**
+   * Only while the widget check records (`__CORDON_RECORD__`): which fields of each JSON answer the page
+   * read, by "METHOD path" (query left off), as field paths with `[]` for a list (`pets[].name`).
+   * `manifest:suggest` adds those the manifest does not map yet.
+   */
+  readonly reads: Record<string, string[]>;
+}
+
+/** Names a page's code or its framework reads off any value: never a field of the answer. */
+const NOT_A_FIELD = /^(then|toJSON|constructor|length|prototype|valueOf|toString|hasOwnProperty|\$\$typeof|@@.*|__.*)$/;
+const MAX_READS = 300;
+
+/**
+ * Wraps a parsed JSON answer so that each field the page reads off it is noted, leaves only: a read that
+ * finds a plain value, or nothing at all (a field the answer lacks). Arrays read by index note `[]`.
+ */
+function recordReads(value: unknown, note: (path: string) => void, prefix = '', depth = 0): unknown {
+  if (typeof value !== 'object' || value === null || depth > 8) return value;
+  const kids = new Map<PropertyKey, unknown>();
+  return new Proxy(value, {
+    get(target, key, receiver) {
+      const v: unknown = Reflect.get(target, key, receiver);
+      if (typeof key !== 'string') return v;
+      const isArr = Array.isArray(target);
+      if (isArr && !/^\d+$/.test(key)) return v;
+      if (!isArr && (NOT_A_FIELD.test(key) || !/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(key) || (v !== undefined && !Object.hasOwn(target, key)))) return v;
+      const path = isArr ? `${prefix}[]` : prefix === '' ? key : `${prefix}.${key}`;
+      if (typeof v !== 'object' || v === null) {
+        note(path);
+        return v;
+      }
+      if (!kids.has(key)) kids.set(key, recordReads(v, note, path, depth + 1));
+      return kids.get(key);
+    },
+  });
 }
 
 /** The MCP App tool that carries the app's API calls to Cordon. */
@@ -159,7 +194,32 @@ export function keepFormsInPage(g: typeof globalThis): void {
 }
 
 export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalThis = globalThis): CordonNetwork {
-  const net: CordonNetwork = { blocked: [], sent: [] };
+  const net: CordonNetwork = { blocked: [], sent: [], reads: {} };
+  const recording = (g as unknown as { __CORDON_RECORD__?: unknown }).__CORDON_RECORD__ === true;
+  // While recording: answer bodies by text, so a page that parses the text itself (Angular, axios) is seen too.
+  const answered = new Map<string, string>();
+  const wrap = (call: string, value: unknown) => {
+    const seen = new Set(net.reads[call] ?? []);
+    return recordReads(value, (p) => {
+      if (seen.has(p) || seen.size >= MAX_READS) return;
+      seen.add(p);
+      net.reads[call] = [...seen];
+    });
+  };
+  if (recording) {
+    const parse = JSON.parse.bind(JSON);
+    JSON.parse = ((text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) => {
+      const v: unknown = parse(text, reviver);
+      const call = typeof text === 'string' ? answered.get(text) : undefined;
+      return call === undefined ? v : wrap(call, v);
+    }) as typeof JSON.parse;
+  }
+  const callOf = (method: string, path: string) => `${method} ${path.split('?')[0] ?? path}`;
+  const remember = (method: string, path: string, body: string | undefined) => {
+    if (!recording || body === undefined || body.length > 2_000_000) return;
+    if (answered.size > 200) answered.clear();
+    answered.set(body, callOf(method, path));
+  };
   const refuse = (where: string) => {
     net.blocked.push(where);
     return new TypeError(`Cordon kept this page from reaching ${where}: inside an agent it talks only to Cordon.`);
@@ -179,7 +239,13 @@ export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalT
     const body = init?.body !== undefined ? await bodyText(init.body) : isReq && method !== 'GET' && method !== 'HEAD' ? await input.text() : undefined;
     const res = await send({ method, path: to.path, headers, body });
     const nullBody = res.status === 204 || res.status === 205 || res.status === 304 || method === 'HEAD';
-    return new Response(nullBody ? null : (res.body ?? ''), { status: res.status, headers: res.headers ?? {} });
+    const out = new Response(nullBody ? null : (res.body ?? ''), { status: res.status, headers: res.headers ?? {} });
+    if (recording && !nullBody) {
+      remember(method, to.path, res.body);
+      const text = out.text.bind(out);
+      Object.defineProperty(out, 'json', { configurable: true, value: async () => JSON.parse(await text()) as unknown });
+    }
+    return out;
   };
 
   g.XMLHttpRequest = class CordonXMLHttpRequest extends EventTarget {
@@ -268,6 +334,7 @@ export function installCordonNetwork(cfg: CordonNetworkConfig, g: typeof globalT
           this.responseURL = this.#url;
           this.#resHeaders = Object.fromEntries(Object.entries(res.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
           this.responseText = res.body ?? '';
+          remember(this.#method, to.path, res.body);
           this.#state(2);
           this.#state(3);
           this.#state(4);

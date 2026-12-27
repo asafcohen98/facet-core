@@ -17,7 +17,8 @@ export interface CallReport {
   readonly call: string;
   readonly operationId?: string | undefined;
   readonly usedBy: readonly string[];
-  readonly answer: 'sample' | 'no-sample' | 'unmapped';
+  /** `shape`: no sample, so the check answered with made-up values in the API description's shape. */
+  readonly answer: 'sample' | 'shape' | 'no-sample' | 'unmapped';
   readonly status: number;
 }
 
@@ -59,16 +60,24 @@ export function sampleGateway(samples: Samples, map: ApiMap | undefined) {
   const calls: CallReport[] = [];
   // Every call as the page sent it, body included, for `manifest:suggest`: kept beside the report on this
   // machine only, never in the report the console gets.
-  const recorded: { method: string; path: string; body?: string }[] = [];
+  const recorded: { method: string; path: string; body?: string; reads?: string[] }[] = [];
+  const shaped = (stand: unknown): CordonResponse => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(stand) });
   const answer = async (req: CordonRequest): Promise<CordonResponse> => {
     const call = `${req.method} ${req.path}`;
     if (recorded.length < 500) recorded.push({ method: req.method, path: req.path, ...(req.body === undefined ? {} : { body: req.body.slice(0, 100_000) }) });
     const m = map?.(req.method, req.path) ?? { usedBy: ['(no manifest given)'] };
     if (m.usedBy.length === 0) {
       calls.push({ call, operationId: m.operationId, usedBy: [], answer: 'unmapped', status: 404 });
+      // Still answered in the API's shape, so the page goes on and the check sees which fields it reads;
+      // the report fails the call all the same, since Cordon will refuse it.
+      if (m.stand !== undefined) return shaped(m.stand);
       return { status: 404, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'Cordon has no mapping for this call' }) };
     }
     const s = samples[call] ?? samples[`${req.method} ${req.path.split('?')[0] ?? ''}`] ?? (m.operationId === undefined ? undefined : samples[m.operationId]);
+    if (s === undefined && m.stand !== undefined) {
+      calls.push({ call, operationId: m.operationId, usedBy: m.usedBy, answer: 'shape', status: 200 });
+      return shaped(m.stand);
+    }
     if (s === undefined) {
       calls.push({ call, operationId: m.operationId, usedBy: m.usedBy, answer: 'no-sample', status: 501 });
       return { status: 501, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'No sample answer for this call' }) };
@@ -78,7 +87,14 @@ export function sampleGateway(samples: Samples, map: ApiMap | undefined) {
     const body = s.body === undefined ? undefined : typeof s.body === 'string' ? s.body : JSON.stringify(s.body);
     return { status, headers: { 'content-type': 'application/json', ...(s.headers ?? {}) }, ...(body === undefined ? {} : { body }) };
   };
-  return { answer, calls, recorded };
+  /** Notes, on the first recorded call of each, which fields the page read off its answer. */
+  const noteReads = (reads: Record<string, string[]>) => {
+    for (const [call, paths] of Object.entries(reads)) {
+      const r = recorded.find((x) => `${x.method} ${x.path.split('?')[0] ?? x.path}` === call);
+      if (r !== undefined) r.reads = [...new Set([...(r.reads ?? []), ...paths])].slice(0, 300);
+    }
+  };
+  return { answer, calls, recorded, noteReads };
 }
 
 const uniq = <T,>(xs: readonly T[]) => [...new Set(xs)];
@@ -95,6 +111,8 @@ export function judge(raw: Omit<InspectReport, 'findings' | 'passed'>, fit: read
     if (c.answer === 'unmapped' && fromButtons.has(c.call)) continue;
     if (c.answer === 'unmapped') {
       f.push({ level: 'fail', area: 'data', message: c.operationId === undefined ? `${c.call} is not in your API description, so Cordon cannot answer it.` : `${c.call} (${c.operationId}) is in your API but not in the manifest, so Cordon cannot answer it.` });
+    } else if (c.answer === 'shape') {
+      f.push({ level: 'warn', area: 'data', message: `${c.call} maps to ${c.usedBy.join(', ')}; the check had no sample answer for it, so it answered with made-up values in your API's shape.` });
     } else if (c.answer === 'no-sample') {
       f.push({ level: 'warn', area: 'data', message: `${c.call} maps to ${c.usedBy.join(', ')}, but the check had no sample answer for it, so what follows it was not tested.` });
     }
@@ -185,6 +203,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
     const escaped = [...first.escaped];
     const hostUse = [...(await first.hostUse())];
     const errors = [...first.errors];
+    gw.noteReads(await first.reads().catch(() => ({})));
     await first.context.close();
 
     const buttons: ButtonReport[] = [];
@@ -199,6 +218,7 @@ export async function inspectWidget(opts: InspectOptions): Promise<InspectReport
       buttons.push({ label: label === '' ? `button ${String(i + 1)}` : label, calls: gw.calls.slice(before).map((c) => c.call), errors: o.errors.slice(errBefore), blocked: (await o.blocked()).slice(blockedBefore) });
       escaped.push(...o.escaped);
       hostUse.push(...(await o.hostUse()));
+      gw.noteReads(await o.reads().catch(() => ({})));
       await o.context.close();
     }
 

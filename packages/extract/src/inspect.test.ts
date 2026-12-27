@@ -9,7 +9,9 @@ const map = apiMap(wp('openapi.yaml'), wp('cordon/manifest.yaml'));
 
 describe('apiMap', () => {
   it("finds each call's operation and what in the manifest uses it", () => {
-    expect(map('GET', '/v1/teams/northwind/alerts')).toEqual({ operationId: 'listTeamAlerts', usedBy: ['widget alerts (list)'] });
+    expect(map('GET', '/v1/teams/northwind/alerts')).toMatchObject({ operationId: 'listTeamAlerts', usedBy: ['widget alerts (list)'] });
+    // A made-up answer in the list's shape, for a check with no sample: two records, each its own id.
+    expect((map('GET', '/v1/teams/northwind/alerts').stand as { data: { id: string }[] }).data.map((a) => a.id)).toEqual(['1', '2']);
     expect(map('POST', '/v1/alerts/a1/acknowledge')).toEqual({ operationId: 'acknowledgeAlert', usedBy: ['action alerts.acknowledge_alert'] });
     expect(map('GET', '/v1/teams/northwind/alerts.csv')).toEqual({ usedBy: [] });
     expect(map('DELETE', '/v1/alerts/a1')).toEqual({ usedBy: [] });

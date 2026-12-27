@@ -1,13 +1,15 @@
 // Tells, for each API call a lifted widget makes, whether Cordon can answer it: which operation of the
 // company's API description it is, and which widget or action of the manifest uses that operation. A call
 // that is in neither will fail inside an agent, because Cordon answers only what the manifest maps.
-import { isDelegate, loadApiDescription, loadManifest } from '@facet/manifest';
+import { isDelegate, loadApiDescription, loadManifest, sampleAnswer } from '@facet/manifest';
 
 export interface CallMapping {
   /** The operationId the call matches in the API description, if any. */
   readonly operationId?: string | undefined;
   /** What in the manifest uses it, such as "widget alerts (list)" or "action alerts.acknowledge_alert". */
   readonly usedBy: readonly string[];
+  /** A made-up answer in the operation's shape (its example, else its response schema), for a read with no sample. */
+  readonly stand?: unknown;
 }
 
 export type ApiMap = (method: string, path: string) => CallMapping;
@@ -48,12 +50,14 @@ export function apiMap(openapiText: string, manifestText?: string): ApiMap {
         for (const r of a.rules) if (isDelegate(r)) use(r.delegate.op, `decision for ${id}.${aid}`);
       }
     }
+    for (const [id, c] of Object.entries(manifest.context)) use(c.source.op, `context ${id}`);
   }
   return (method, rawPath) => {
     let path = rawPath.split('?')[0] ?? rawPath;
     if (base !== '' && path.startsWith(`${base}/`)) path = path.slice(base.length);
     const hit = routes.find((r) => r.method === method.toUpperCase() && r.re.test(path));
     if (hit === undefined) return { usedBy: [] };
-    return { operationId: hit.operationId, usedBy: uses.get(hit.operationId) ?? [] };
+    const stand = method.toUpperCase() === 'GET' ? sampleAnswer(spec, hit.operationId) : undefined;
+    return { operationId: hit.operationId, usedBy: uses.get(hit.operationId) ?? [], ...(stand === undefined ? {} : { stand }) };
   };
 }

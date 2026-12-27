@@ -174,3 +174,92 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
   }
   return out;
 }
+
+type AnySchema = Schema & { example?: unknown; format?: string; default?: unknown };
+
+/** The schema a read operation answers with (its first 2xx JSON response), and its example when it gives one. */
+function answerOf(doc: OpenApi, operationId: string): { schema?: Schema; example?: unknown } | undefined {
+  const op = operations(doc).get(operationId);
+  if (op === undefined) return undefined;
+  const ok = Object.entries(op.responses ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
+  const media = jsonMedia(deref(doc, ok)?.content) as { schema?: Schema; example?: unknown } | undefined;
+  return media === undefined ? undefined : media;
+}
+
+/**
+ * A stand-in answer for an operation, from its own example or else its response shape: two records for a
+ * list, a plain made-up value for each field. The widget check gives it to a page whose call has no sample
+ * answer, so the page goes on and shows which fields it reads.
+ */
+export function sampleAnswer(openapi: unknown, operationId: string): unknown {
+  const doc = openapi as OpenApi;
+  const a = answerOf(doc, operationId);
+  if (a === undefined) return undefined;
+  if (a.example !== undefined) return a.example;
+  let budget = 400;
+  const make = (s0: Schema | undefined, name: string, depth: number, n = 1): unknown => {
+    budget -= 1;
+    const s = resolve(doc, s0) as AnySchema | undefined;
+    if (s === undefined || budget < 0) return null;
+    if (s.example !== undefined) return s.example;
+    if (s.enum !== undefined && s.enum.length > 0) return s.enum[0];
+    const t = typeOf(s);
+    if (t.includes('array') || s.items !== undefined) return depth > 4 ? [] : [make(s.items, name, depth + 1, 1), make(s.items, name, depth + 1, 2)];
+    if (s.properties !== undefined || t.includes('object')) {
+      if (depth > 5) return {};
+      return Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, make(v, k, depth + 1, n)]));
+    }
+    if (t.includes('integer') || t.includes('number')) return /id$/i.test(name) ? n : 3;
+    if (t.includes('boolean')) return false;
+    if (s.format === 'date-time') return '2026-01-15T10:00:00Z';
+    if (s.format === 'date') return '2026-01-15';
+    if (s.format === 'email') return 'someone@example.com';
+    if (s.format === 'uri' || s.format === 'url') return 'https://example.com';
+    return /id$/i.test(name) ? String(n) : `Sample ${name} ${String(n)}`;
+  };
+  return make(a.schema, 'value', 0);
+}
+
+/** The schema of one field of what an operation answers (`items` its wrapper, `[]` a list): `pets[].name`. Undefined when the answer has no such field. */
+export function answerField(openapi: unknown, operationId: string, key: string): Schema | undefined {
+  const doc = openapi as OpenApi;
+  let cur = resolve(doc, answerOf(doc, operationId)?.schema);
+  for (const seg of key.split('.')) {
+    if (cur === undefined) return undefined;
+    const list = seg.endsWith('[]');
+    const name = list ? seg.slice(0, -2) : seg;
+    if (name !== '') {
+      if (cur.properties === undefined || !Object.hasOwn(cur.properties, name)) return undefined;
+      cur = resolve(doc, cur.properties[name]);
+    }
+    if (list) {
+      if (cur === undefined || !(typeOf(cur).includes('array') || cur.items !== undefined)) return undefined;
+      cur = resolve(doc, cur.items);
+    }
+  }
+  return cur;
+}
+
+/** The operation a call goes to, by method and path, the most specific path first; the server's base path left off. */
+export function operationFor(openapi: unknown, method: string, rawPath: string): { operationId: string; pathParams: number } | undefined {
+  const doc = openapi as OpenApi & { servers?: { url?: string }[] };
+  let base: string;
+  try {
+    base = new URL(doc.servers?.[0]?.url ?? '', 'https://x.invalid').pathname.replace(/\/$/, '');
+  } catch {
+    base = '';
+  }
+  let path = rawPath.split('?')[0] ?? rawPath;
+  if (base !== '' && path.startsWith(`${base}/`)) path = path.slice(base.length);
+  let best: { operationId: string; pathParams: number; literal: number } | undefined;
+  for (const [p, item] of Object.entries(doc.paths ?? {})) {
+    const op = (item as Record<string, { operationId?: unknown } | undefined>)[method.toLowerCase()];
+    if (typeof op?.operationId !== 'string') continue;
+    const segs = p.split('/');
+    const re = new RegExp(`^${segs.map((s) => (/^\{[^}]+\}$/.test(s) ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}/?$`);
+    if (!re.test(path)) continue;
+    const literal = segs.filter((s) => s !== '' && !s.startsWith('{')).length;
+    if (best === undefined || literal > best.literal) best = { operationId: op.operationId, pathParams: segs.filter((s) => s.startsWith('{')).length, literal };
+  }
+  return best === undefined ? undefined : { operationId: best.operationId, pathParams: best.pathParams };
+}

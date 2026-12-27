@@ -254,22 +254,31 @@ read through the gates.
 
 You don't have to find these reads by hand. `widget:extract --check` keeps every call the page made, with its
 body, in `calls.json` beside its report (on your machine only; the report Cordon's console gets has no bodies).
-For a GraphQL app, `manifest:suggest` reads the queries in it and adds to your manifest what the page reads:
+For a GraphQL app, `manifest:suggest` reads the queries in it. For a REST app, the check notes which fields
+of each JSON answer the page actually read (through `fetch`, `XMLHttpRequest`, axios or Angular's
+`HttpClient`), and keeps those too. Either way, it adds to your manifest what the page reads:
 
 ```bash
-pnpm manifest:suggest schema.json --manifest cordon/manifest.yaml --calls widget-report/calls.json --out suggested.yaml
+pnpm manifest:suggest openapi.yaml --manifest cordon/manifest.yaml --calls widget-report/calls.json --out suggested.yaml
 ```
 
-- **A field of a widget's records** the page selects becomes a field of that widget, with the generator's
+The check needs no sample answers for this: a read with none, or one the manifest does not map yet, is
+answered with made-up values in your API description's shape (its own example when it gives one), so the
+page goes on and shows what it reads. The report still marks an unmapped call as failing, since Cordon will
+refuse it until the manifest maps it.
+
+- **A field of a widget's records** the page selects or reads becomes a field of that widget, with the generator's
   safe defaults: sensitive-looking ones hidden or masked for everyone but `admin`, none sent to the AI model.
-- **Any other read** becomes a background read with only the fields the page selects, for you to confirm
-  it is your organisation's settings and not customer records.
+- **Any other read** becomes a background read with only the fields the page selects or reads, for you to
+  confirm it is your organisation's settings and not customer records. A REST read whose path names one
+  record (`/owners/{id}/notes`) is listed instead: make it a widget's list or record if people should see it.
 - **A write no action maps** is listed for you, never drafted: only you can say who may take it.
 - Names that look private (`privateMetadata`) are left out and listed.
 
 A page that fails on a read Cordon did not answer stops before it sends the next one, so check the page
 with the suggested manifest and suggest again until nothing is added. Saleor's warehouse page took two
 rounds: the first added the shop settings, the channels and a field; the second, the channels' warehouses.
+PetClinic's Angular owner list took one: its pets' names, which the generated manifest had withheld.
 
 ### A page too large for one file
 

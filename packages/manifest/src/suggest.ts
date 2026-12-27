@@ -1,5 +1,6 @@
 // What a lifted page reads that the manifest does not map yet, from the calls the page made (recorded by the
-// widget check, or by Cordon in front of the real API), and a manifest with those added. For a GraphQL app the
+// widget check, or by Cordon in front of the real API), and a manifest with those added. For a REST app the
+// widget check notes which fields of each answer the page read, and the same rules follow. For a GraphQL app the
 // page's own queries say exactly which fields it reads: each one a widget's list or record already answers
 // becomes a field of that widget, decided by the same safe defaults as the generator (sensitive-looking ones
 // hidden or masked, none reach the AI model); each other read becomes a background read (`context`) with only
@@ -12,12 +13,15 @@ import {
 import { parse as parseYaml, stringify } from 'yaml';
 import { loadApiDescription, loadGraphqlSchema } from './api-description';
 import { fieldFor, labelOf, NEVER, snake, type ReviewItem } from './generate';
+import { answerField, operationFor } from './check';
 import { FIELD_KEY, loadManifest } from './index';
 
 export interface RecordedCall {
   readonly method: string;
   readonly path: string;
   readonly body?: string | undefined;
+  /** For a REST call: which fields of its answer the page read (`pets[].name`), as the widget check notes them. */
+  readonly reads?: readonly string[] | undefined;
 }
 
 export interface Suggestion {
@@ -197,9 +201,77 @@ export function suggestFromCalls(opts: { readonly manifestText: string; readonly
       touched.set(key, t);
     }
   }
+  // A REST app: the check notes which fields of each answer the page read.
+  if (schema === undefined) {
+    const doc0 = loadApiDescription(opts.apiText).doc;
+    for (const call of opts.calls) {
+      const hit = operationFor(doc0, call.method, call.path);
+      if (hit === undefined) continue;
+      const opId = hit.operationId;
+      const what = `${call.method.toUpperCase()} ${call.path.split('?')[0] ?? call.path}`;
+      if (call.method.toUpperCase() !== 'GET') {
+        const mapped = Object.values(manifest.widgets).some((w) => Object.values(w.actions).some((a) => a.execute.op === opId));
+        if (!mapped && !seen.has(`m:${opId}`)) {
+          seen.add(`m:${opId}`);
+          review.push({ path: `operation ${opId}`, message: `The page sends ${what}, which no action maps: add it to a widget's actions if people should be able to do it inside an agent` });
+        }
+        continue;
+      }
+      const reads = (call.reads ?? []).filter((k) => answerField(doc0, opId, k) !== undefined);
+      if (reads.length === 0) continue;
+      const found = Object.entries(manifest.widgets).find(([, w]) => w.source.op === opId || w.lookup?.op === opId);
+      const rawWidget = found === undefined ? undefined : obj(widgets[found[0]]);
+      if (found !== undefined && rawWidget !== undefined) {
+        const [wid, w] = found;
+        // Where the records sit in the answer: the list's items, or the one record a lookup answers.
+        const under = w.source.op === opId ? `${w.source.items === undefined ? '' : `${w.source.items}`}[].` : w.lookup?.record === undefined ? '' : `${w.lookup.record}.`;
+        const fields = obj(rawWidget.fields) ?? {};
+        for (const full of reads) {
+          if (!full.startsWith(under)) continue;
+          const k = full.slice(under.length);
+          if (k === w.recordId || Object.hasOwn(fields, k) || !FIELD_KEY.test(k)) continue;
+          if (tooPrivate(k)) {
+            if (!seen.has(`p:${wid}.${k}`)) { seen.add(`p:${wid}.${k}`); review.push({ path: `widgets.${wid}.fields`, message: `The page reads ${k}, which looks private, so it is not added; add it by hand if people should see it` }); }
+            continue;
+          }
+          const f = fieldFor(k, (answerField(doc0, opId, full) ?? {}) as Parameters<typeof fieldFor>[1], labelOf(k));
+          fields[k] = f.spec;
+          added.push({ path: `widgets.${wid}.fields.${k}`, message: `the page reads it (${what})${f.sensitive === undefined ? '' : `; ${f.sensitive === 'mask' ? 'masked' : 'hidden'} for everyone but admin`}` });
+        }
+        const withheld = Array.isArray(rawWidget.withheld) ? (rawWidget.withheld as string[]) : [];
+        const heads = new Set(Object.keys(fields).map((k) => k.split('.')[0]?.replace(/\[\]$/, '')));
+        const left = withheld.filter((x) => !heads.has(x));
+        if (left.length !== withheld.length) rawWidget.withheld = left;
+        rawWidget.fields = fields;
+        continue;
+      }
+      // Not a widget's: a background read. One that names a record in its path is no setting.
+      if (hit.pathParams > 0) {
+        if (!seen.has(`r:${opId}`)) {
+          seen.add(`r:${opId}`);
+          review.push({ path: `operation ${opId}`, message: `The page reads ${what}, which no widget maps: make it a widget's list or record (lookup) if people should see it inside an agent` });
+        }
+        continue;
+      }
+      const key = Object.entries(manifest.context).find(([, c]) => c.source.op === opId)?.[0] ?? snake(opId);
+      const entry = obj(context[key]) ?? { label: labelOf(opId), source: { op: opId } };
+      const have = new Set(Array.isArray(entry.fields) ? (entry.fields as string[]) : []);
+      const before = have.size;
+      for (const k of reads) {
+        const plain = k.replace(/\[\]/g, '').replace(/^\./, '');
+        if (plain === '' || tooPrivate(k)) continue;
+        if (/^[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,5}$/.test(plain)) have.add(plain);
+      }
+      if (have.size === before) continue;
+      entry.fields = [...have].slice(0, 200);
+      context[key] = entry;
+      const t = touched.get(key) ?? { field: what, by: new Set<string>(), from: before };
+      touched.set(key, t);
+    }
+  }
   for (const [key, t] of touched) {
     const n = (obj(context[key])?.fields as string[] | undefined)?.length ?? 0;
-    added.push({ path: `context.${key}`, message: `the page reads ${t.field} (${[...t.by].join(', ')}): ${t.from === 0 ? `only the ${String(n)} field(s) it selects pass` : `${String(n - t.from)} more field(s) it selects`}. Check these are your organisation's settings, not customer records, or add requires` });
+    added.push({ path: `context.${key}`, message: `the page reads ${t.field}${t.by.size === 0 ? '' : ` (${[...t.by].join(', ')})`}: ${t.from === 0 ? `only the ${String(n)} field(s) it selects pass` : `${String(n - t.from)} more field(s) it selects`}. Check these are your organisation's settings, not customer records, or add requires` });
   }
 
   if (added.length === 0) return { yaml: opts.manifestText, added, review };

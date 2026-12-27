@@ -160,3 +160,31 @@ describe('keepStorageInPage', () => {
     expect(g.sessionStorage).toBe(session);
   });
 });
+
+describe('while the widget check records', () => {
+  it('notes which fields of each answer the page reads, through fetch and through JSON.parse', async () => {
+    const parse = JSON.parse;
+    const g = { __CORDON_RECORD__: true } as unknown as typeof globalThis;
+    const body = JSON.stringify([{ id: 1, name: 'Leo', pets: [{ name: 'Basil', type: { name: 'cat' } }], secret: 'x' }]);
+    try {
+      const net = installCordonNetwork({ ...cfg, transport: async () => ({ status: 200, body }) }, g);
+      const owners = (await (await g.fetch('/api/owners?lastName=')).json()) as { name: string; pets: { name: string; type: { name: string } }[]; telephone?: string }[];
+      expect(owners.map((o) => `${o.name}: ${o.pets.map((p) => `${p.name} (${p.type.name})`).join(', ')} ${o.telephone ?? ''}`)).toEqual(['Leo: Basil (cat) ']);
+      // A page that parses the text itself (Angular's HttpClient, axios) is seen too.
+      const again = JSON.parse(await (await g.fetch('/api/owners')).text()) as { id: number }[];
+      expect(again[0]?.id).toBe(1);
+      expect(net.reads['GET /api/owners']).toEqual(['[].name', '[].pets[].name', '[].pets[].type.name', '[].telephone', '[].id']);
+      // Plain data stays plain for anything else that parses JSON.
+      expect(JSON.parse('{"a":1}')).toEqual({ a: 1 });
+    } finally {
+      JSON.parse = parse;
+    }
+  });
+
+  it('records nothing outside the check', async () => {
+    const g = {} as unknown as typeof globalThis;
+    const net = installCordonNetwork({ ...cfg, transport: async () => ({ status: 200, body: '{"a":1}' }) }, g);
+    expect(((await (await g.fetch('/api/x')).json()) as { a: number }).a).toBe(1);
+    expect(net.reads).toEqual({});
+  });
+});

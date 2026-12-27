@@ -54,6 +54,8 @@ export interface Opened {
   readonly errors: string[];
   /** The page's own record of what its network layer refused, if it has one. */
   blocked(): Promise<string[]>;
+  /** Which fields of each JSON answer the page read, by "METHOD path" (see runtime.ts). */
+  reads(): Promise<Record<string, string[]>>;
   /** Tools other than facet_http and facet_part, and host features (chat message, model context, sampling, links). */
   hostUse(): Promise<string[]>;
   /** Calls that came without the key of the view the host opened (Cordon refuses those). */
@@ -82,6 +84,10 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
   await context.route('**/*', async (route) => {
     escaped.push(route.request().url());
     await route.abort();
+  });
+  // The page notes which fields of each answer it reads (see runtime.ts), for `manifest:suggest`.
+  await context.addInitScript(() => {
+    (globalThis as unknown as { __CORDON_RECORD__: boolean }).__CORDON_RECORD__ = true;
   });
   const page = await context.newPage();
   let last = Date.now();
@@ -122,6 +128,7 @@ export async function openInHost(browser: Browser, appHtml: string, answer: (req
     csp,
     errors,
     blocked: () => f.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { blocked: string[] } }).__CORDON_NET__?.blocked ?? []),
+    reads: () => f.evaluate(() => (globalThis as unknown as { __CORDON_NET__?: { reads?: Record<string, string[]> } }).__CORDON_NET__?.reads ?? {}),
     hostUse: () => page.evaluate(() => {
       const st = (window as unknown as { __CHECK_STATE__: { toolCalls: string[]; hostUse: string[] } }).__CHECK_STATE__;
       return [...st.toolCalls.filter((t) => t !== 'facet_http' && t !== 'facet_part').map((t) => `tools/call ${t}`), ...st.hostUse];

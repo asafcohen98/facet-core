@@ -28,6 +28,8 @@ export interface ProductCase {
   /** false for a stand-in that keeps nothing (stripe-mock), or an action whose input names no field of the record. */
   readonly recheck?: boolean;
   readonly edits?: Record<string, unknown>;
+  /** A manifest file to start from (one `manifest:suggest` wrote) in place of the draft. */
+  readonly manifest?: string;
 }
 
 type Json = Record<string, unknown>;
@@ -55,7 +57,7 @@ export async function runCase(c: ProductCase): Promise<{ name: string; ok: boole
     const widgets = Object.keys((parse(draft.yaml) as { widgets?: Json }).widgets ?? {});
     step('draft the manifest', widgets.length > 0 && draft.check.length === 0,
       `${String(widgets.length)} widgets (${widgets.join(', ')}), ${String(draft.review.length)} decisions for a person, ${String(draft.skipped.length)} operations left out, contract check: ${draft.check.length === 0 ? 'passes' : draft.check.map((f) => `${f.path}: ${f.message}`).slice(0, 3).join('; ')}`);
-    const m = parse(draft.yaml) as Json;
+    const m = parse(c.manifest === undefined ? draft.yaml : readFileSync(c.manifest, 'utf8')) as Json;
     // As a vendor would: let this widget's action run for a person without an approval step, for the test.
     if (c.action !== undefined) {
       setPath(m, `widgets.${c.widget}.actions.${c.action.id}.default`, 'allow');
