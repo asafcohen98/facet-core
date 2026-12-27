@@ -7,6 +7,9 @@
 #   docker compose up -d            # console on :8080, proxy on :4000
 #
 # Add the MCP server (Claude, Copilot) with: docker compose --profile mcp up -d
+#
+# Ports listen on this machine only (CORDON_BIND=127.0.0.1): put your TLS reverse proxy or load balancer in front.
+# Postgres is never published. Cordon calls only the addresses in .env; the check lists them.
 name: cordon
 
 x-image: &image
@@ -43,7 +46,7 @@ services:
       - cordon-keys:/app/.facet
     read_only: true
     tmpfs: [/tmp]
-    ports: ["${CORDON_PROXY_PORT:-4000}:4000"]
+    ports: ["${CORDON_BIND:-127.0.0.1}:${CORDON_PROXY_PORT:-4000}:4000"]
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -56,9 +59,10 @@ services:
       CORDON_OIDC_ISSUER: ${CORDON_OIDC_ISSUER:?set CORDON_OIDC_ISSUER in .env}
       CORDON_OIDC_CLIENT_ID: ${CORDON_CONSOLE_CLIENT_ID:?set CORDON_CONSOLE_CLIENT_ID in .env}
       CORDON_OIDC_SCOPE: ${CORDON_CONSOLE_SCOPE:-}
+      CORDON_CONSOLE_CONNECT: ${CORDON_CONSOLE_CONNECT:-}
     read_only: true
     tmpfs: [/tmp, /var/cache/nginx]
-    ports: ["${CORDON_CONSOLE_PORT:-8080}:8080"]
+    ports: ["${CORDON_BIND:-127.0.0.1}:${CORDON_CONSOLE_PORT:-8080}:8080"]
 
   mcp:
     profiles: [mcp]
@@ -70,7 +74,7 @@ services:
       FACET_MCP_ALLOWED_ORIGINS: ${CORDON_MCP_ALLOWED_ORIGINS:-}
     read_only: true
     tmpfs: [/tmp]
-    ports: ["${CORDON_MCP_PORT:-4100}:4100"]
+    ports: ["${CORDON_BIND:-127.0.0.1}:${CORDON_MCP_PORT:-4100}:4100"]
     depends_on: [proxy]
 
   # The pre-flight check: `docker compose run --rm check`. Same image and settings as the proxy.

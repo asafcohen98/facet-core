@@ -171,6 +171,25 @@ export async function preflight(envIn: Env, deps: PreflightDeps = {}): Promise<P
     add({ id: 'keys', name: 'Signing key', status: 'warn', detail: 'Cordon creates a key on first start.', fix: 'Keep /app/.facet on a volume, or set CORDON_SIGNING_KEY to your own key pair, so restarts keep the same key.' });
   }
 
+  // ---------- data at rest ----------
+  if (!set(env, 'CORDON_SNAPSHOT_KEYS')) {
+    add({ id: 'snapshots', name: 'What people saw, at rest', status: 'warn', detail: 'The screens people saw are kept in the database unencrypted.', fix: 'Set CORDON_SNAPSHOT_KEYS to a key made with `openssl rand -base64 32` (AES-256-GCM).' });
+  } else {
+    add({ id: 'snapshots', name: 'What people saw, at rest', status: 'ok', detail: 'Encrypted (AES-256-GCM).' });
+  }
+  if (!set(env, 'CORDON_SNAPSHOT_RETENTION_DAYS')) {
+    add({ id: 'retention', name: 'How long screens are kept', status: 'warn', detail: 'The screens people saw are kept until you delete them.', fix: 'Set CORDON_SNAPSHOT_RETENTION_DAYS, e.g. 30. The log and its hashes stay; only the screens go.' });
+  }
+
+  // ---------- network ----------
+  const plain = ['CORDON_PUBLIC_PROXY_URL', 'CORDON_PUBLIC_URL', 'CORDON_OIDC_ISSUER', 'CORDON_OIDC_JWKS_URL'].filter((k) => {
+    const u = parseUrl(env[k]);
+    return u?.protocol === 'http:' && !LOCAL.test(u.hostname);
+  });
+  if (plain.length > 0) add({ id: 'tls', name: 'Encryption in transit', status: 'warn', detail: `${plain.join(', ')} ${plain.length === 1 ? 'is' : 'are'} plain http.`, fix: 'Put TLS in front (your load balancer or reverse proxy) and use the https address.' });
+  const dests = outboundDestinations(env);
+  add({ id: 'outbound', name: 'Where Cordon connects', status: 'ok', detail: dests.length === 0 ? 'Nowhere outside this machine.' : `Only the services you set: ${dests.join(', ')}. No telemetry, no update checks, nothing to the vendor.` });
+
   // ---------- console ----------
   if (!set(env, 'FACET_ALLOWED_ORIGINS')) {
     add({ id: 'origins', name: 'Console address', status: 'warn', detail: 'Only local addresses may call the proxy from a browser.', fix: 'Set FACET_ALLOWED_ORIGINS to the console\'s address, e.g. https://cordon.example.com.' });
@@ -201,4 +220,45 @@ export function formatPreflight(results: readonly PreflightResult[]): string {
   const warns = results.filter((r) => r.status === 'warn').length;
   lines.push('', fails === 0 ? `Ready to start${warns === 0 ? '.' : `, with ${String(warns)} warning${warns === 1 ? '' : 's'}.`}` : `${String(fails)} problem${fails === 1 ? '' : 's'} to fix before Cordon can start.`);
   return lines.join('\n');
+}
+
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+const parseUrl = (v: string | undefined): URL | undefined => {
+  if (v === undefined || v.trim() === '') return undefined;
+  try {
+    return new URL(v.trim());
+  } catch {
+    return undefined;
+  }
+};
+
+// Settings that name an address but are not called by the proxy: where people reach Cordon, and the
+// console's origin (the browser calls those, not Cordon).
+const NOT_CALLED = new Set(['CORDON_PUBLIC_PROXY_URL', 'CORDON_PUBLIC_URL', 'FACET_ALLOWED_ORIGINS', 'CORDON_MCP_ALLOWED_ORIGINS', 'CORDON_OIDC_ISSUER']);
+
+/**
+ * Every host the proxy can call with these settings. Cordon's code has no address of its own to call (a
+ * test in egress.test.ts keeps it so), so this list, from the settings alone, is the whole of its traffic.
+ */
+export function outboundDestinations(env: Env): string[] {
+  const hosts = new Set<string>();
+  const addUrl = (v: unknown) => {
+    if (typeof v !== 'string') return;
+    const u = parseUrl(v);
+    if (u !== undefined && /^(https?|postgres(ql)?|rediss?):$/.test(u.protocol) && u.hostname !== '') hosts.add(u.port === '' ? u.hostname : `${u.hostname}:${u.port}`);
+  };
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || NOT_CALLED.has(k)) continue;
+    if (!/^(CORDON_|FACET_|DATABASE_URL|REDIS_URL)/.test(k)) continue;
+    if (k === 'CORDON_AUDIT_WEBHOOKS' || k.startsWith('CORDON_APIS')) {
+      // JSON settings: every url inside.
+      try {
+        JSON.stringify(JSON.parse(v), (_key, val: unknown) => { addUrl(val); return val; });
+      } catch { /* the proxy reports a bad setting itself */ }
+      continue;
+    }
+    addUrl(v);
+  }
+  if (set(env, 'FLAGD_HOST')) hosts.add(`${env.FLAGD_HOST ?? ''}:${env.FLAGD_PORT ?? '8015'}`);
+  return [...hosts].sort();
 }

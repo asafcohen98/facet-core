@@ -44,7 +44,9 @@ const originOf = (u: string | undefined) => {
  */
 export function consoleCsp(env: Env): string {
   const c = consoleConfig(env);
-  const connect = [...new Set([c.proxyUrl, c.oidcIssuer].map(originOf).filter((o): o is string => o !== undefined))];
+  // CORDON_CONSOLE_CONNECT: more origins, space-separated, for an IdP whose token or key endpoints sit on another host.
+  const extra = (env.CORDON_CONSOLE_CONNECT ?? '').split(/\s+/);
+  const connect = [...new Set([c.proxyUrl, c.oidcIssuer, ...extra].map(originOf).filter((o): o is string => o !== undefined))];
   return [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'",
     `connect-src 'self'${connect.map((o) => ` ${o}`).join('')}`, "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",

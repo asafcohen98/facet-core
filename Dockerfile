@@ -18,6 +18,8 @@ FROM base AS proxy-build
 RUN pnpm install --frozen-lockfile --filter "@facet/proxy..."
 
 FROM node:22-bookworm-slim AS proxy
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production FACET_HOST=0.0.0.0 FACET_PORT=4000
 WORKDIR /app
 COPY --from=proxy-build --chown=root:root /app /app
@@ -32,6 +34,8 @@ FROM base AS mcp-build
 RUN pnpm install --frozen-lockfile --filter "@facet/mcp-apps..." && pnpm --filter @facet/mcp-apps build:app
 
 FROM node:22-bookworm-slim AS mcp
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production MCP_HOST=0.0.0.0 MCP_PORT=4100
 WORKDIR /app
 COPY --from=mcp-build --chown=root:root /app /app
@@ -45,6 +49,8 @@ FROM base AS broker-build
 RUN pnpm install --frozen-lockfile --filter "@facet/oauth-broker..."
 
 FROM node:22-bookworm-slim AS broker
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production CORDON_BROKER_HOST=0.0.0.0 CORDON_BROKER_PORT=4400
 WORKDIR /app
 COPY --from=broker-build --chown=root:root /app /app
@@ -58,6 +64,8 @@ FROM base AS billing-build
 RUN pnpm install --frozen-lockfile --filter "@facet-app/billing-api..."
 
 FROM node:22-bookworm-slim AS billing
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production BILLING_HOST=0.0.0.0 BILLING_PORT=4200
 WORKDIR /app
 COPY --from=billing-build --chown=root:root /app /app
@@ -80,7 +88,11 @@ ENV VITE_FACET_PROXY_URL=$VITE_FACET_PROXY_URL VITE_FACET_MCP_HOST_URL=$VITE_FAC
     VITE_CORDON_OIDC_ISSUER=$VITE_CORDON_OIDC_ISSUER VITE_CORDON_OIDC_CLIENT_ID=$VITE_CORDON_OIDC_CLIENT_ID VITE_CORDON_OIDC_SCOPE=$VITE_CORDON_OIDC_SCOPE VITE_CORDON_OIDC_TOKEN=$VITE_CORDON_OIDC_TOKEN
 RUN pnpm install --frozen-lockfile --filter "@facet-app/console..." && pnpm --filter @facet-app/console build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS console
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS console
+# The base's own packages patched to today's fixes, then back to its unprivileged user.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY --from=console-build /app/apps/console/dist /usr/share/nginx/html
 # Settings at start-up from the environment (CORDON_PROXY_URL, CORDON_OIDC_*), so one image serves any company.
 COPY deploy/console/default.conf /etc/nginx/conf.d/default.conf

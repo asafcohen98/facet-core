@@ -57,6 +57,10 @@ export interface BrokerOptions {
   /** Hosts a registered client may redirect to, besides loopback. Empty: any https host. */
   readonly redirectHosts?: readonly string[];
   readonly accessTokenSeconds?: number;
+  /**
+   * How long one sign-in lasts, refreshes included (default 8 hours). Refreshing never extends it: after it the
+   * person signs in at the company IdP again, so roles taken away there, or a removed account, take effect.
+   */
   readonly refreshTokenSeconds?: number;
   readonly store?: BrokerStore;
   readonly clock?: () => number;
@@ -134,11 +138,13 @@ export async function buildBroker(o: BrokerOptions): Promise<FastifyInstance> {
     new SignJWT(claims).setProtectedHeader({ alg: 'EdDSA', kid: o.key.kid, typ: 'at+jwt' }).setIssuer(issuer).setSubject(sub).setAudience(aud)
       .setIssuedAt(nowS()).setExpirationTime(nowS() + ttl).setJti(random(16)).sign(o.key.privateKey);
   const userClaims = (u: BrokerUser) => ({ tid: u.tenantId, roles: [...u.roles], ...(u.email === undefined ? {} : { email: u.email }), ...(u.name === undefined ? {} : { name: u.name }) });
-  const issueFor = async (client: RegisteredClient, user: BrokerUser, resource: string, family: string) => {
-    const access = await sign({ ...userClaims(user), client_id: client.clientId, scope: SCOPE }, user.sub, resource, accessTtl);
+  // The sign-in's end is fixed when the person signs in; each refresh token and access token stops by then.
+  const issueFor = async (client: RegisteredClient, user: BrokerUser, resource: string, family: string, sessionEndsAt = now() + refreshTtl * 1000) => {
+    const ttl = Math.max(1, Math.min(accessTtl, Math.floor((sessionEndsAt - now()) / 1000)));
+    const access = await sign({ ...userClaims(user), client_id: client.clientId, scope: SCOPE }, user.sub, resource, ttl);
     const refresh = random();
-    await store.putRefresh(s256(refresh), { clientId: client.clientId, user, resource, family, expiresAt: now() + refreshTtl * 1000 });
-    return { access_token: access, token_type: 'Bearer', expires_in: accessTtl, refresh_token: refresh, scope: SCOPE };
+    await store.putRefresh(s256(refresh), { clientId: client.clientId, user, resource, family, expiresAt: sessionEndsAt, sessionEndsAt });
+    return { access_token: access, token_type: 'Bearer', expires_in: ttl, refresh_token: refresh, scope: SCOPE };
   };
 
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 32 * 1024 });
@@ -364,7 +370,7 @@ h1{font-size:18px}button{padding:10px 14px;border-radius:6px;border:1px solid #5
       if (r.expiresAt < now() || client === undefined || caller?.clientId !== r.clientId) return oauthError(reply, 400, 'invalid_grant', 'The refresh token is not valid for this client.');
       if (b.resource !== undefined && b.resource.replace(/\/$/, '') !== r.resource.replace(/\/$/, '')) return oauthError(reply, 400, 'invalid_target', 'The resource does not match.');
       if (await store.familyRevoked(r.family)) return oauthError(reply, 400, 'invalid_grant', 'This sign-in was ended.');
-      return issueFor(client, r.user, r.resource, r.family);
+      return issueFor(client, r.user, r.resource, r.family, Math.min(r.sessionEndsAt ?? r.expiresAt, r.expiresAt));
     }
 
     if (grant === TOKEN_EXCHANGE) {
