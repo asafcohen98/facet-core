@@ -88,7 +88,11 @@ ENV VITE_FACET_PROXY_URL=$VITE_FACET_PROXY_URL VITE_FACET_MCP_HOST_URL=$VITE_FAC
     VITE_CORDON_OIDC_ISSUER=$VITE_CORDON_OIDC_ISSUER VITE_CORDON_OIDC_CLIENT_ID=$VITE_CORDON_OIDC_CLIENT_ID VITE_CORDON_OIDC_SCOPE=$VITE_CORDON_OIDC_SCOPE VITE_CORDON_OIDC_TOKEN=$VITE_CORDON_OIDC_TOKEN
 RUN pnpm install --frozen-lockfile --filter "@facet-app/console..." && pnpm --filter @facet-app/console build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS console
+FROM nginxinc/nginx-unprivileged:1.30-alpine AS console
+# The base's own packages patched to today's fixes, then back to its unprivileged user.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY --from=console-build /app/apps/console/dist /usr/share/nginx/html
 # Settings at start-up from the environment (CORDON_PROXY_URL, CORDON_OIDC_*), so one image serves any company.
 COPY deploy/console/default.conf /etc/nginx/conf.d/default.conf
