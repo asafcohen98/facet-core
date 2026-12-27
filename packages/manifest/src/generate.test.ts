@@ -32,7 +32,9 @@ describe('manifest generator', () => {
     expect(w.fields.assignee_email).toMatchObject({ show: { roles: ['admin'] }, otherwise: 'mask', toModel: false });
     expect(w.fields.source_ip).toMatchObject({ otherwise: 'hide' });
     expect(Object.entries(w.fields).filter(([, f]) => f.toModel).map(([k]) => k)).toEqual(['title', 'severity', 'status']);
-    expect(w.withheld).toEqual(['raw_event', 'tags']);
+    // An untyped object stays inside Cordon; a list of plain values is a field of its own, one value per item.
+    expect(w.withheld).toEqual(['raw_event']);
+    expect(w.fields['tags[]']).toMatchObject({ label: 'Tags' });
     expect(w.actions.resolve_alert).toMatchObject({ requires: { permission: 'alerts:resolve_alert' }, agents: 'approval', approvers: ['admin'] });
     expect(w.actions.delete).toMatchObject({ default: 'approval', agents: 'never' });
   });

@@ -84,8 +84,8 @@ describe('a lifted GraphQL app through Cordon', () => {
     expect(list.__typename).toBe('WarehouseCountableConnection');
     expect(list.totalCount).toBe(2);
     expect(list.pageInfo).toEqual({ hasNextPage: false, endCursor: 'V2FyZWhvdXNlOjI=' });
-    // Sam is not an admin: the email is masked. The address the manifest withholds is null.
-    expect(list.edges[0]?.node).toEqual({ __typename: 'Warehouse', id: 'V2FyZWhvdXNlOjE=', name: 'Americas', email: expect.not.stringContaining('us@shop.example'), companyName: 'Shop Inc', address: null });
+    // Sam is not an admin: the email is masked, and the address (always there, says the schema) comes back empty.
+    expect(list.edges[0]?.node).toEqual({ __typename: 'Warehouse', id: 'V2FyZWhvdXNlOjE=', name: 'Americas', email: expect.not.stringContaining('us@shop.example'), companyName: 'Shop Inc', address: { city: null } });
     expect(r.data?.shop).toBeNull();
     expect(r.errors).toEqual([{ message: 'Cordon does not answer shop inside an agent: the manifest does not map it.', path: ['shop'] }]);
     // @include(if: false) leaves the field out, as GraphQL does.

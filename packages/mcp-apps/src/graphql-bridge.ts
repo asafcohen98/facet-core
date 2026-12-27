@@ -4,7 +4,8 @@
 // gates for the signed-in person:
 //   - a widget's list field   -> the Render Gate, the rows shaped as the query asks (a connection's edges
 //                                and nodes, `__typename`s from the schema), with only the fields this person
-//                                may see: a field the gate withheld, or one Cordon does not hold, is null;
+//                                may see: a field the gate withheld, or one Cordon does not hold, is null (an
+//                                object the schema says is always there comes back with its fields null);
 //   - a widget's record field -> the same record, from this person's latest render of that widget;
 //   - an action's mutation    -> the Action Gate, with the capability minted for that record at render;
 //   - a context entry's field -> Cordon reads it with only the fields the manifest lists (the shop's
@@ -204,7 +205,14 @@ function included(directives: readonly DirectiveNode[], vars: Json): boolean {
 /** A value shaped as the query asks: only the fields it selects, each null when Cordon does not hold it. */
 function shapeValue(schema: GraphQLSchema, type: GraphQLOutputType, sel: SelectionSetNode | undefined, value: unknown, ctx: Ctx): unknown {
   const t = isNonNullType(type) ? type.ofType : type;
-  if (value === undefined || value === null) return null;
+  if (value === undefined || value === null) {
+    // Something the schema promises is always there, held back from this person: an empty list, or the object with
+    // each of its fields empty, so the app shows nothing there instead of failing on a null it never expects.
+    if (!isNonNullType(type)) return null;
+    if (isListType(t)) return [];
+    if (isObjectType(t) && sel !== undefined) return shapeValue(schema, t, sel, {}, ctx);
+    return null;
+  }
   if (isListType(t)) return Array.isArray(value) ? value.map((v) => shapeValue(schema, t.ofType, sel, v, ctx)) : null;
   if (isLeafType(t)) return typeof value === 'object' ? null : value;
   const source = obj(value);

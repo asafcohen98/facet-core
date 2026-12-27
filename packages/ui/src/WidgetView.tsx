@@ -16,6 +16,8 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 export function formatValue(f: UiField, v: Value | undefined): string {
   if (v === undefined || v === null) return '—';
   if (f.treatment === 'masked') return String(v);
+  // A field inside the record's lists: one value per item.
+  if (Array.isArray(v)) return v.length === 0 ? '—' : v.map((x) => (Array.isArray(x) ? x.join(', ') : x === null ? '—' : String(x))).join(', ');
   if (f.format === 'currency' && typeof v === 'number') return usd.format(v);
   if (f.format === 'status' && typeof v === 'string') return v.replace(/_/g, ' ');
   return String(v);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffManifests, loadManifest, manifestOps, ManifestError, pickFields } from './index';
+import { diffManifests, loadManifest, manifestOps, ManifestError, pickFields, readField, unflattenFields } from './index';
 
 const base = `
 version: 1
@@ -128,5 +128,26 @@ widgets:
     expect(pickFields(v, ['id', 'limits.channels', 'tags', 'nested.x', 'obj', 'missing'])).toEqual({ id: 1, limits: { channels: 2 }, tags: ['a', 'b'], nested: [{ x: 1 }] });
     expect(pickFields([{ id: 1, n: 2 }], ['id'])).toEqual([{ id: 1 }]);
     expect(pickFields({ limits: null }, ['limits.channels'])).toEqual({ limits: null });
+  });
+});
+
+describe('fields inside a record', () => {
+  it('readField passes only plain values, through lists, and unflattenFields puts them back', () => {
+    const rec = { id: 1, address: { city: 'Austin', geo: { lat: 1 } }, zones: [{ name: 'US', channels: [{ id: 'C1' }, { id: 'C2' }] }, { name: 'CA', channels: [] }], tags: ['a', 'b'], none: null };
+    expect(readField(rec, 'address.city')).toBe('Austin');
+    expect(readField(rec, 'address.geo')).toBeUndefined();
+    expect(readField(rec, 'zones[].name')).toEqual(['US', 'CA']);
+    expect(readField(rec, 'zones[].channels[].id')).toEqual([['C1', 'C2'], []]);
+    expect(readField(rec, 'tags[]')).toEqual(['a', 'b']);
+    expect(readField(rec, 'none[]')).toBeNull();
+    expect(readField(rec, 'address[]')).toBeUndefined();
+    expect(unflattenFields({ 'address.city': 'Austin', 'zones[].name': ['US', 'CA'], 'zones[].channels[].id': [['C1', 'C2'], []], 'tags[]': ['a'] }))
+      .toEqual({ address: { city: 'Austin' }, zones: [{ name: 'US', channels: [{ id: 'C1' }, { id: 'C2' }] }, { name: 'CA', channels: [] }], tags: ['a'] });
+  });
+  it('takes dot paths as field keys, and refuses one into the prototype', () => {
+    const doc = (key: string) => `version: 1\nwidgets:\n  items:\n    title: Items\n    kind: table\n    source: { op: listItems }\n    fields: { "${key}": { label: X } }\n`;
+    expect(Object.keys(loadManifest(doc('zones[].channels[].id')).widgets.items!.fields)).toEqual(['zones[].channels[].id']);
+    expect(() => loadManifest(doc('a.__proto__.b'))).toThrow();
+    expect(() => loadManifest(doc('a..b'))).toThrow();
   });
 });

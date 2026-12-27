@@ -182,8 +182,8 @@ export function swagger2ToOpenApi(spec: Json): Json {
 // ---- GraphQL -------------------------------------------------------------------------------------------
 
 /** Fields a document selects, at most this deep and this many, so a request stays small. */
-const MAX_DEPTH = 2;
-const MAX_FIELDS = 60;
+const MAX_DEPTH = 3;
+const MAX_FIELDS = 300;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 
 const unwrapType = (t: GraphQLOutputType | GraphQLInputType): { named: GraphQLNamedType; list: boolean } => {
@@ -222,7 +222,18 @@ function recordOf(t: GraphQLOutputType): { type: GraphQLNamedType; list: boolean
   return { type: named, list };
 }
 
-/** The selection set for a record type: its plain fields, and those of the objects it holds, two levels deep. */
+/**
+ * A connection a record holds (a warehouse's shipping zones): its node type, and the argument that says how
+ * many to send when it has one (Saleor's connections answer nothing without it).
+ */
+function innerConnection(f: GraphQLField<unknown, unknown>): { node: GraphQLObjectType; unwrap: 'nodes' | 'edges'; first?: string } | undefined {
+  const rec = recordOf(f.type);
+  if (rec.unwrap === undefined || !isObjectType(rec.type)) return undefined;
+  const first = f.args.find((a) => a.name === 'first' && !isNonNullType(a.type) && typeName(a.type) === 'Int');
+  return { node: rec.type, unwrap: rec.unwrap, ...(first === undefined ? {} : { first: first.name }) };
+}
+
+/** The selection set for a record type: its plain fields, and those of the objects and connections it holds, three levels deep. */
 function selection(t: GraphQLObjectType, depth: number, budget: { left: number }): string {
   const parts: string[] = [];
   for (const f of Object.values(t.getFields())) {
@@ -230,10 +241,17 @@ function selection(t: GraphQLObjectType, depth: number, budget: { left: number }
     if (needsArgs(f) || f.name.startsWith('__')) continue;
     const { named } = unwrapType(f.type);
     if (isLeaf(named)) { parts.push(f.name); budget.left--; continue; }
-    if (depth < MAX_DEPTH && isObjectType(named)) {
-      const inner = selection(named, depth + 1, budget);
-      if (inner !== '') parts.push(`${f.name} { ${inner} }`);
+    if (depth >= MAX_DEPTH || !isObjectType(named)) continue;
+    const conn = depth > 1 ? undefined : innerConnection(f);
+    if (conn !== undefined) {
+      const inner = selection(conn.node, depth + 1, budget);
+      const call = conn.first === undefined ? '' : `(${conn.first}: 100)`;
+      const total = Object.hasOwn(named.getFields(), 'totalCount') ? ' totalCount' : '';
+      if (inner !== '') parts.push(`${f.name}${call} { ${conn.unwrap === 'nodes' ? `nodes { ${inner} }` : `edges { node { ${inner} } }`}${total} }`);
+      continue;
     }
+    const inner = selection(named, depth + 1, budget);
+    if (inner !== '') parts.push(`${f.name} { ${inner} }`);
   }
   return parts.join(' ');
 }
@@ -247,7 +265,14 @@ function recordSchema(t: GraphQLObjectType, depth: number, budget: { left: numbe
     const { named, list } = unwrapType(f.type);
     let s: Json | undefined;
     if (isLeaf(named)) { s = scalarSchema(named); budget.left--; }
-    else if (depth < MAX_DEPTH && isObjectType(named)) s = recordSchema(named, depth + 1, budget);
+    else if (depth < MAX_DEPTH && isObjectType(named)) {
+      const conn = depth > 1 ? undefined : innerConnection(f);
+      if (conn !== undefined) {
+        const node = recordSchema(conn.node, depth + 1, budget);
+        const rows = conn.unwrap === 'nodes' ? { nodes: { type: 'array', items: node } } : { edges: { type: 'array', items: { type: 'object', properties: { node } } } };
+        s = { type: 'object', properties: { ...rows, ...(Object.hasOwn(named.getFields(), 'totalCount') ? { totalCount: { type: 'integer' } } : {}) } };
+      } else s = recordSchema(named, depth + 1, budget);
+    }
     if (s !== undefined) properties[f.name] = list ? { type: 'array', items: s } : s;
   }
   return { type: 'object', properties };

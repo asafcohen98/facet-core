@@ -42,24 +42,64 @@ export function graphqlVariables(g: GraphqlCall, values: Readonly<Record<string,
   return vars;
 }
 
-/** The selection for these dot paths: `limits { currentUsage { channels } } id`. */
-function selectionFor(paths: readonly string[]): string {
-  const tree = new Map<string, string[]>();
-  for (const p of paths) {
-    const dot = p.indexOf('.');
-    const head = dot < 0 ? p : p.slice(0, dot);
-    const rest = tree.get(head) ?? [];
-    if (dot >= 0) rest.push(p.slice(dot + 1));
-    tree.set(head, rest);
-  }
-  return [...tree].map(([head, rest]) => (rest.length === 0 ? head : `${head} { ${selectionFor(rest)} }`)).join(' ');
+interface Sel { readonly name: string; readonly head: string; readonly children?: Sel[] }
+
+/** The selection set Cordon wrote (`id address { city } zones(first: 100) { edges { node { id } } }`), as a tree. */
+function parseSelection(src: string): Sel[] | undefined {
+  let i = 0;
+  const ws = () => { while (i < src.length && /\s/.test(src[i] ?? '')) i++; };
+  const set = (): Sel[] | undefined => {
+    const out: Sel[] = [];
+    for (;;) {
+      ws();
+      if (i >= src.length || src[i] === '}') return out;
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
+      if (m === null) return undefined;
+      const start = i;
+      i += m[0].length;
+      ws();
+      if (src[i] === '(') {
+        const close = src.indexOf(')', i);
+        if (close < 0) return undefined;
+        i = close + 1;
+        ws();
+      }
+      const head = src.slice(start, i).trim();
+      if (src[i] === '{') {
+        i++;
+        const children = set();
+        if (children === undefined || src[i] !== '}') return undefined;
+        i++;
+        out.push({ name: m[0], head, children });
+      } else out.push({ name: m[0], head });
+    }
+  };
+  const tree = set();
+  return tree !== undefined && i === src.length ? tree : undefined;
 }
 
-const FIELD_PATH = /^[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,5}$/;
+const print = (sels: readonly Sel[]): string => sels.map((s) => (s.children === undefined ? s.head : `${s.head} { ${print(s.children)} }`)).join(' ');
+
+/** Only what these paths name: a path to an object keeps all of it, a path to a plain value keeps just that. */
+function prune(sels: readonly Sel[], paths: readonly (readonly string[])[]): Sel[] {
+  const out: Sel[] = [];
+  for (const s of sels) {
+    const mine = paths.filter((p) => p[0] === s.name);
+    if (mine.length === 0) continue;
+    if (mine.some((p) => p.length === 1) || s.children === undefined) { out.push(s); continue; }
+    // A connection inside the record: its paths pass through edges and node (or nodes) as the API answers.
+    const kept = prune(s.children, mine.map((p) => p.slice(1)));
+    if (kept.length > 0) out.push({ ...s, children: kept });
+  }
+  return out;
+}
+
+const FIELD_PATH = /^[A-Za-z_][A-Za-z0-9_]{0,79}(\[\])?(\.[A-Za-z_][A-Za-z0-9_]{0,79}(\[\])?){0,5}$/;
 
 /**
- * The operation's document asking for only these fields of each record (inside a connection's nodes or edges).
- * Undefined when the document is not one Cordon wrote (`... { field(args) { ... } }`) or a path is not plain.
+ * Cordon's own document for the operation, asking for only what these fields name (dot paths from each record,
+ * `[]` marking a list, inside a connection's nodes or edges). Undefined when the document is not one Cordon
+ * wrote, a path is not plain, or nothing it asks for is named, so the caller sends the whole document.
  */
 export function graphqlDocumentFor(g: GraphqlCall, fields: readonly string[]): string | undefined {
   if (fields.length === 0 || !fields.every((f) => FIELD_PATH.test(f))) return undefined;
@@ -71,11 +111,15 @@ export function graphqlDocumentFor(g: GraphqlCall, fields: readonly string[]): s
     if (close < 0) return undefined;
     end = close + 1;
   }
-  const after = g.document.slice(end);
-  if (after !== ' }' && !after.startsWith(' {')) return undefined;
-  const sel = selectionFor(fields);
-  const body = g.unwrap === 'nodes' ? `{ nodes { ${sel} } }` : g.unwrap === 'edges' ? `{ edges { node { ${sel} } } }` : `{ ${sel} }`;
-  return `${g.document.slice(0, end)} ${body} }`;
+  const rest = g.document.slice(end).trim();
+  if (!rest.startsWith('{') || !rest.endsWith('} }')) return undefined;
+  const tree = parseSelection(rest.slice(1, -3).trim());
+  if (tree === undefined) return undefined;
+  const wrap = g.unwrap === 'nodes' ? ['nodes'] : g.unwrap === 'edges' ? ['edges', 'node'] : [];
+  const paths = fields.map((f) => [...wrap, ...f.split('.').map((p) => p.replace(/\[\]$/, ''))]);
+  const kept = prune(tree, paths);
+  if (kept.length === 0) return undefined;
+  return `${g.document.slice(0, end)} { ${print(kept)} } }`;
 }
 
 /** The field's value from a GraphQL answer, with a connection's records taken out of `nodes` or `edges`. */

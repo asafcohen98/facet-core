@@ -75,6 +75,26 @@ const at = (doc: OpenApi, s: Schema | undefined, path: string | undefined): Sche
   return cur;
 };
 
+/** Does the record's schema hold this field key (`address.city`, `zones[].name`)? Unknown when a part is untyped. */
+function holdsField(doc: OpenApi, props: Record<string, Schema>, key: string): boolean {
+  let cur: Schema | undefined = { type: 'object', properties: props };
+  for (const seg of key.split('.')) {
+    const list = seg.endsWith('[]');
+    const name = list ? seg.slice(0, -2) : seg;
+    if (cur?.properties === undefined) return cur !== undefined && (cur.type === undefined || cur.type === 'object');
+    if (!Object.hasOwn(cur.properties, name)) return false;
+    cur = resolve(doc, cur.properties[name]);
+    if (list) {
+      if (cur === undefined) return true;
+      const t = Array.isArray(cur.type) ? cur.type : [cur.type];
+      if (!t.includes('array')) return false;
+      cur = resolve(doc, cur.items);
+    }
+  }
+  return true;
+}
+const headOf = (key: string) => key.split('.')[0]?.replace(/\[\]$/, '') ?? key;
+
 /** The object a read op returns, one record (array items for a list), under `path` when the response wraps it. */
 function recordSchema(doc: OpenApi, op: Operation, path?: string): Schema | undefined {
   const ok = Object.entries(op.responses ?? {}).find(([code]) => /^2\d\d$/.test(code))?.[1];
@@ -109,10 +129,11 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
       const props = rec?.properties;
       if (props === undefined) err(`${at}.source`, `${w.source.op} does not describe the records it returns`);
       else {
-        for (const f of Object.keys(w.fields)) if (!Object.hasOwn(props, f)) err(`${at}.fields.${f}`, `${w.source.op} does not return ${f} (renamed or removed?)`);
-        for (const f of w.withheld) if (!Object.hasOwn(props, f)) out.push({ level: 'warning', path: `${at}.withheld`, message: `${f} is withheld but ${w.source.op} no longer returns it` });
+        for (const f of Object.keys(w.fields)) if (!holdsField(doc, props, f)) err(`${at}.fields.${f}`, `${w.source.op} does not return ${f} (renamed or removed?)`);
+        for (const f of w.withheld) if (!holdsField(doc, props, f)) out.push({ level: 'warning', path: `${at}.withheld`, message: `${f} is withheld but ${w.source.op} no longer returns it` });
         if (!Object.hasOwn(props, w.recordId)) err(`${at}.recordId`, `${w.source.op} does not return ${w.recordId}`);
-        const known = new Set([...Object.keys(w.fields), ...w.withheld, w.recordId]);
+        // A field inside an object (`address.city`) decides that object: what it does not name is never sent.
+        const known = new Set([...Object.keys(w.fields), ...w.withheld, w.recordId].map(headOf));
         for (const f of Object.keys(props)) {
           if (known.has(f)) continue;
           // A name no manifest can write is never sent either, so it is a note, not a failure.

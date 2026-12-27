@@ -11,6 +11,12 @@ const key = z.string().regex(KEY, { error: 'lowercase letters, digits and "_", s
 /** A name the company's API uses for a field, parameter or input: camelCase and snake_case both. */
 const PROP = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 const prop = z.string().regex(PROP, { error: 'letters, digits and "_", as the API names it' });
+/**
+ * A field of a record, as the API names it: `status`, or a path into what the record holds, `address.city`. A
+ * segment that is a list ends in `[]`: `zones[].name` is the name of each of the record's zones.
+ */
+export const FIELD_KEY = /^(?!.*(?:^|\.)(?:__proto__|constructor|prototype)(?:\[\])?(?:\.|$))[A-Za-z_][A-Za-z0-9_]{0,79}(\[\])?(\.[A-Za-z_][A-Za-z0-9_]{0,79}(\[\])?){0,5}$/;
+const fieldKey = z.string().max(300).regex(FIELD_KEY, { error: 'a field name as the API names it, or a dot path into the record (`address.city`, `zones[].name`)' });
 /** A dot path into a response, e.g. `data` or `result.items`. */
 const responsePath = z.string().regex(/^(?!.*(?:^|\.)(?:__proto__|constructor|prototype)(?:\.|$))[A-Za-z_][A-Za-z0-9_]{0,79}(\.[A-Za-z_][A-Za-z0-9_]{0,79}){0,4}$/);
 const op = z.string().regex(/^[A-Za-z][A-Za-z0-9_./-]{0,119}$/, { error: 'an operation name: letters, digits, "_", ".", "/" and "-"' });
@@ -136,9 +142,9 @@ export const WidgetSpec = z.strictObject({
   lookup: z.strictObject({ op, record: responsePath.optional() }).optional(),
   recordId: prop.default('id'),
   /** Backend fields deliberately kept inside the proxy (never sent). The contract check fails on any field the backend returns that is neither mapped nor withheld. */
-  withheld: z.array(prop).max(1000).default([]),
+  withheld: z.array(fieldKey).max(1000).default([]),
   requires: Requires.default({}),
-  fields: z.record(prop, FieldSpec),
+  fields: z.record(fieldKey, FieldSpec),
   actions: z.record(key, ActionSpec).default({}),
 });
 export type WidgetSpec = z.infer<typeof WidgetSpec>;
@@ -258,6 +264,62 @@ export function readPath(value: unknown, path: string): unknown {
 }
 
 export const resolve = (scope: Scope, path: string): unknown => readPath(scope, path);
+
+const isPlainValue = (v: unknown): v is string | number | boolean | null => v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+
+/**
+ * A field's value in a record, by its key (see FIELD_KEY): a plain value, or for a key through lists the list
+ * of values, one per item (a list in a list gives a list of lists). Undefined when the record does not hold it.
+ * Objects never come back: only plain values, so a key can't pass more than it names.
+ */
+export function readField(record: unknown, key: string): unknown {
+  const walk = (cur: unknown, segs: readonly string[]): unknown => {
+    if (segs.length === 0) return isPlainValue(cur) ? cur : undefined;
+    const [seg = '', ...rest] = segs;
+    const list = seg.endsWith('[]');
+    const name = list ? seg.slice(0, -2) : seg;
+    if (typeof cur !== 'object' || cur === null || Array.isArray(cur) || !Object.hasOwn(cur, name)) return undefined;
+    const v = (cur as Record<string, unknown>)[name];
+    if (!list) return walk(v, rest);
+    if (v === null) return null;
+    if (!Array.isArray(v)) return undefined;
+    return v.slice(0, 200).map((item) => walk(item, rest) ?? null);
+  };
+  return walk(record, key.split('.'));
+}
+
+/** A record shaped back from its fields' keys and values: `{ "address.city": "Austin" }` gives `{ address: { city: "Austin" } }`. */
+export function unflattenFields(values: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const put = (into: Record<string, unknown>, segs: readonly string[], value: unknown) => {
+    const [seg = '', ...rest] = segs;
+    const list = seg.endsWith('[]');
+    const name = list ? seg.slice(0, -2) : seg;
+    if (name === '__proto__' || name === 'constructor' || name === 'prototype') return;
+    if (rest.length === 0) {
+      into[name] = value;
+      return;
+    }
+    if (list) {
+      if (!Array.isArray(value)) {
+        if (!Object.hasOwn(into, name)) into[name] = value === null ? null : [];
+        return;
+      }
+      const arr = Array.isArray(into[name]) ? (into[name] as Record<string, unknown>[]) : [];
+      into[name] = arr;
+      value.forEach((v, i) => {
+        const item = typeof arr[i] === 'object' && arr[i] !== null ? arr[i] : (arr[i] = {});
+        put(item, rest, v);
+      });
+      return;
+    }
+    const inner = typeof into[name] === 'object' && into[name] !== null && !Array.isArray(into[name]) ? (into[name] as Record<string, unknown>) : {};
+    into[name] = inner;
+    put(inner, rest, value);
+  };
+  for (const [k, v] of Object.entries(values)) put(out, k.split('.'), v);
+  return out;
+}
 
 /** Does a condition refer to the action's input? Such conditions can only be decided at action time. */
 export const usesInput = (c: Condition): boolean =>

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
 import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
-import { allHold, diffManifests, loadManifest, isDelegate, pickFields, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { allHold, diffManifests, loadManifest, isDelegate, pickFields, readField, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
 import type { Json } from './canonical';
@@ -109,7 +109,30 @@ const backendCtx = (p: Pick<Principal, 'tenantId' | 'userId' | 'agent'>, request
 const tenantRef = (tenantId: string, widget: string, action: string, what: string) => `tenant:${tenantId}#${widget}.${action}.${what}`;
 const ruleRef = (widget: string, action: string | undefined, id: string) => `manifest:${widget}${action === undefined ? '' : `.${action}`}#${id}`;
 
-const isValue = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+const isPlain = (v: unknown) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+/** A plain value, or a list of them (a field through a record's lists), at most a list of lists. */
+const isValue = (v: unknown): v is Value => isPlain(v) || (Array.isArray(v) && v.length <= 200 && v.every((x) => isPlain(x) || (Array.isArray(x) && x.length <= 200 && x.every(isPlain))));
+
+/**
+ * What Cordon needs of a widget's records: the fields it maps, the id, and every record value its rules read.
+ * A GraphQL backend is asked for only these (see ReadOptions), so a field the manifest withholds is not even
+ * fetched unless a rule reads it. The gates still decide each field.
+ */
+export function recordFields(w: WidgetSpec): string[] {
+  const out = new Set<string>([...Object.keys(w.fields), w.recordId]);
+  const fromRecord = (p: string | undefined) => { if (p?.startsWith('record.') === true) out.add(p.slice(7)); };
+  for (const a of Object.values(w.actions)) {
+    for (const i of Object.values(a.input)) if (typeof i.max === 'object') fromRecord(i.max.from);
+    for (const r of a.rules) {
+      if (isDelegate(r)) continue;
+      for (const c of r.when) {
+        if ('field' in c) fromRecord(c.field);
+        if ('value' in c && typeof c.value === 'object' && c.value !== null && !Array.isArray(c.value)) fromRecord(c.value.from);
+      }
+    }
+  }
+  return [...out];
+}
 
 export interface Engine {
   render(req: RenderRequest): Promise<RenderResult>;
@@ -331,7 +354,7 @@ export function createEngine(d: EngineDeps): Engine {
     let data: unknown;
     const tb = performance.now();
     try {
-      data = await d.backend.read(w.source.op, params, backendCtx(principal, renderId));
+      data = await d.backend.read(w.source.op, params, backendCtx(principal, renderId), { fields: recordFields(w) });
       if (w.source.items !== undefined) data = readPath(data, w.source.items) ?? [];
     } catch (e) {
       backendMs += performance.now() - tb;
@@ -379,7 +402,8 @@ export function createEngine(d: EngineDeps): Engine {
       for (const k of Object.keys(w.fields)) {
         const t = treatments[k];
         if (t === 'hidden') continue;
-        const v = readPath(rec, k);
+        // A key into what the record holds (`address.city`, `zones[].name`) passes only the plain values it names.
+        const v = /[.[]/.test(k) ? readField(rec, k) : readPath(rec, k);
         const val = isValue(v) ? v : v === undefined ? null : JSON.stringify(v);
         values[k] = t === 'masked' ? (val === null || val === '' ? null : MASK) : val;
       }
@@ -576,7 +600,7 @@ export function createEngine(d: EngineDeps): Engine {
     let rec: unknown;
     const tb = performance.now();
     try {
-      rec = await d.backend.read(w.lookup.op, { ...cap.scope, id: cap.recordId }, backendCtx(principal, cap.jti));
+      rec = await d.backend.read(w.lookup.op, { ...cap.scope, id: cap.recordId }, backendCtx(principal, cap.jti), { fields: recordFields(w) });
       if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return deny(cap.widget, 'backend:record-not-found', 'That record no longer exists.', bound, 404);
@@ -657,7 +681,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (!g.ok) return refuse(g.rule, g.reason);
     let rec: unknown;
     try {
-      rec = await d.backend.read(w.lookup.op, { ...a.scope, id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id));
+      rec = await d.backend.read(w.lookup.op, { ...a.scope, id: a.recordId }, backendCtx({ tenantId: a.tenantId, userId: principal.userId }, a.id), { fields: recordFields(w) });
       if (w.lookup.record !== undefined) rec = readPath(rec, w.lookup.record);
     } catch {
       return refuse('backend:record-not-found', 'That record no longer exists.', 404);

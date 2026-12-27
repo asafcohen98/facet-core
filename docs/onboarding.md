@@ -72,6 +72,15 @@ contract check fails if the manifest offers a value your API does not take.
 It also lists what it left out, such as an action whose body is not a simple form, so you can add it by
 hand.
 
+What a record holds inside it is drafted too, one field per plain value: `address.city`,
+`address.country.code`, and through the lists a record holds, `shippingZones.edges[].node.name` (`[]` marks
+a list; the field's value is then one value per item). Each is decided like any other field, so an
+address starts hidden from everyone but `admin`. Only plain values pass: a field never carries an object
+it does not name. Names that look private (`privateMetadata`) stay inside Cordon.
+
+Cordon asks a GraphQL API for only the fields the manifest maps, and the values its rules read. A field
+you withhold is not even fetched, and one the API keeps from Cordon's own account does not stop the rest.
+
 A large API makes a large draft. To start from one part of it, name the paths to keep:
 
 ```bash

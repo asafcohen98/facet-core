@@ -94,13 +94,43 @@ const plural = (s: string) => (/(s|x|ch|sh)$/.test(s) ? `${s}es` : /[^aeiou]y$/.
 const MONEY = /(amount|price|total|balance|paid|refund|cost|fee|revenue|credit|spend|mrr|arr)/;
 const STATUS = /^(status|state|stage|severity|priority|phase)$/;
 const IDENTITY = /^(number|name|title|status|state|severity|priority|customer|subject|stage|type|kind)$/;
-const NEVER = /(password|secret|token|api_key|private_key|hash)/;
+const NEVER = /(password|secret|token|api_key|private_key|hash|^private_|_private_)/;
 const MASK = /(email|phone|mobile)/;
 const RESTRICT = /(card|last4|iban|account_number|routing_number|ssn|tax_id|tax_number|vat_number|(^|_)notes?$|internal|address|ip_address|source_ip|^ip$|dob|birth|salary|national_id)/;
 
-function fieldFor(raw: string, s: Schema): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
+/** A nested field's label: `shippingZones.edges[].node.name` reads "Shipping zones name". */
+const labelOf = (key: string) => label(key.split('.').map((p) => p.replace(/\[\]$/, '')).filter((p) => !['edges', 'node', 'nodes'].includes(p)).join('_')).slice(0, 120);
+
+/** Nested fields a record holds, a few levels deep and 25 per object at most: each plain value inside it, by its key. */
+function innerFields(spec: Json, s: Schema, prefix: string): [string, Schema][] {
+  const out: [string, Schema][] = [];
+  const walk = (cur: Schema | undefined, key: string, depth: number) => {
+    if (cur === undefined || out.length >= 25 || depth > 8) return;
+    const t = typesOf(cur);
+    if (t.includes('array')) {
+      const item = deref(spec, cur.items);
+      if (key.endsWith('[]')) return;
+      if (isScalar(item)) { out.push([`${key}[]`, item ?? {}]); return; }
+      walk(item, `${key}[]`, depth + 1);
+      return;
+    }
+    if (cur.properties === undefined) return;
+    for (const [n, raw] of Object.entries(cur.properties)) {
+      if (!PROP.test(n) || NEVER.test(snake(n))) continue;
+      const v = deref(spec, raw);
+      const k = `${key}.${n}`;
+      if (isScalar(v)) { if (out.length < 25) out.push([k, v ?? {}]); }
+      else walk(v, k, depth + 1);
+    }
+  };
+  walk(s, prefix, 1);
+  // A path through two lists is as deep as a field goes: `a[].b[].c` passes, a third list does not.
+  return out.filter(([k]) => (k.match(/\[\]/g) ?? []).length <= 2 && k.split('.').length <= 6);
+}
+
+function fieldFor(raw: string, s: Schema, shown?: string): { spec: Json; sensitive: 'mask' | 'hide' | undefined } {
   const name = snake(raw);
-  const spec: Json = { label: label(raw) };
+  const spec: Json = { label: shown ?? label(raw) };
   const t = typesOf(s);
   if ((t.includes('number') || t.includes('integer')) && MONEY.test(name)) spec.format = 'currency';
   else if (s.format === 'date' || s.format === 'date-time') spec.format = 'date';
@@ -265,7 +295,18 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
       const s = deref(spec, raw) ?? {};
       if (!PROP.test(name)) { review.push({ path: `${at}.fields`, message: `${name} can't be a field name; it stays inside Cordon until you map it` }); continue; }
       if (NEVER.test(snake(name))) { withheld.push(name); secrets.push(`${wid}.${name}`); continue; }
-      if (!isScalar(s)) { withheld.push(name); nested.push(`${wid}.${name}`); continue; }
+      if (!isScalar(s)) {
+        // What the record holds inside (an address, its shipping zones): each plain value inside becomes a field of
+        // its own, `address.city`, `zones[].name`, decided like any other. What can't be named stays inside Cordon.
+        const inner = innerFields(spec, s, name);
+        if (inner.length === 0) { withheld.push(name); nested.push(`${wid}.${name}`); continue; }
+        for (const [key, leaf] of inner) {
+          const f = fieldFor(key, leaf, labelOf(key));
+          fields[key] = f.spec;
+          if (f.sensitive !== undefined) sensitive.push(`${key} (${f.sensitive === 'mask' ? 'masked' : 'hidden'})`);
+        }
+        continue;
+      }
       const f = fieldFor(name, s);
       fields[name] = f.spec;
       if (f.sensitive !== undefined) sensitive.push(`${name} (${f.sensitive === 'mask' ? 'masked' : 'hidden'})`);

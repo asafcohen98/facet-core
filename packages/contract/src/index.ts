@@ -7,11 +7,13 @@ import { z } from 'zod';
 export const CONTRACT_VERSION = 1;
 export const MASK = '••••••';
 
-export const Value = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const Plain = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+/** A field's value: a plain value, or for a field inside a record's lists, one per item (at most a list of lists). */
+export const Value = z.union([Plain, z.array(z.union([Plain, z.array(Plain).max(200)])).max(200)]);
 export type Value = z.infer<typeof Value>;
 
 export const UiField = z.strictObject({
-  key: z.string().min(1).max(100),
+  key: z.string().min(1).max(300),
   label: z.string().min(1).max(120),
   treatment: z.enum(['clear', 'masked']),
   format: z.enum(['text', 'currency', 'date', 'status']).default('text'),

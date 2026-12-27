@@ -9,7 +9,7 @@
 // Any other call gets 404: there is no path from the agent to the API that the manifest does not name.
 import type { RestOp } from '@facet/adapters';
 import type { UiPayload, UiRow } from '@facet/contract';
-import type { Manifest, WidgetSpec } from '@facet/manifest';
+import { unflattenFields, type Manifest, type WidgetSpec } from '@facet/manifest';
 
 export const HTTP_TOOL = 'facet_http';
 
@@ -99,7 +99,8 @@ export function wrapAt(path: string | undefined, value: unknown): unknown {
 
 /** One row as the company's API shapes a record: its id under the manifest's id field, then the fields shown. */
 export function recordOf(w: WidgetSpec, row: UiRow): Record<string, unknown> {
-  return { [w.recordId]: row.id, ...row.values };
+  // Fields inside the record (`address.city`) go back where the API keeps them.
+  return { [w.recordId]: row.id, ...unflattenFields(row.values) };
 }
 
 /** The list answer in the API's own shape. */

@@ -208,8 +208,10 @@ connection's `edges` and `pageInfo`. Give Cordon's MCP server your schema in `CO
 (SDL, or the JSON an introspection query returns), and it reads each root field of each query:
 
 - **A widget's list field** goes through the Render Gate and comes back in the shape the query asks:
-  `edges { node }` or `nodes`, `pageInfo`, `totalCount`, `__typename` from the schema. A field the gate
-  withheld from this person, or one Cordon does not hold, is null.
+  `edges { node }` or `nodes`, `pageInfo`, `totalCount`, `__typename` from the schema, and the record's own
+  objects and lists (its address, its shipping zones) where the API keeps them. A field the gate withheld
+  from this person, or one Cordon does not hold, is null. An object the schema says is always there comes
+  back with its fields null, and a list as empty, so the app shows nothing there instead of failing.
 - **A widget's record field** (`warehouse(id:)`) answers a record from this person's render of the widget.
 - **An action's mutation** goes through the Action Gate with the capability minted for that record.
 - **A context entry's field** (below) comes back with only the fields the entry lists.
