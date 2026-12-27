@@ -18,6 +18,8 @@ FROM base AS proxy-build
 RUN pnpm install --frozen-lockfile --filter "@facet/proxy..."
 
 FROM node:22-bookworm-slim AS proxy
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production FACET_HOST=0.0.0.0 FACET_PORT=4000
 WORKDIR /app
 COPY --from=proxy-build --chown=root:root /app /app
@@ -32,6 +34,8 @@ FROM base AS mcp-build
 RUN pnpm install --frozen-lockfile --filter "@facet/mcp-apps..." && pnpm --filter @facet/mcp-apps build:app
 
 FROM node:22-bookworm-slim AS mcp
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production MCP_HOST=0.0.0.0 MCP_PORT=4100
 WORKDIR /app
 COPY --from=mcp-build --chown=root:root /app /app
@@ -45,6 +49,8 @@ FROM base AS broker-build
 RUN pnpm install --frozen-lockfile --filter "@facet/oauth-broker..."
 
 FROM node:22-bookworm-slim AS broker
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production CORDON_BROKER_HOST=0.0.0.0 CORDON_BROKER_PORT=4400
 WORKDIR /app
 COPY --from=broker-build --chown=root:root /app /app
@@ -58,6 +64,8 @@ FROM base AS billing-build
 RUN pnpm install --frozen-lockfile --filter "@facet-app/billing-api..."
 
 FROM node:22-bookworm-slim AS billing
+# The runtime needs node only: npm and corepack (and their dependencies' CVEs) are removed.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production BILLING_HOST=0.0.0.0 BILLING_PORT=4200
 WORKDIR /app
 COPY --from=billing-build --chown=root:root /app /app
