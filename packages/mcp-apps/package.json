@@ -38,7 +38,7 @@
     "@facet/engine": "workspace:*",
     "@facet/oauth-broker": "workspace:*",
     "@facet/proxy": "workspace:*",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
