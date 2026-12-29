@@ -1,9 +1,12 @@
 # Cordon: project context for Claude Code
 
 ## What we are building
-Cordon (repo and packages still named facet) is a **self-hosted, isolated GenUI mapping and enforcement proxy**. It sits between external AI
-agents (a customer's copilot, an MCP client, a partner agent) and a company's **existing** stack, and
-makes the company's own controls hold when an agent renders UI or takes an action.
+Cordon (repo and packages still named facet) is **self-hosted agent integration infrastructure for SaaS**:
+the layer a SaaS company runs next to its APIs to take its product into its customers' AI agents (a
+customer's copilot, an MCP client, a partner agent). It sits between those agents and the company's
+**existing** stack, and makes the company's own rules hold when an agent renders UI or takes an action.
+Position it as developer infrastructure, not a security product: roles, plans, approvals and activity
+history are platform features, and security is a quality of the product, not its category.
 
 Cordon does **not** rebuild auth, permissions, feature flags or business logic. Companies already have
 those. Cordon connects to them through thin adapters, and enforces a declarative manifest on every
