@@ -1,10 +1,17 @@
 # Cordon
 
-A self-hosted **GenUI mapping and enforcement proxy** between AI agents and a company's existing stack.
-It connects to the company's own auth, permissions, feature flags and backend APIs, and makes them hold
-when an agent renders UI or takes an action. See [CLAUDE.md](CLAUDE.md), [PLAN.md](PLAN.md) and
-[docs/architecture.md](docs/architecture.md). To put it in front of your own product, start with
-[docs/onboarding.md](docs/onboarding.md).
+Self-hosted **agent integration infrastructure for SaaS**. Cordon is the layer a SaaS company runs next
+to its own APIs to take its product into its customers' AI agents (Claude, ChatGPT, Copilot, or
+generative UI in its own app): its own UI components, actions and business rules, without rebuilding
+them for every agent.
+
+Cordon reuses what the company already runs: its sign-in, roles and policy, feature flags and plans, and
+backend APIs. Every screen and every action an agent gets follows the same rules as the company's own
+UI, actions that need approval wait inside the company's app, and each customer gets a history of what
+was shown and done.
+
+See [CLAUDE.md](CLAUDE.md), [PLAN.md](PLAN.md) and [docs/architecture.md](docs/architecture.md). To put
+it next to your own product, start with [docs/onboarding.md](docs/onboarding.md).
 
 ## Quick start
 
