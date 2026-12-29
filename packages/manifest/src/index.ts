@@ -132,6 +132,35 @@ export const ActionSpec = z.strictObject({
 });
 export type ActionSpec = z.infer<typeof ActionSpec>;
 
+/** Who a record belongs to, as the signed-in person's own identity says: their tenant, their user id, or one of their attributes. */
+const owner = z.union([z.literal('tenant'), z.literal('user'), z.string().regex(/^attributes\.[A-Za-z_][A-Za-z0-9_]{0,59}$/, { error: 'tenant, user, or attributes.<name>' })]);
+export type AccessOwner = z.infer<typeof owner>;
+
+/**
+ * Which records this person may reach, checked by Cordon on every read and again before every action, whatever
+ * the backend's own credential can reach. A backend Cordon calls with a service key or client credentials sees
+ * every customer's records; without `access`, the only check is the widget's `requires`, which says the person
+ * may use the widget, not that this record is theirs.
+ *   params:     a source parameter that must be the person's own (`teamId: tenant`). Cordon fills it in when the
+ *               caller leaves it out and refuses any other value, so nobody can ask for another team's list.
+ *   match:      a record field that must equal the person's own (`team_id` is `tenant`). Records that don't
+ *               match are dropped from a list and refused for an action. A missing field never matches.
+ *   permission: asked of the policy engine for each record, with the record as the resource
+ *               (`{ type: <widget>, id }`), on every render and live before every action.
+ *   enforcedBy: `backend` states that the backend itself checks the person on every call. Cordon accepts it
+ *               only where the backend is told who asks (a per-call Cordon token, or the identity headers).
+ */
+export const AccessSpec = z.strictObject({
+  params: z.record(prop, owner).optional(),
+  match: z.array(z.strictObject({ field: fieldKey, is: owner })).min(1).max(5).optional(),
+  permission: z.string().regex(PERMISSION).optional(),
+  enforcedBy: z.literal('backend').optional(),
+}).refine((a) => a.params !== undefined || a.match !== undefined || a.permission !== undefined || a.enforcedBy !== undefined, 'give at least one of params, match, permission or enforcedBy');
+export type AccessSpec = z.infer<typeof AccessSpec>;
+
+/** Does the manifest have Cordon check the records itself (not only rely on the backend)? */
+export const cordonScopesRecords = (a: AccessSpec | undefined): boolean => a !== undefined && (a.params !== undefined || a.match !== undefined || a.permission !== undefined);
+
 export const WidgetSpec = z.strictObject({
   title: text(120),
   kind: z.enum(['table', 'detail']),
@@ -144,6 +173,8 @@ export const WidgetSpec = z.strictObject({
   /** Backend fields deliberately kept inside the proxy (never sent). The contract check fails on any field the backend returns that is neither mapped nor withheld. */
   withheld: z.array(fieldKey).max(1000).default([]),
   requires: Requires.default({}),
+  /** Which records this person may reach (see AccessSpec). */
+  access: AccessSpec.optional(),
   fields: z.record(fieldKey, FieldSpec),
   actions: z.record(key, ActionSpec).default({}),
 });
@@ -164,6 +195,9 @@ export const ContextSpec = z.strictObject({
   /** The fields that pass, as dot paths from each record (from each item when the answer is a list). */
   fields: z.array(fieldPath).min(1).max(200),
   requires: Requires.default({}),
+  /** Which organisation's (or person's) settings this person may read: `params` and `enforcedBy`, as a widget's `access`. */
+  access: z.strictObject({ params: z.record(prop, owner).optional(), enforcedBy: z.literal('backend').optional() })
+    .refine((a) => a.params !== undefined || a.enforcedBy !== undefined, 'give params or enforcedBy').optional(),
   /** Only these widgets' pages may read it. Absent: any widget's page. */
   widgets: z.array(key).min(1).max(50).optional(),
 });
@@ -217,6 +251,9 @@ export function loadManifest(yamlText: string): Manifest {
   const doc = parsed.data;
   const problems: string[] = [];
   for (const [wid, w] of Object.entries(doc.widgets)) {
+    for (const p of Object.keys(w.access?.params ?? {})) {
+      if (!w.source.params.includes(p)) problems.push(`widgets.${wid}.access.params.${p}: not one of the source's params`);
+    }
     for (const [aid, a] of Object.entries(w.actions)) {
       const where = `widgets.${wid}.actions.${aid}`;
       if (w.lookup === undefined) problems.push(`${where}: the widget needs a lookup op so actions can re-read the record`);
@@ -238,6 +275,9 @@ export function loadManifest(yamlText: string): Manifest {
     }
   }
   for (const [cid, c] of Object.entries(doc.context)) {
+    for (const p of Object.keys(c.access?.params ?? {})) {
+      if (!c.source.params.includes(p)) problems.push(`context.${cid}.access.params.${p}: not one of the source's params`);
+    }
     for (const w of c.widgets ?? []) if (!Object.hasOwn(doc.widgets, w)) problems.push(`context.${cid}.widgets: ${w} is not a widget`);
     if (new Set(c.fields).size !== c.fields.length) problems.push(`context.${cid}.fields: a field is listed twice`);
   }

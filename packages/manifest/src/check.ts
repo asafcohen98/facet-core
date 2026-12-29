@@ -133,7 +133,10 @@ export function checkManifest(manifest: Manifest, openapi: unknown): Finding[] {
         for (const f of w.withheld) if (!holdsField(doc, props, f)) out.push({ level: 'warning', path: `${at}.withheld`, message: `${f} is withheld but ${w.source.op} no longer returns it` });
         if (!Object.hasOwn(props, w.recordId)) err(`${at}.recordId`, `${w.source.op} does not return ${w.recordId}`);
         // A field inside an object (`address.city`) decides that object: what it does not name is never sent.
-        const known = new Set([...Object.keys(w.fields), ...w.withheld, w.recordId].map(headOf));
+        // A field the access rules read (`team_id` is the tenant) is read inside Cordon and never sent.
+        const matched = (w.access?.match ?? []).map((m) => m.field);
+        for (const f of matched) if (!holdsField(doc, props, f)) err(`${at}.access.match`, `${w.source.op} does not return ${f}, so no record would match`);
+        const known = new Set([...Object.keys(w.fields), ...w.withheld, w.recordId, ...matched].map(headOf));
         for (const f of Object.keys(props)) {
           if (known.has(f)) continue;
           // A name no manifest can write is never sent either, so it is a note, not a failure.

@@ -18,6 +18,11 @@ widgets:
       op: getAlert
     requires:
       permission: alerts:read
+    # Watchpost's choice, not the generator's: a person sees their own team's alerts only. Cordon fills in
+    # the team from their sign-in and refuses any other, whatever Watchpost's API key could read.
+    access:
+      params:
+        teamId: tenant
     fields:
       title:
         label: Title

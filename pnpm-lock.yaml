@@ -609,6 +609,9 @@ importers:
 
   packages/oauth-broker:
     dependencies:
+      '@facet/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@fastify/formbody':
         specifier: 9.0.2
         version: 9.0.2

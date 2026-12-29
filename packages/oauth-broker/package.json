@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@facet/adapters": "workspace:*",
     "@fastify/formbody": "9.0.2",
     "fastify": "5.12.10",
     "jose": "6.3.1",

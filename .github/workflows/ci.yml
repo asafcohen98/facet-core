@@ -55,6 +55,9 @@ jobs:
       - run: pnpm lint
       - name: Manifest contract check (manifest vs the backend's OpenAPI)
         run: pnpm manifest:check
+      - name: This test run holds no production database or secret (the check every Cordon process makes at start-up)
+        env: { CORDON_ENVIRONMENT: test }
+        run: npx tsx scripts/check-isolation.ts
       - name: Unit, integration and bypass tests
         run: pnpm test
       - name: Build (front ends)
@@ -230,6 +233,28 @@ jobs:
       - name: Logs
         if: failure()
         run: docker compose logs --tail 80
+
+  # ---------- the hosted demo's previews hold no production database or secret ----------
+  # Every pushed branch (a dependency bump included) builds and runs as a Vercel preview, so no secret or database
+  # setting may apply to Production and Preview at once. Reads names and scopes only, with a token kept as the
+  # VERCEL_TOKEN secret (and the team in the VERCEL_TEAM_ID variable); only on main, so branch code never sees it.
+  hosted-isolation:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Hosted projects keep production's secrets and database to Production
+        env:
+          CORDON_ENVIRONMENT: test
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+        run: npx tsx scripts/check-isolation.ts
 
   semgrep:
     runs-on: ubuntu-latest

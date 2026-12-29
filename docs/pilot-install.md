@@ -69,6 +69,11 @@ docker compose up -d
    credentials, or a service key.
 5. **The manifest** says which screens exist, who sees which field, and what each action needs. Start
    from `config/manifest.billing.yaml`; the check tells you if it names anything your OpenAPI file lacks.
+   With client credentials or a service key, your API sees Cordon and not the person, so each screen
+   also says which records are the person's (`access`, see [record-access.md](record-access.md)).
+   Cordon does not start until every screen does.
+6. **A staging or test install** sets `CORDON_ENVIRONMENT`; it then refuses to start with a remote
+   database or production's secrets, unless they are its own (`CORDON_ENVIRONMENT_ISOLATED=1`).
 
 The check tests every setting and connection and prints a fix for each failure, for example:
 

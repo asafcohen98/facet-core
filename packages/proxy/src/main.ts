@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlagdProvider } from '@openfeature/flagd-provider';
-import { DEMO_FLAGS, createOidcAuth, createOpenFeatureFlags, createRestBackend, routeBackends, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
+import { DEMO_FLAGS, assertIsolated, createOidcAuth, createOpenFeatureFlags, createRestBackend, routeBackends, withPolicy, type AuthAdapter, type FlagsAdapter } from '@facet/adapters';
 import { createAdminReads, createEngine, createLatencyBook, createManifestGovernance, createMemoryStore, createWidgetChecks, loadSigningKeys, type WidgetCheckReport, type WidgetChecks, parseSnapshotKey, signingKeysFromFile, withEncryptedSnapshots } from '@facet/engine';
 import { checkManifest, loadApiDescription, loadManifest, manifestOps } from '@facet/manifest';
 import { parse as parseYaml } from 'yaml';
@@ -23,6 +23,7 @@ import { healthChecks } from './health';
 import { serveConsole } from './console-files';
 import { applyStackFile, describeStack, exportStack, parseStack, stackEnv } from './stack';
 import { resolveApiSources } from './api-sources';
+import { assertRecordAccess, apisFromEnv, recordAccessMode, recordAccessProblems } from './record-access';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 // CORDON_STACK: the vendor's whole setup in one file (see stack.ts). It fills in every setting below that the
@@ -45,6 +46,8 @@ const allowedOrigins = env('FACET_ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http:
 const authMode = env('FACET_AUTH', 'demo');
 if (authMode !== 'demo' && authMode !== 'oidc') throw new Error('FACET_AUTH must be demo or oidc');
 assertCompanyMode(process.env);
+// A demo, a preview or a test run never holds production's database or secrets: it refuses to start instead.
+assertIsolated(process.env, { demo: allDemo(providerKindsFromEnv(process.env)) && authMode !== 'oidc' });
 
 // CORDON_SIGNING_KEY: the pair this instance signs with; CORDON_SIGNING_ALSO_ACCEPT: public keys it also
 // accepts during a rotation (see docs/operations.md).
@@ -60,6 +63,9 @@ const signingKeys = process.env.CORDON_SIGNING_PRIVATE_KEY_PEM !== undefined && 
 const limits = limitsFromEnv(process.env);
 const tenantRules = tenantRulesFromEnv(process.env);
 const calledOps = manifestOps(loadManifest(manifestText));
+// A read through a service credential reaches every customer's records: the manifest must say which are this
+// person's (see record-access.ts), or Cordon does not start.
+assertRecordAccess(process.env, loadManifest(manifestText));
 // The main API, and the others the manifest calls as `name.operation` (a BFF, third-party services).
 const backend = routeBackends(
   createRestBackend(backendFromEnv(process.env, calledOps, undefined, signingKeys)),
@@ -145,7 +151,11 @@ async function build() {
     const tenants = (process.env.FACET_TENANTS ?? '').split(',').map((t) => t.trim()).filter(Boolean);
     const governance = createManifestGovernance({
       engine, auth, store, initialText: manifestText, tenants: () => tenants,
-      ...(spec === undefined ? {} : { check: (m) => checkManifest(m, spec).filter((f) => f.level === 'error').map((f) => `${f.path}: ${f.message}`) }),
+      // A change is refused when it leaves record access open (as at start-up), or breaks the backend's contract.
+      check: (m) => [
+        ...(recordAccessMode(process.env) === 'enforce' ? recordAccessProblems(m, apisFromEnv(process.env)) : []),
+        ...(spec === undefined ? [] : checkManifest(m, spec).filter((f) => f.level === 'error').map((f) => `${f.path}: ${f.message}`)),
+      ],
     });
     await governance.init();
     const hook = process.env.FACET_CHANGES_HOOK_SECRET;

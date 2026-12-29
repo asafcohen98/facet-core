@@ -10,11 +10,14 @@
 //   CORDON_BROKER_STORE           memory (one instance) or postgres (DATABASE_URL; any number of instances)
 //   CORDON_BROKER_HOST, CORDON_BROKER_PORT (default 127.0.0.1:4400)
 import pg from 'pg';
+import { assertIsolated } from '@facet/adapters';
 import { buildBroker } from './broker';
 import { brokerKeyFromFile, brokerKeyFromPem } from './keys';
 import { createPostgresBrokerStore } from './store-postgres';
 
 const env = process.env;
+// A preview, test or demo broker never runs with production's database or secrets (see @facet/adapters environment).
+assertIsolated(env, { service: 'The OAuth broker' });
 const need = (k: string): string => {
   const v = env[k]?.trim();
   if (v === undefined || v === '') throw new Error(`${k} is required`);

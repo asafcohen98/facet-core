@@ -5,9 +5,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { checkManifest, loadApiDescription, loadManifest, manifestOps, type Manifest } from '@facet/manifest';
 import { signingKeysFromFile } from '@facet/engine';
+import { deploymentEnvironment, isolationProblems } from '@facet/adapters';
 import { backendFromEnv, otherBackendsFromEnv, storeKindFromEnv } from './config';
 import { resolveApiSources } from './api-sources';
 import { probe } from './health';
+import { apisFromEnv, recordAccessMode, recordAccessProblems } from './record-access';
 import { allDemo, providerKindsFromEnv } from './providers';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -51,6 +53,18 @@ export async function preflight(envIn: Env, deps: PreflightDeps = {}): Promise<P
     }
   } catch (e) {
     add({ id: 'mode', name: 'Company mode', status: 'fail', detail: message(e), fix: 'Use one of the values the message lists.' });
+  }
+
+  // ---------- environment ----------
+  try {
+    const demo = kinds !== undefined && allDemo(kinds) && env.FACET_AUTH !== 'oidc';
+    const where = deploymentEnvironment(env, { demo });
+    const held = isolationProblems(env, { demo });
+    add(held.length === 0
+      ? { id: 'isolation', name: 'Kept apart from production', status: 'ok', detail: where === 'production' ? 'Runs as production.' : `Runs as ${where}, with no production database or secret.` }
+      : { id: 'isolation', name: 'Kept apart from production', status: 'fail', detail: `Runs as ${where} but holds ${held.map((p) => p.name).join(', ')}.`, fix: 'Remove production\'s database and secrets from this environment, or set CORDON_ENVIRONMENT_ISOLATED=1 here if they are its own.' });
+  } catch (e) {
+    add({ id: 'isolation', name: 'Kept apart from production', status: 'fail', detail: message(e) });
   }
 
   // ---------- manifest ----------
@@ -130,6 +144,15 @@ export async function preflight(envIn: Env, deps: PreflightDeps = {}): Promise<P
       add({ id: 'backend', name: 'Company backend', status: r.status === 'ok' ? 'ok' : 'fail', detail: `${String(Object.keys(b.ops).length)} operations mapped. ${r.detail}`, ...(r.status === 'ok' ? {} : { fix: 'Check CORDON_BACKEND_URL and that Cordon can reach it.' }) });
     } catch (e) {
       add({ id: 'backend', name: 'Company backend', status: 'fail', detail: message(e), fix: 'Set CORDON_BACKEND_URL and CORDON_BACKEND_OPENAPI (or CORDON_BACKEND_OPS) so every operation the manifest calls is mapped.' });
+    }
+    try {
+      const problems = recordAccessProblems(manifest, apisFromEnv(env));
+      const warnOnly = recordAccessMode(env) === 'warn';
+      add(problems.length === 0
+        ? { id: 'record-access', name: 'Whose records each person reaches', status: 'ok', detail: 'Every read through a service credential says which records are the person\'s, or the API checks the person itself.' }
+        : { id: 'record-access', name: 'Whose records each person reaches', status: warnOnly ? 'warn' : 'fail', detail: problems.slice(0, 3).join(' · '), fix: 'Add access to each widget the message names (see docs/record-access.md). Until then Cordon refuses to start, unless CORDON_RECORD_ACCESS=warn.' });
+    } catch (e) {
+      add({ id: 'record-access', name: 'Whose records each person reaches', status: 'fail', detail: message(e) });
     }
     const spec = env.FACET_OPENAPI ?? env.CORDON_BACKEND_OPENAPI;
     if (spec !== undefined && spec !== '') {

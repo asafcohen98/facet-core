@@ -17,6 +17,9 @@ widgets:
     # Returned by the backend, never sent: refunded is derivable from amount_paid and refundable.
     withheld: [refunded]
     requires: { permission: "invoices:read" }
+    # Whose records: the billing API keeps each organisation's books apart and reads the organisation from the
+    # token Cordon signs per call (or, with a service key, the tenant header), so it checks the person itself.
+    access: { enforcedBy: backend }
     fields:
       number:        { label: Invoice, toModel: true }
       customer:      { label: Customer, toModel: true }
@@ -64,6 +67,7 @@ widgets:
     lookup: { op: getCreditAccount }
     recordId: id
     requires: { permission: "credits:read", flag: credits_panel }
+    access: { enforcedBy: backend }
     fields:
       customer: { label: Customer, toModel: true }
       balance:  { label: Credit balance, format: currency, toModel: true }

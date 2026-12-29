@@ -34,6 +34,8 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const PROP = /^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,79}$/;
 const OP = /^[A-Za-z][A-Za-z0-9_./-]{0,119}$/;
 /** Query parameters that page or sort a list: Cordon shows the first page, so they are not filters. */
+/** A parameter that names the organisation a list belongs to (`teamId`, `org_id`): scoped to the person's own. */
+const TENANT_PARAM = /^(tenant|team|org|organization|organisation|workspace|company)(_?id)?$/i;
 const PAGING = /^(page|per_?page|page_?size|page_?token|page_?number|limit|offset|cursor|starting_?after|ending_?before|start_?at|max_?results|sort|sort_?by|order|order_?by|direction|fields|expand|include|count|start|size|after|before|first|last|next|prev)$/i;
 const WRAPPERS = ['data', 'items', 'results', 'records', 'entries', 'values', 'list', 'objects'];
 const obj = (v: unknown): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
@@ -231,6 +233,8 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
   const restricted: string[] = [];
   const approvedForAgents: string[] = [];
   const neverForAgents: string[] = [];
+  /** Widgets with nothing saying which records are the person's. */
+  const unscoped: string[] = [];
   const nested: string[] = [];
   const secrets: string[] = [];
   const used = new Set<string>();
@@ -314,6 +318,10 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
     restricted.push(...sensitive.map((f) => `${wid}.${f}`));
     if (Object.keys(fields).length === 0) { skipped.push({ path: source.id, message: 'returns no field the widgets can show' }); continue; }
 
+    // Whose records: a parameter that names the organisation is filled with the person's own (and any other refused).
+    const scopeParam = params.find((p) => TENANT_PARAM.test(p));
+    if (scopeParam === undefined) unscoped.push(wid);
+    else review.push({ path: `${at}.access`, message: `Cordon fills ${scopeParam} with the person's own organisation (their tenant) and refuses any other; check that your sign-in's tenant is the value your API takes as ${scopeParam}` });
     const widget: Json = {
       title: label(wid),
       kind: list === undefined ? 'detail' : 'table',
@@ -322,6 +330,7 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
       ...(recordId === 'id' ? {} : { recordId }),
       ...(withheld.length === 0 ? {} : { withheld }),
       requires: { permission: `${wid}:read` },
+      ...(scopeParam === undefined ? {} : { access: { params: { [scopeParam]: 'tenant' } } }),
       fields,
     };
     used.add(source.id);
@@ -421,6 +430,7 @@ export function generateManifest(openapi: unknown, opts: GenerateOptions = {}): 
   if (restricted.length > 0) summary.push({ path: 'fields.show', message: `Only the role "admin" sees ${String(restricted.length)} sensitive-looking fields (${some(restricted)}). Replace "admin" with your own role names, or loosen it` });
   if (approvedForAgents.length > 0) summary.push({ path: 'actions.agents', message: `Through an AI agent, ${String(approvedForAgents.length)} actions wait for an approval by "admin" (${some(approvedForAgents)}). Name your approver role, and loosen the ones you trust` });
   if (neverForAgents.length > 0) summary.push({ path: 'actions.agents', message: `${String(neverForAgents.length)} deletes are never offered to AI agents and need an approval (${some(neverForAgents)})` });
+  if (unscoped.length > 0) summary.push({ path: 'access', message: `Say which records each person may reach in ${String(unscoped.length)} widgets (${some(unscoped)}). Behind a service key or client credentials your API returns every customer's records, so Cordon refuses to start until each has access (params, match or permission), or access.enforcedBy: backend where your API checks the person itself` });
   if (secrets.length > 0) summary.push({ path: 'withheld', message: `${String(secrets.length)} fields look like secrets and are never sent (${some(secrets)})` });
   if (nested.length > 0) summary.push({ path: 'withheld', message: `${String(nested.length)} fields hold nested data the widgets don't show, so they stay inside Cordon (${some(nested)})` });
   review.unshift(...summary);

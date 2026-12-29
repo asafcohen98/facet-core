@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { opsFromOpenApi } from '@facet/adapters';
+import { assertIsolated, opsFromOpenApi } from '@facet/adapters';
 import { loadApiDescription, loadGraphqlSchema, loadManifest } from '@facet/manifest';
 import { companyAppHtml, companyAppParts, parseCompanyApps } from './company-apps';
 import { graphqlBridge } from './graphql-bridge';
@@ -10,6 +10,8 @@ import { PayloadCache, httpProxyClient } from './mcp';
 import { createMcpOAuth } from './oauth';
 import { buildServer } from './server';
 
+// A preview, test or demo MCP server never runs with production's secrets (see @facet/adapters environment).
+assertIsolated(process.env, { service: 'Cordon\'s MCP server' });
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = (k: string, d: string) => process.env[k] ?? d;
 const manifest = loadManifest(readFileSync(env('FACET_MANIFEST', join(root, 'config/manifest.billing.yaml')), 'utf8'));

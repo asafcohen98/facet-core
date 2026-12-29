@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { MASK, CONTRACT_VERSION, type ActionOutcome, type UiAction, type UiField, type UiInput, type UiPayload, type UiRow, type Value } from '@facet/contract';
 import { AuthError, BackendError, type AuthAdapter, type BackendAdapter, type FlagsAdapter, type Principal } from '@facet/adapters';
-import { allHold, diffManifests, loadManifest, isDelegate, pickFields, readField, readPath, usesInput, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
+import { allHold, diffManifests, loadManifest, isDelegate, pickFields, readField, readPath, usesInput, type AccessOwner, type ActionSpec, type Manifest, type ManifestChange, type Requires, type Rule, type Scope, type WidgetSpec } from '@facet/manifest';
 import { canDecide, requestHash, signApproval, verifyApproval, type Approval } from './approvals';
 import { sha256, verifyChain, type AuditEntry, type AuditEvent, type ChainVerdict } from './audit';
 import type { Json } from './canonical';
@@ -119,7 +119,7 @@ const isValue = (v: unknown): v is Value => isPlain(v) || (Array.isArray(v) && v
  * fetched unless a rule reads it. The gates still decide each field.
  */
 export function recordFields(w: WidgetSpec): string[] {
-  const out = new Set<string>([...Object.keys(w.fields), w.recordId]);
+  const out = new Set<string>([...Object.keys(w.fields), w.recordId, ...(w.access?.match ?? []).map((m) => m.field)]);
   const fromRecord = (p: string | undefined) => { if (p?.startsWith('record.') === true) out.add(p.slice(7)); };
   for (const a of Object.values(w.actions)) {
     for (const i of Object.values(a.input)) if (typeof i.max === 'object') fromRecord(i.max.from);
@@ -273,6 +273,49 @@ export function createEngine(d: EngineDeps): Engine {
     ...(input === undefined ? {} : { input }),
   });
 
+  // ---------------- Record access ----------------
+  // The backend may be called with a credential that reaches every customer's records (a service key, client
+  // credentials). `requires` says this person may use the widget; `access` says which records are theirs, and
+  // Cordon checks it itself on every read and again, live, before every action (see AccessSpec).
+
+  /** The person's own value an access rule compares with: their tenant, their user id, or an attribute. */
+  const ownValue = (p: Pick<Principal, 'tenantId' | 'userId' | 'attributes'>, is: AccessOwner): string | undefined => {
+    const v = is === 'tenant' ? p.tenantId : is === 'user' ? p.userId : p.attributes[is.slice('attributes.'.length)];
+    return typeof v === 'string' && v !== '' ? v : undefined;
+  };
+  const accessRef = (widget: string, what: string) => `manifest:${widget}#access.${what}`;
+
+  /** Can this person reach this record? A missing field, a missing value or a policy error never passes. */
+  const reaches = async (widget: string, w: WidgetSpec, p: Principal, rec: unknown, id: string, live: boolean): Promise<{ ok: true } | { ok: false; rule: string }> => {
+    const acc = w.access;
+    if (acc === undefined) return { ok: true };
+    for (const m of acc.match ?? []) {
+      const want = ownValue(p, m.is);
+      const got = readField(rec, m.field);
+      if (want === undefined || (typeof got !== 'string' && typeof got !== 'number') || String(got) !== want) return { ok: false, rule: accessRef(widget, `match.${m.field}`) };
+    }
+    if (acc.permission !== undefined) {
+      let r;
+      try {
+        r = await d.auth.check(p, acc.permission, { type: widget, id }, { bypassCache: live });
+      } catch {
+        return { ok: false, rule: accessRef(widget, 'permission:error') };
+      }
+      if (!r.allow) return { ok: false, rule: r.ruleCode === undefined ? `permission:${acc.permission}` : `policy:${r.ruleCode}` };
+    }
+    return { ok: true };
+  };
+
+  /** The widget's parameters this person may ask with: their own value filled in, any other refused. */
+  const scopedParams = (widget: string, w: WidgetSpec, p: Principal, params: Record<string, string>): { ok: true } | { ok: false; rule: string } => {
+    for (const [name, is] of Object.entries(w.access?.params ?? {})) {
+      const want = ownValue(p, is);
+      if (want === undefined || (params[name] !== undefined && params[name] !== want)) return { ok: false, rule: accessRef(widget, `params.${name}`) };
+      params[name] = want;
+    }
+    return { ok: true };
+  };
+
   const contextJson = (ctx: Ctx, extra: Record<string, Json> = {}): Record<string, Json> => ({
     roles: [...ctx.principal.roles],
     flags: { ...ctx.flags },
@@ -302,7 +345,12 @@ export function createEngine(d: EngineDeps): Engine {
     if (c.widgets !== undefined && (req.widget === undefined || !c.widgets.includes(req.widget))) return refuse(403, `manifest:context.${req.key}#widgets`, 'This page cannot read it.');
     const gate = await meets(c.requires, ctx);
     if (!gate.ok) return refuse(403, gate.rule, gate.reason);
-    const params = Object.fromEntries(c.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    const params: Record<string, string> = Object.fromEntries(c.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    for (const [name, is] of Object.entries(c.access?.params ?? {})) {
+      const want = ownValue(principal, is);
+      if (want === undefined || (params[name] !== undefined && params[name] !== want)) return refuse(403, `manifest:context.${req.key}#access.params.${name}`, 'This is not available to you.');
+      params[name] = want;
+    }
     let raw: unknown;
     try {
       raw = await d.backend.read(c.source.op, params, backendCtx(principal, requestId), { fields: c.fields });
@@ -350,7 +398,10 @@ export function createEngine(d: EngineDeps): Engine {
     const gate = await meets(w.requires, ctx);
     if (!gate.ok) return finish(unavailable(req.widget, w.title, renderId, gate.reason), 'unavailable', gate.rule, {}, gate.reason);
 
-    const params = Object.fromEntries(w.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    const params: Record<string, string> = Object.fromEntries(w.source.params.filter((p) => typeof req.params?.[p] === 'string').map((p) => [p, String(req.params?.[p]).slice(0, 200)]));
+    // Asking for another organisation's (or person's) list is refused before the backend is called.
+    const scoped = scopedParams(req.widget, w, principal, params);
+    if (!scoped.ok) return finish(unavailable(req.widget, w.title, renderId, 'This is not available to you.'), 'unavailable', scoped.rule, { params }, 'Asked for records outside this person\'s own.');
     let data: unknown;
     const tb = performance.now();
     try {
@@ -362,7 +413,18 @@ export function createEngine(d: EngineDeps): Engine {
       return finish(unavailable(req.widget, w.title, renderId, 'The service is unavailable right now.'), 'unavailable', 'backend:unavailable', {}, 'Backend error.');
     }
     backendMs += performance.now() - tb;
-    const records = (Array.isArray(data) ? data : [data]).filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null).slice(0, 200);
+    const fetched = (Array.isArray(data) ? data : [data]).filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null).slice(0, 200);
+    // Only the records this person may reach; the rest never leave the proxy and are counted in the log.
+    const verdicts = await Promise.all(fetched.map((rec) => {
+      const idv = readPath(rec, w.recordId);
+      return reaches(req.widget, w, principal, rec, typeof idv === 'string' || typeof idv === 'number' ? String(idv) : '', false);
+    }));
+    const records = fetched.filter((_r, i) => verdicts[i]?.ok === true);
+    const outOfReach = fetched.length - records.length;
+    const firstRefusal = verdicts.find((v): v is { ok: false; rule: string } => !v.ok);
+    if (w.kind === 'detail' && fetched.length > 0 && records.length === 0) {
+      return finish(unavailable(req.widget, w.title, renderId, 'Nothing found.'), 'unavailable', firstRefusal?.rule ?? accessRef(req.widget, 'record'), { recordsOutOfReach: outOfReach }, 'The record is not one this person may reach.');
+    }
 
     // Fields: clear, masked or hidden for this viewer. Anything the manifest does not list is dropped.
     const treatments: Record<string, 'clear' | 'masked' | 'hidden'> = {};
@@ -444,7 +506,7 @@ export function createEngine(d: EngineDeps): Engine {
     if (masked.length > 0) notices.unshift(`Masked for your role: ${masked.join(', ')}.`);
 
     const payload: UiPayload = { version: CONTRACT_VERSION, renderId, widget: req.widget, kind: w.kind, title: w.title, fields, rows, notices };
-    return finish(payload, 'rendered', ruleRef(req.widget, undefined, 'render'), { fields: { ...treatments }, actions: offered, rows: rows.length, params });
+    return finish(payload, 'rendered', ruleRef(req.widget, undefined, 'render'), { fields: { ...treatments }, actions: offered, rows: rows.length, params, ...(outOfReach === 0 ? {} : { recordsOutOfReach: outOfReach }) });
   }
 
   // ---------------- Action Gate ----------------
@@ -607,6 +669,12 @@ export function createEngine(d: EngineDeps): Engine {
     } finally {
       timing.backendMs += performance.now() - tb;
     }
+    // The record must still be this person's, asked live: the backend's credential would reach anyone's.
+    const scope0 = { ...(cap.scope ?? {}) };
+    const inScope = scopedParams(cap.widget, w, principal, scope0);
+    if (!inScope.ok || Object.keys(scope0).some((k) => scope0[k] !== cap.scope?.[k])) return deny(cap.widget, inScope.ok ? accessRef(cap.widget, 'params') : inScope.rule, 'That record is not one you can reach.', bound);
+    const reach = await reaches(cap.widget, w, principal, rec, cap.recordId, true);
+    if (!reach.ok) return deny(cap.widget, reach.rule, 'That record is not one you can reach.', bound);
     const ruled = await decideRules(cap.widget, cap.action, a, ctx, rec, v.input, timing, cap.scope);
     // An agent never gets more than its person: what the rules allow, agents: approval sends to a human.
     const verdict: Verdict = narrowed(cap.widget, cap.action, a, ruled, own, agents, principal, v.input, req.lifted === true);
@@ -686,6 +754,14 @@ export function createEngine(d: EngineDeps): Engine {
     } catch {
       return refuse('backend:record-not-found', 'That record no longer exists.', 404);
     }
+    // The record must still be the requester's to reach, asked live (their attributes are not kept with the
+    // request, so a rule on an attribute refuses here: the requester asks again).
+    const requester: Principal = { tenantId: a.tenantId, userId: a.requestedBy.userId, roles: [...a.requestedBy.roles], attributes: {}, ...(a.requestedBy.agent === undefined ? {} : { agent: a.requestedBy.agent }) };
+    const scope1 = { ...(a.scope ?? {}) };
+    const inScope = scopedParams(a.widget, w, requester, scope1);
+    if (!inScope.ok || Object.keys(scope1).some((k) => scope1[k] !== a.scope?.[k])) return refuse(inScope.ok ? accessRef(a.widget, 'params') : inScope.rule, 'That record is not one the requester can reach.');
+    const reach = await reaches(a.widget, w, requester, rec, a.recordId, true);
+    if (!reach.ok) return refuse(reach.rule, 'That record is not one the requester can reach.');
     const scope = scopeOf(ctx, rec, a.input);
     const stillBlocked = spec.rules.find((r) => !isDelegate(r) && r.decision === 'block' && allHold(r.when, scope));
     if (stillBlocked !== undefined && !isDelegate(stillBlocked)) return refuse(ruleRef(a.widget, a.action, stillBlocked.id), stillBlocked.reason);
