@@ -33,6 +33,17 @@ describe('connecting a widget from the API', () => {
     expect(Object.keys(loadManifest(twice.text).widgets)).toEqual([first.id, `${first.id}_2`]);
   });
 
+  it('keeps the whose-records rule of a widget already reading the same records, and asks for one otherwise', () => {
+    const credits = apiRecords(spec, rules).find((r) => r.reads === 'getCredits');
+    if (credits === undefined) throw new Error('no credits record');
+    const d = addDraftWidget(rules, spec, credits.id);
+    expect(loadManifest(d.text).widgets[d.widgetId]?.access).toEqual({ enforcedBy: 'backend' });
+    expect(d.review).toContainEqual({ path: `widgets.${d.widgetId}.access`, message: 'Whose records: the same rule as credits, which reads the same records' });
+    const fresh = addDraftWidget('version: 1\nwidgets: {}\n', spec, credits.id);
+    expect(loadManifest(fresh.text).widgets[fresh.widgetId]?.access).toBeUndefined();
+    expect(fresh.review.some((r) => r.path.endsWith('.access') && r.message.startsWith('Say which records'))).toBe(true);
+  });
+
   it('says so when the API has no such record', () => {
     expect(() => addDraftWidget(rules, spec, 'nope')).toThrow(/no record called nope/);
   });

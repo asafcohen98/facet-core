@@ -57,13 +57,21 @@ export function addDraftWidget(manifestText: string, spec: unknown, recordId: st
   const doc = parseDocument(manifestText);
   let id = recordId;
   for (let n = 2; doc.hasIn(['widgets', id]); n++) id = `${recordId}_${String(n)}`;
-  doc.setIn(['widgets', id], doc.createNode(widget));
+  // Whose records: a widget already reading the same records keeps the same rule; otherwise a person decides it.
+  const current = loadManifest(manifestText);
+  const source = (widget as { source?: { op?: string } }).source?.op;
+  const sibling = Object.entries(current.widgets).find(([, w]) => w.access !== undefined && (w.source.op === source || (w.lookup !== undefined && w.lookup.op === (widget as { lookup?: { op?: string } }).lookup?.op)));
+  const access = (widget as { access?: unknown }).access ?? (sibling === undefined ? undefined : JSON.parse(JSON.stringify(sibling[1].access)) as unknown);
+  doc.setIn(['widgets', id], doc.createNode(access === undefined ? widget : { ...widget, access }));
   const text = doc.toString();
   const manifest = loadManifest(text);
   const mine = (r: ReviewItem) => r.path.startsWith(`widgets.${recordId}`) || r.message.includes(`${recordId}:`) || r.message.includes(`${recordId}.`);
+  const whose: ReviewItem[] = (widget as { access?: unknown }).access !== undefined ? []
+    : sibling !== undefined ? [{ path: `widgets.${id}.access`, message: `Whose records: the same rule as ${sibling[0]}, which reads the same records` }]
+    : [{ path: `widgets.${id}.access`, message: 'Say which records each person may reach (access: params, match or permission, or enforcedBy: backend); behind a service key the change is refused until you do' }];
   return {
     text, widgetId: id,
-    review: d.review.filter(mine).map((r) => ({ path: r.path.replace(`widgets.${recordId}`, `widgets.${id}`), message: r.message })),
+    review: [...d.review.filter(mine).map((r) => ({ path: r.path.replace(`widgets.${recordId}`, `widgets.${id}`), message: r.message })), ...whose],
     check: checkManifest(manifest, spec).filter((f) => f.level === 'error'),
   };
 }
