@@ -141,6 +141,9 @@ test("the vendor's platform admin sees the whole setup, connects a widget from t
   await page.getByTestId('connect-pattern').fill('/teams/:teamId/alerts');
   await expect(page.getByTestId('connect-command')).toContainText('pnpm widget:extract --app apps/watchpost-angular --widget src/app/alerts-table.ts#AlertsTable');
   await expect(page.getByTestId('connect-command')).toContainText('--publish');
+  // The connect flow sits in a dialog; close it to go back to the console.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('connect-command')).toBeHidden();
 
   // Every customer's log: whether it verifies and how much it holds, counts only.
   await page.getByTestId('pov-nav-logs').click();
