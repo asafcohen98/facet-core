@@ -115,7 +115,7 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
         {COLUMNS.map((c) => {
           const items = r.findings.filter((f) => f.level === c.level);
           return (
-            <Card key={c.level} data-testid={`widgets-findings-${c.level}`}>
+            <Card key={c.level} className="min-w-0" data-testid={`widgets-findings-${c.level}`}>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-base"><c.icon className={cn('size-4', c.tone)} aria-hidden /> {c.title} <span className="text-muted-foreground font-normal tabular-nums">{items.length}</span></CardTitle>
               </CardHeader>
@@ -123,9 +123,9 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
                 {items.length === 0 ? <EmptyState>{c.empty}</EmptyState> : (
                   <ul className="grid gap-2 text-sm">
                     {items.map((f, i) => (
-                      <li key={i} className="grid gap-0.5">
+                      <li key={i} className="grid min-w-0 gap-0.5">
                         <span className="text-muted-foreground text-xs">{f.area}</span>
-                        <span className="break-words">{f.message}</span>
+                        <span className="wrap-anywhere">{f.message}</span>
                       </li>
                     ))}
                   </ul>
@@ -172,8 +172,8 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
                 return (
                   <li key={i} className="grid gap-1">
                     <span className="font-medium">{b.label}</span>
-                    <span className="text-muted-foreground">{b.calls.length === 0 ? 'Made no API call.' : b.calls.join(', ')}</span>
-                    {trouble.map((t, j) => <span key={j} className="text-deny break-words">{t}</span>)}
+                    <span className="text-muted-foreground wrap-anywhere">{b.calls.length === 0 ? 'Made no API call.' : b.calls.join(', ')}</span>
+                    {trouble.map((t, j) => <span key={j} className="text-deny wrap-anywhere">{t}</span>)}
                   </li>
                 );
               })}
