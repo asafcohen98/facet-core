@@ -3,14 +3,19 @@
 // integrations) that you move between freely. A guided demo can walk a newcomer through them in order.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, ArrowRight, Bot, Building2, Check, EyeOff, Eye, FileCog, Inbox, LayoutDashboard, LoaderCircle, Lock, Play, Plug, RefreshCw,
+  ArrowLeft, ArrowRight, Bot, Check, EyeOff, Eye, FileCog, Inbox, LayoutDashboard, Lock, Play, Plug, RefreshCw,
   RotateCcw, ScrollText, ShieldAlert, ShieldCheck, UserCog, X,
 } from 'lucide-react';
 import { modelView, type ActionOutcome, type UiPayload } from '@facet/contract';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, DialogContent, DialogHeader, DialogTitle,
-  CordonWordmark, Switch, Tabs, TabsList, TabsTrigger, WidgetView, cn,
+  CordonWordmark, Field, FieldLabel, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle, NativeSelect, Sidebar, SidebarContent,
+  SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, Spinner, Switch,
+  Tabs, TabsList, TabsTrigger, WidgetView, cn,
 } from '@facet/ui';
+import { CodeBlock, EmptyState } from './components/feedback';
+import { PageHeader } from './components/page-header';
+import { StatCard, StatGrid } from './components/stat-card';
 import { AdminConsole } from './AdminConsole';
 import { ChangeRequests } from './ChangeRequests';
 import { outcomeLabel, outcomeVariant } from './outcomes';
@@ -159,7 +164,7 @@ export function App() {
     void api.manifest().then(setManifest);
   });
 
-  if (state === undefined) return <p className="text-muted-foreground p-8">Connecting to the Cordon proxy…</p>;
+  if (state === undefined) return <EmptyState className="p-8 text-base">Connecting to the Cordon proxy…</EmptyState>;
   // The people who run Cordon (not a tenant's users): they propose and approve manifest changes.
   const operators = state.users.filter((u) => !state.tenants.some((t) => t.id === u.tenantId));
   const pending = approvals.filter((a) => a.status === 'pending').length;
@@ -185,41 +190,42 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[236px_minmax(0,1fr)]">
+    <SidebarProvider>
       {/* ---------- sidebar ---------- */}
-      <aside className="bg-card/40 flex flex-col gap-4 border-b p-3 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 md:p-4">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <CordonWordmark />
-        </div>
-        <label className="grid gap-1 px-1 text-xs">
-          <span className="text-muted-foreground">Company</span>
-          <span className="relative flex items-center">
-            <Building2 className="text-muted-foreground pointer-events-none absolute left-2 size-4" aria-hidden />
-            <select className="bg-background w-full rounded-md border py-1.5 pr-2 pl-8 text-sm" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="tenant">
+      <Sidebar>
+        <SidebarHeader>
+          <div className="px-1"><CordonWordmark /></div>
+          <Field className="gap-1 px-1">
+            <FieldLabel htmlFor="tenant" className="text-muted-foreground text-xs font-normal">Company</FieldLabel>
+            <NativeSelect id="tenant" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="tenant">
               {state.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </span>
-        </label>
-        <nav aria-label="Console" className="flex gap-1 overflow-x-auto md:grid md:overflow-visible" data-testid="nav">
-          {PAGES.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" onClick={() => go(id)} aria-current={id === page ? 'page' : undefined} data-testid={`nav-${id}`}
-              className={cn('flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
-                id === page ? 'bg-accent text-foreground font-medium' : 'text-muted-foreground hover:text-foreground hover:bg-accent/60')}>
-              <Icon className="size-4 shrink-0" />
-              <span className="whitespace-nowrap">{label}</span>
-              {id === 'approvals' && pending > 0 && <Badge variant="approval" className="ml-auto">{pending}</Badge>}
-              {id === 'activity' && audit?.verify.ok === false && <Badge variant="deny" className="ml-auto">broken</Badge>}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-auto hidden gap-1 border-t pt-3 md:grid">
+            </NativeSelect>
+          </Field>
+        </SidebarHeader>
+        <SidebarContent>
+          <nav aria-label="Console">
+            <SidebarMenu data-testid="nav">
+              {PAGES.map(({ id, label, icon: Icon }) => (
+                <SidebarMenuItem key={id}>
+                  <SidebarMenuButton isActive={id === page} onClick={() => go(id)} aria-current={id === page ? 'page' : undefined} data-testid={`nav-${id}`}>
+                    <Icon />
+                    <span>{label}</span>
+                    {id === 'approvals' && pending > 0 && <SidebarMenuBadge><Badge variant="approval">{pending}</Badge></SidebarMenuBadge>}
+                    {id === 'activity' && audit?.verify.ok === false && <SidebarMenuBadge><Badge variant="deny">broken</Badge></SidebarMenuBadge>}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </nav>
+        </SidebarContent>
+        <SidebarFooter className="hidden gap-1 md:grid">
           <Button variant="outline" size="sm" className="justify-start" onClick={() => showStep(0)} data-testid="demo-start"><Play /> Guided demo</Button>
           <Button variant="ghost" size="sm" className="text-muted-foreground justify-start" onClick={reset} data-testid="reset"><RotateCcw /> Reset demo data</Button>
-        </div>
-      </aside>
+        </SidebarFooter>
+      </Sidebar>
 
       {/* ---------- pages ---------- */}
-      <main className="mx-auto grid w-full max-w-[1280px] content-start gap-5 px-5 py-6 md:px-8">
+      <SidebarInset className="mx-auto grid max-w-[1280px] content-start gap-5 px-5 py-6 md:px-8">
         {page === 'overview' && (
           <Overview tenantName={tenantName} audit={audit} pending={pending} onGo={go} onDemo={() => showStep(0)} />
         )}
@@ -246,11 +252,11 @@ export function App() {
                 {surface === 'model' && (
                   <Card>
                     <CardHeader><CardTitle className="flex items-center gap-2"><Bot className="size-4" /> What the AI model receives</CardTitle><CardDescription>Only fields marked for the model. No contact details, no action tokens.</CardDescription></CardHeader>
-                    <CardContent><pre className="bg-muted max-h-[460px] overflow-auto rounded-md p-3 text-xs" data-testid="model-view">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</pre></CardContent>
+                    <CardContent><CodeBlock className="max-h-[460px]" data-testid="model-view">{payload === undefined ? '' : JSON.stringify(modelView(payload), null, 2)}</CodeBlock></CardContent>
                   </Card>
                 )}
                 {surface === 'mcp' && <iframe title="Reference MCP Apps host" key={`${userId}-${widget}`} src={`${MCP_HOST}/?as=${encodeURIComponent(userId)}&tool=${widget}`} className="h-[600px] w-full rounded-md border" />}
-                {surface === 'desk' && <iframe title="The company's own support desk" key={`desk-${userId}`} src={`${DESK}/?as=${encodeURIComponent(userId)}`} className="h-[600px] w-full rounded-md border bg-white" />}
+                {surface === 'desk' && <iframe title="The company's own support desk" key={`desk-${userId}`} src={`${DESK}/?as=${encodeURIComponent(userId)}`} className="bg-card h-[600px] w-full rounded-md border" />}
               </div>
               <aside className="grid min-w-0 content-start gap-4">
                 <WhyPanel payload={payload} personName={user?.name} timing={timing} />
@@ -318,7 +324,7 @@ export function App() {
           <Integrations state={state} tenantName={tenantName} users={users} flags={flags} pendingFlag={pendingFlag} onFlag={(k, v) => void toggleFlag(k, v)}
             onRole={(id, r) => void api.setRoles(id, [r]).then(setState)} live={live} onLive={setLive} timing={timing} onRender={() => void render()} />
         )}
-      </main>
+      </SidebarInset>
 
       {demoStep !== undefined && (
         <GuidedDemo step={demoStep} onStep={showStep} onExit={() => setDemoStep(undefined)} />
@@ -328,25 +334,16 @@ export function App() {
         <Dialog open onOpenChange={(o) => !o && setSnapshot(undefined)}>
           <DialogContent className="max-w-3xl">
             <DialogHeader><DialogTitle>Entry #{snapshot.entry.seq}: {snapshot.entry.kind === 'manifest.update' ? 'the rules that took effect' : 'the screen as they saw it'}</DialogTitle></DialogHeader>
-            {isManifestSnapshot(snapshot.body) ? <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs">{snapshot.body.manifest}</pre> : <Replay body={snapshot.body} testId="snapshot" />}
+            {isManifestSnapshot(snapshot.body) ? <CodeBlock className="max-h-[60vh]">{snapshot.body.manifest}</CodeBlock> : <Replay body={snapshot.body} testId="snapshot" />}
           </DialogContent>
         </Dialog>
       )}
-    </div>
-  );
-}
-
-function PageHeader({ title, description }: { title: string; description: string }) {
-  return (
-    <header className="grid gap-1" data-testid="page-header">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-      <p className="text-muted-foreground max-w-[80ch] text-sm">{description}</p>
-    </header>
+    </SidebarProvider>
   );
 }
 
 function Decision({ outcome, empty }: { outcome: ActionOutcome | undefined; empty: string }) {
-  if (outcome === undefined) return <p className="text-muted-foreground text-sm">{empty}</p>;
+  if (outcome === undefined) return <EmptyState>{empty}</EmptyState>;
   return (
     <div className="grid gap-1 text-sm">
       <Badge className="w-fit" variant={outcomeVariant(outcome.outcome)}>{outcomeLabel[outcome.outcome] ?? outcome.outcome}</Badge>
@@ -372,14 +369,9 @@ function Overview({ tenantName, audit, pending, onGo, onDemo }: {
   return (
     <div className="grid gap-6" data-testid="overview">
       <PageHeader title={`Overview of ${tenantName}`} description="Cordon sits between the company's AI agents and its systems. It decides what each person's screen shows and checks every click again on the server." />
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
-        {stats.map((s) => (
-          <div key={s.label} className="rounded-lg border p-4">
-            <div className="text-3xl font-semibold tabular-nums">{s.value}</div>
-            <div className="text-muted-foreground text-sm">{s.label}</div>
-          </div>
-        ))}
-      </section>
+      <StatGrid>
+        {stats.map((s) => <StatCard key={s.label} label={s.label} value={s.value} />)}
+      </StatGrid>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between gap-2">
@@ -390,7 +382,7 @@ function Overview({ tenantName, audit, pending, onGo, onDemo }: {
           </CardHeader>
           <CardContent>
             {recent.length === 0
-              ? <p className="text-muted-foreground text-sm">Nothing yet. Open Preview as a person to send the first request.</p>
+              ? <EmptyState>Nothing yet. Open Preview as a person to send the first request.</EmptyState>
               : (
                 <ul className="grid divide-y text-sm">
                   {recent.map((e) => (
@@ -447,20 +439,21 @@ function PersonaStrip({ users, userId, onUser, liveNote }: {
   users: DemoState['users']; userId: string; onUser: (u: string) => void; liveNote?: string | undefined;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border p-2" data-testid="persona-strip">
+    <Item variant="outline" size="xs" className="gap-3" data-testid="persona-strip">
       <span className="text-muted-foreground pl-1 text-sm">Acting as</span>
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Person">
-        {users.map((u) => (
-          <button key={u.id} type="button" role="radio" aria-checked={u.id === userId} onClick={() => onUser(u.id)} data-testid={`user-${u.id}`}
-            className={cn('flex items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
-              u.id === userId ? 'border-foreground bg-foreground text-background' : 'hover:bg-accent border-transparent')}>
-            <span className="font-medium">{firstName(u.name)}</span>
-            <span className={cn('text-xs', u.id === userId ? 'text-background/70' : 'text-muted-foreground')}>{u.roles.map((r) => roleLabel[r] ?? r).join(', ')}</span>
-          </button>
-        ))}
+        {users.map((u) => {
+          const on = u.id === userId;
+          return (
+            <Button key={u.id} role="radio" aria-checked={on} variant={on ? 'default' : 'ghost'} size="sm" onClick={() => onUser(u.id)} data-testid={`user-${u.id}`}>
+              <span className="font-medium">{firstName(u.name)}</span>
+              <span className={cn('text-xs font-normal', on ? 'text-primary-foreground/70' : 'text-muted-foreground')}>{u.roles.map((r) => roleLabel[r] ?? r).join(', ')}</span>
+            </Button>
+          );
+        })}
       </div>
       {liveNote !== undefined && <Badge variant="approval" className="ml-auto" data-testid="live-note">{liveNote}</Badge>}
-    </div>
+    </Item>
   );
 }
 
@@ -528,19 +521,21 @@ function ApprovalsCard({ approvals, onApprove }: { approvals: Approval[]; onAppr
     <Card>
       <CardHeader><CardTitle>Waiting for a finance manager</CardTitle><CardDescription>Only a finance manager can approve, and never their own request.</CardDescription></CardHeader>
       <CardContent className="grid gap-2">
-        {approvals.length === 0 && <p className="text-muted-foreground text-sm">Nothing waiting.</p>}
+        {approvals.length === 0 && <EmptyState>Nothing waiting.</EmptyState>}
         {approvals.map((a) => (
-          <div key={a.id} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm">
-            <div className="min-w-0">
-              <div className="font-medium">{a.label} ${String(a.input.amount)} on {a.recordId}</div>
-              <div className="text-muted-foreground text-xs">Asked by {a.requestedBy.userId}. {a.reason}</div>
-            </div>
-            {a.status === 'pending'
-              ? a.canDecide
-                ? <Button size="sm" className="shrink-0" onClick={() => onApprove(a.id)} data-testid="approve">Approve</Button>
-                : <Badge variant="approval">waiting</Badge>
-              : <Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge>}
-          </div>
+          <Item key={a.id} variant="outline" size="xs" className="flex-nowrap justify-between">
+            <ItemContent className="gap-0">
+              <ItemTitle>{a.label} ${String(a.input.amount)} on {a.recordId}</ItemTitle>
+              <ItemDescription className="text-xs">Asked by {a.requestedBy.userId}. {a.reason}</ItemDescription>
+            </ItemContent>
+            <ItemActions className="shrink-0">
+              {a.status === 'pending'
+                ? a.canDecide
+                  ? <Button size="sm" onClick={() => onApprove(a.id)} data-testid="approve">Approve</Button>
+                  : <Badge variant="approval">waiting</Badge>
+                : <Badge variant={a.status === 'executed' ? 'allow' : a.status === 'rejected' ? 'deny' : 'mono'}>{a.status}</Badge>}
+            </ItemActions>
+          </Item>
         ))}
       </CardContent>
     </Card>
@@ -550,13 +545,15 @@ function ApprovalsCard({ approvals, onApprove }: { approvals: Approval[]; onAppr
 function RoleChange({ user, roles, onRole }: { user: DemoState['users'][number] | undefined; roles: string[]; onRole: (r: string) => void }) {
   if (user === undefined) return null;
   return (
-    <div className="grid gap-2 rounded-lg border border-dashed p-4">
-      <div className="flex items-center gap-2 text-sm font-medium"><ShieldAlert className="size-4" /> Revoke access mid-session</div>
-      <p className="text-muted-foreground text-xs">Change {firstName(user.name)}'s role in the company's policy engine, then press a Refund button that is still on screen. Cordon refuses the click.</p>
-      <div className="flex flex-wrap gap-1">
-        {roles.map((r) => <Button key={r} size="sm" variant={user.roles.includes(r) ? 'secondary' : 'ghost'} onClick={() => onRole(r)} data-testid={`role-${r}`}>{roleLabel[r] ?? r}</Button>)}
-      </div>
-    </div>
+    <Item variant="outline" className="border-dashed">
+      <ItemContent>
+        <ItemTitle><ShieldAlert className="size-4" /> Revoke access mid-session</ItemTitle>
+        <ItemDescription className="text-xs">Change {firstName(user.name)}'s role in the company's policy engine, then press a Refund button that is still on screen. Cordon refuses the click.</ItemDescription>
+        <div className="flex flex-wrap gap-1 pt-1">
+          {roles.map((r) => <Button key={r} size="sm" variant={user.roles.includes(r) ? 'secondary' : 'ghost'} onClick={() => onRole(r)} data-testid={`role-${r}`}>{roleLabel[r] ?? r}</Button>)}
+        </div>
+      </ItemContent>
+    </Item>
   );
 }
 
@@ -576,9 +573,9 @@ function Integrations({ state, tenantName, users, flags, pendingFlag, onFlag, on
             {users.map((u) => (
               <div key={u.id} className="flex items-center justify-between gap-2">
                 <span>{u.name} <span className="text-muted-foreground">{u.id}</span></span>
-                <select className="bg-background rounded-md border px-2 py-1" value={u.roles[0] ?? ''} onChange={(e) => onRole(u.id, e.target.value)} aria-label={`${u.name}'s role`} data-testid={`setup-role-${u.id}`}>
+                <NativeSelect size="sm" width="fit" value={u.roles[0] ?? ''} onChange={(e) => onRole(u.id, e.target.value)} aria-label={`${u.name}'s role`} data-testid={`setup-role-${u.id}`}>
                   {state.roles.map((r) => <option key={r} value={r}>{roleLabel[r] ?? r}</option>)}
-                </select>
+                </NativeSelect>
               </div>
             ))}
           </CardContent>
@@ -587,23 +584,23 @@ function Integrations({ state, tenantName, users, flags, pendingFlag, onFlag, on
           <CardHeader><CardTitle>Feature flags</CardTitle><CardDescription>From the company's flag service. Turning one off removes the matching action from every screen.</CardDescription></CardHeader>
           <CardContent className="grid gap-2 text-sm">
             {Object.entries(flags).map(([k, v]) => (
-              <label key={k} className="flex items-center justify-between gap-2">
-                <code>{k}</code>
+              <Field key={k} orientation="horizontal">
+                <FieldLabel htmlFor={`flag-${k}`} className="font-normal"><code>{k}</code></FieldLabel>
                 <span className="flex items-center gap-2">
-                  {pendingFlag === k && <Badge variant="mono" data-testid={`flag-pending-${k}`}><LoaderCircle className="animate-spin" /> reaching the flag service</Badge>}
-                  <Switch checked={v} disabled={pendingFlag !== undefined} onCheckedChange={(on) => onFlag(k, on)} data-testid={`flag-${k}`} />
+                  {pendingFlag === k && <Badge variant="mono" data-testid={`flag-pending-${k}`}><Spinner aria-hidden /> reaching the flag service</Badge>}
+                  <Switch id={`flag-${k}`} checked={v} disabled={pendingFlag !== undefined} onCheckedChange={(on) => onFlag(k, on)} data-testid={`flag-${k}`} />
                 </span>
-              </label>
+              </Field>
             ))}
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle>Live updates</CardTitle><CardDescription>When on, Cordon pushes a change in roles, flags or rules to screens that are already open, so a button that is no longer allowed disappears by itself.</CardDescription></CardHeader>
           <CardContent>
-            <label className="flex items-center justify-between gap-2 text-sm">
-              <span>Update open screens when something changes</span>
-              <Switch checked={live} onCheckedChange={onLive} data-testid="live-switch" />
-            </label>
+            <Field orientation="horizontal">
+              <FieldLabel htmlFor="live-switch" className="font-normal">Update open screens when something changes</FieldLabel>
+              <Switch id="live-switch" checked={live} onCheckedChange={onLive} data-testid="live-switch" />
+            </Field>
           </CardContent>
         </Card>
         <Card>
@@ -637,9 +634,9 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
             : <Badge variant="deny" data-testid="chain-status"><ShieldAlert /> tampered · #{v.brokenAt}</Badge>)}
         </div>
         <p className="text-muted-foreground text-xs">Simulate tampering edits one stored entry in place, the way someone with database access could. Nothing is deleted; Verify chain shows where the chain no longer matches.</p>
-        <ol className="grid max-h-[560px] gap-1.5 overflow-auto" data-testid="audit">
+        <ItemGroup role="list" className="max-h-[560px] gap-1.5 overflow-auto" data-testid="audit">
           {[...entries].reverse().map((e) => (
-            <li key={e.seq} className="rounded-md border p-2 text-xs">
+            <Item key={e.seq} role="listitem" variant="outline" size="xs" className="block text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">#{e.seq} {e.kind}{e.action === undefined ? '' : ` · ${e.action}`}</span>
                 {v !== undefined && !v.ok && e.seq === v.brokenAt
@@ -655,9 +652,9 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
                 ? <ManifestChanges changes={e.context.changes} />
                 : e.context.flags !== undefined && <div className="text-muted-foreground">flags {JSON.stringify(e.context.flags)}</div>}
               {e.snapshot !== undefined && <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen(e)}>{e.kind === 'manifest.update' ? 'View this manifest version' : 'What they saw'}</Button>}
-            </li>
+            </Item>
           ))}
-        </ol>
+        </ItemGroup>
       </CardContent>
     </Card>
   );
@@ -691,12 +688,12 @@ function DemoAdmin() {
   const token = useCallback(() => api.token(who), [who]);
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted-foreground">Signed in through the company's IdP as</span>
-        <select className="bg-background rounded-md border px-2 py-1 text-sm" aria-label="Admin" value={who} onChange={(e) => setWho(e.target.value)} data-testid="demo-admin">
+      <Field orientation="horizontal" className="w-fit flex-wrap justify-start text-sm">
+        <FieldLabel htmlFor="demo-admin" className="text-muted-foreground flex-none font-normal">Signed in through the company's IdP as</FieldLabel>
+        <NativeSelect id="demo-admin" size="sm" width="fit" value={who} onChange={(e) => setWho(e.target.value)} data-testid="demo-admin">
           {DEMO_ADMINS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-        </select>
-      </div>
+        </NativeSelect>
+      </Field>
       <AdminConsole key={who} token={token} embedded />
     </div>
   );

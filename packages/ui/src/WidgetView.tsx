@@ -8,8 +8,10 @@ import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
-import { Input, NativeSelect } from './components/ui/input';
-import { Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/misc';
+import { Input } from './components/ui/input';
+import { NativeSelect } from './components/ui/native-select';
+import { Switch } from './components/ui/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 

@@ -1,2 +1,6 @@
+/* The console's own fonts: the brand's Geist, bundled with the app (no font service is called). They
+   are loaded here and not in @facet/ui, so the single-file MCP app does not inline them. */
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 @import "@facet/ui/styles.css";
 @source "./";

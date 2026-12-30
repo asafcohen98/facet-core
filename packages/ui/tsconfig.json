@@ -1,5 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM", "DOM.Iterable"] },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // For the shadcn CLI only (components.json aliases). Source files import relatively, because
+    // packages export TS source and consumers do not resolve "@/".
+    "paths": { "@/*": ["./src/*"] }
+  },
   "include": ["src", "*.ts"]
 }

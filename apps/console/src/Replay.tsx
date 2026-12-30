@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { UiPayload } from '@facet/contract';
 import { Button, WidgetView } from '@facet/ui';
+import { CodeBlock } from './components/feedback';
 
 const inert = async () => ({ outcome: 'blocked' as const, reason: 'This is a saved screen.', rule: 'replay' });
 
@@ -13,7 +14,7 @@ export function Replay({ body, testId }: { body: unknown; testId?: string }) {
     return (
       <div className="grid gap-2">
         {parsed.success && <Button size="sm" variant="outline" className="justify-self-start" onClick={() => setRaw(false)}>Show the screen</Button>}
-        <pre className="bg-muted max-h-[60vh] overflow-auto rounded-md p-3 text-xs" data-testid={testId}>{JSON.stringify(body, null, 2)}</pre>
+        <CodeBlock className="max-h-[60vh]" data-testid={testId}>{JSON.stringify(body, null, 2)}</CodeBlock>
       </div>
     );
   }

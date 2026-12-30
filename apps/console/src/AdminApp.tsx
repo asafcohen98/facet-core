@@ -4,6 +4,7 @@ import { LogIn } from 'lucide-react';
 import type { User } from 'oidc-client-ts';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark } from '@facet/ui';
 import { AdminConsole } from './AdminConsole';
+import { EmptyState, ErrorAlert } from './components/feedback';
 import { createSso, type SsoConfig } from './sso';
 
 export function AdminApp({ config }: { config: SsoConfig }) {
@@ -23,7 +24,7 @@ export function AdminApp({ config }: { config: SsoConfig }) {
     <div className="grid min-h-screen place-items-center p-4">
       <div className="grid w-full max-w-md gap-6">
         <CordonWordmark />
-        {user === undefined && <p className="text-muted-foreground text-sm">Loading…</p>}
+        {user === undefined && <EmptyState>Loading…</EmptyState>}
         {user === null && (
           <Card>
             <CardHeader>
@@ -32,7 +33,7 @@ export function AdminApp({ config }: { config: SsoConfig }) {
             </CardHeader>
             <CardContent className="grid gap-2">
               <Button onClick={() => void sso.signIn()} data-testid="sso-sign-in"><LogIn /> Sign in with your company account</Button>
-              {error !== undefined && <p className="text-deny text-sm">The sign-in did not finish: {error}</p>}
+              {error !== undefined && <ErrorAlert>The sign-in did not finish: {error}</ErrorAlert>}
             </CardContent>
           </Card>
         )}

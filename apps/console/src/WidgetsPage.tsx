@@ -4,7 +4,9 @@
 // and the earlier checks. Checks arrive from `widget:extract --check --publish`, run by a person or CI.
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, RefreshCw, XCircle } from 'lucide-react';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, cn } from '@facet/ui';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, ItemGroup, ItemSeparator, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from '@facet/ui';
+import { CodeBlock, EmptyState, ErrorAlert } from './components/feedback';
+import { PageHeader, SectionHeader } from './components/page-header';
 import { adminApi, type WidgetCheckReport, type WidgetCheckSummary } from './api';
 
 type Level = WidgetCheckReport['findings'][number]['level'];
@@ -48,17 +50,13 @@ export function WidgetsPage({ token, connect }: { token: () => Promise<string>; 
 
   return (
     <>
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Widgets</h1>
-          <p className="text-muted-foreground max-w-[80ch] text-sm">
-            Each widget lifted from your app, opened the way an agent opens it. The check lists what will not work there, what needs a look and what works.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load()} data-testid="widgets-refresh"><RefreshCw /> Check for new results</Button>
-      </header>
+      <PageHeader
+        title="Widgets"
+        description="Each widget lifted from your app, opened the way an agent opens it. The check lists what will not work there, what needs a look and what works."
+        actions={<Button variant="outline" size="sm" onClick={() => void load()} data-testid="widgets-refresh"><RefreshCw /> Check for new results</Button>}
+      />
       {connect}
-      {error !== undefined && <p className="text-deny text-sm">{error}</p>}
+      {error !== undefined && <ErrorAlert>{error}</ErrorAlert>}
       {widgets?.length === 0 && <NoChecks />}
       {widgets !== undefined && widgets.length > 0 && (
         <div className="grid min-w-0 gap-5 lg:grid-cols-[16rem_minmax(0,1fr)]">
@@ -66,15 +64,15 @@ export function WidgetsPage({ token, connect }: { token: () => Promise<string>; 
             {widgets.map((w) => {
               const v = verdict(w.latest.report);
               return (
-                <button key={w.widget} type="button" onClick={() => setOpen(w.widget)} aria-current={w.widget === open ? 'true' : undefined}
+                <Button key={w.widget} variant="ghost" onClick={() => setOpen(w.widget)} aria-current={w.widget === open ? 'true' : undefined}
                   data-testid={`widgets-item-${w.widget}`}
-                  className={cn('grid gap-1 rounded-md border px-3 py-2 text-left text-sm transition-colors', w.widget === open ? 'bg-muted border-foreground/20' : 'hover:bg-muted/60 border-transparent')}>
+                  className={cn('h-auto flex-col items-start gap-1 border px-3 py-2 text-left font-normal whitespace-normal', w.widget === open ? 'bg-muted border-foreground/20' : 'hover:bg-muted/60 border-transparent')}>
                   <span className="font-medium">{w.widget}</span>
                   <span className="flex flex-wrap items-center gap-2">
                     <Badge variant={v.variant}>{v.text}</Badge>
                     <span className="text-muted-foreground text-xs">{when(w.latest.at)}</span>
                   </span>
-                </button>
+                </Button>
               );
             })}
           </nav>
@@ -93,11 +91,11 @@ function NoChecks() {
         <CardDescription>Run the extract command with a check, and send the result here with a token for someone who may change the rules.</CardDescription>
       </CardHeader>
       <CardContent>
-        <pre className="bg-muted overflow-x-auto rounded-md p-3 text-xs leading-relaxed">{`CORDON_ADMIN_TOKEN=… pnpm widget:extract --app <your app> \\
+        <CodeBlock>{`CORDON_ADMIN_TOKEN=… pnpm widget:extract --app <your app> \\
   --widget src/Table.tsx#Table --route /teams/1/table --api https://api.example.com \\
   --out dist/cordon/table.html \\
   --check --openapi openapi.yaml --manifest cordon/manifest.yaml \\
-  --publish ${location.origin} --source "CI main"`}</pre>
+  --publish ${location.origin} --source "CI main"`}</CodeBlock>
       </CardContent>
     </Card>
   );
@@ -108,15 +106,11 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
   const v = verdict(r);
   return (
     <section className="grid min-w-0 content-start gap-5" aria-label={w.widget} data-testid="widgets-detail">
-      <div className="grid gap-1">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-xl font-semibold">{w.widget}</h2>
-          <Badge variant={v.variant} data-testid="widgets-verdict">{v.text}</Badge>
-        </div>
-        <p className="text-muted-foreground text-sm">
-          Checked {when(w.latest.at)} by {w.latest.by}{w.latest.source === '' ? '' : `, from ${w.latest.source}`}. {kib(r.bytes)}, router: {r.router}.
-        </p>
-      </div>
+      <SectionHeader
+        title={w.widget}
+        actions={<Badge variant={v.variant} data-testid="widgets-verdict">{v.text}</Badge>}
+        description={<>Checked {when(w.latest.at)} by {w.latest.by}{w.latest.source === '' ? '' : `, from ${w.latest.source}`}. {kib(r.bytes)}, router: {r.router}.</>}
+      />
 
       <div className="grid gap-3 xl:grid-cols-3" data-testid="widgets-findings">
         {COLUMNS.map((c) => {
@@ -127,7 +121,7 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
                 <CardTitle className="flex items-center gap-2 text-base"><c.icon className={cn('size-4', c.tone)} aria-hidden /> {c.title} <span className="text-muted-foreground font-normal tabular-nums">{items.length}</span></CardTitle>
               </CardHeader>
               <CardContent>
-                {items.length === 0 ? <p className="text-muted-foreground text-sm">{c.empty}</p> : (
+                {items.length === 0 ? <EmptyState>{c.empty}</EmptyState> : (
                   <ul className="grid gap-2 text-sm">
                     {items.map((f, i) => (
                       <li key={i} className="grid gap-0.5">
@@ -148,20 +142,20 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
           <CardTitle className="text-base">API calls</CardTitle>
           <CardDescription>Every call the widget made, and whether Cordon can answer it under your rules.</CardDescription>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
-          {r.calls.length === 0 ? <p className="text-muted-foreground text-sm">The widget made no API calls.</p> : (
-            <table className="w-full text-sm" data-testid="widgets-calls">
-              <thead className="text-muted-foreground text-left text-xs"><tr><th className="py-1 pr-3 font-normal">Call</th><th className="py-1 pr-3 font-normal">Used by</th><th className="py-1 font-normal">Cordon</th></tr></thead>
-              <tbody className="divide-y">
+        <CardContent>
+          {r.calls.length === 0 ? <EmptyState>The widget made no API calls.</EmptyState> : (
+            <Table data-testid="widgets-calls">
+              <TableHeader><TableRow><TableHead>Call</TableHead><TableHead>Used by</TableHead><TableHead>Cordon</TableHead></TableRow></TableHeader>
+              <TableBody>
                 {r.calls.map((c, i) => (
-                  <tr key={i}>
-                    <td className="py-2 pr-3"><code className="text-xs break-all">{c.call}</code></td>
-                    <td className="text-muted-foreground py-2 pr-3">{c.usedBy.length === 0 ? 'nothing in your rules' : c.usedBy.join(', ')}</td>
-                    <td className="py-2"><Badge variant={ANSWER[c.answer].variant}>{ANSWER[c.answer].label}</Badge></td>
-                  </tr>
+                  <TableRow key={i}>
+                    <TableCell className="whitespace-normal"><code className="text-xs break-all">{c.call}</code></TableCell>
+                    <TableCell className="text-muted-foreground">{c.usedBy.length === 0 ? 'nothing in your rules' : c.usedBy.join(', ')}</TableCell>
+                    <TableCell><Badge variant={ANSWER[c.answer].variant}>{ANSWER[c.answer].label}</Badge></TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
         </CardContent>
       </Card>
@@ -172,7 +166,7 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
           <CardDescription>What pressing each one did inside the agent's frame.</CardDescription>
         </CardHeader>
         <CardContent>
-          {r.buttons.length === 0 ? <p className="text-muted-foreground text-sm">The widget showed no buttons.</p> : (
+          {r.buttons.length === 0 ? <EmptyState>The widget showed no buttons.</EmptyState> : (
             <ul className="grid gap-3 text-sm" data-testid="widgets-buttons">
               {r.buttons.map((b, i) => {
                 const trouble = [...b.errors, ...b.blocked.map((x) => `Blocked: ${x}`)];
@@ -193,14 +187,17 @@ function WidgetDetail({ w }: { w: WidgetCheckSummary }) {
         <Card>
           <CardHeader><CardTitle className="text-base">Earlier checks</CardTitle></CardHeader>
           <CardContent>
-            <ul className="divide-y text-sm" data-testid="widgets-history">
-              {w.history.map((h) => (
-                <li key={h.hash} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <span>{when(h.at)} <span className="text-muted-foreground">by {h.by}{h.source === '' ? '' : `, ${h.source}`}</span></span>
-                  <Badge variant={h.passed ? 'allow' : 'deny'}>{h.passed ? 'works in an agent' : plural(h.counts.fail, 'problem')}</Badge>
-                </li>
+            <ItemGroup className="text-sm" data-testid="widgets-history">
+              {w.history.map((h, i) => (
+                <div key={h.hash} role="listitem">
+                  {i > 0 && <ItemSeparator />}
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <span>{when(h.at)} <span className="text-muted-foreground">by {h.by}{h.source === '' ? '' : `, ${h.source}`}</span></span>
+                    <Badge variant={h.passed ? 'allow' : 'deny'}>{h.passed ? 'works in an agent' : plural(h.counts.fail, 'problem')}</Badge>
+                  </div>
+                </div>
               ))}
-            </ul>
+            </ItemGroup>
           </CardContent>
         </Card>
       )}

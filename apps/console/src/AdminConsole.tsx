@@ -10,9 +10,15 @@ import {
   RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle, AppWindow, Layers, Activity,
 } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark,
-  Tabs, TabsList, TabsTrigger, cn,
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark, Field, FieldLabel, Item, ItemActions, ItemContent,
+  ItemDescription, ItemGroup, ItemMedia, ItemTitle, NativeSelect, Progress, Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu,
+  SidebarMenuButton, SidebarMenuItem, SidebarProvider, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsTrigger, Textarea,
+  Input, cn,
 } from '@facet/ui';
+import { CodeBlock, EmptyState, ErrorAlert, ResultMessage } from './components/feedback';
+import { PageHeader } from './components/page-header';
+import { StatCard, StatGrid } from './components/stat-card';
+import { HealthBadge } from './components/status';
 import { ActivityPage } from './ActivityPage';
 import { ConnectWidget } from './ConnectWidget';
 import { StackPage } from './StackPage';
@@ -72,14 +78,14 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
       </Card>
     );
   }
-  if (me === undefined || page === undefined || tenant === undefined) return <p className="text-muted-foreground p-4 text-sm">Checking your access…</p>;
+  if (me === undefined || page === undefined || tenant === undefined) return <EmptyState className="p-4">Checking your access…</EmptyState>;
   const pages = PAGES.filter((p) => p.allowed(me));
   const tenants = me.tenants.filter((t) => t !== MANIFEST_LOG);
   const who = signedInAs ?? me.userId;
   const tenantPicker = tenants.length > 1 && (
-    <select className="bg-background w-full rounded-md border px-2 py-1.5 text-sm" aria-label="Company" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="admin-tenant">
+    <NativeSelect id="admin-tenant" aria-label="Company" value={tenant} onChange={(e) => setTenant(e.target.value)} data-testid="admin-tenant">
       {tenants.map((t) => <option key={t} value={t}>{tenantName(t)}</option>)}
-    </select>
+    </NativeSelect>
   );
   const body = (
     <div className="grid min-w-0 content-start gap-5" data-testid="admin-console">
@@ -118,42 +124,36 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
   }
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[236px_minmax(0,1fr)]">
-      <aside className="bg-card/40 flex flex-col gap-4 border-b p-3 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 md:p-4 print:hidden">
-        <CordonWordmark />
-        {tenantPicker !== false && <label className="grid gap-1 text-xs"><span className="text-muted-foreground">Company</span>{tenantPicker}</label>}
-        <nav aria-label="Console" className="flex gap-1 overflow-x-auto md:grid md:overflow-visible">
-          {pages.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" onClick={() => setPage(id)} aria-current={id === page ? 'page' : undefined} data-testid={`pov-nav-${id}`}
-              className={cn('flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
-                id === page ? 'bg-accent text-foreground font-medium' : 'text-muted-foreground hover:text-foreground hover:bg-accent/60')}>
-              <Icon className="size-4 shrink-0" />
-              <span className="whitespace-nowrap">{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="mt-auto grid gap-2 border-t pt-3 text-sm">
+    <SidebarProvider>
+      <Sidebar className="print:hidden">
+        <SidebarHeader>
+          <CordonWordmark />
+          {tenantPicker !== false && <Field className="gap-1"><FieldLabel htmlFor="admin-tenant" className="text-muted-foreground text-xs font-normal">Company</FieldLabel>{tenantPicker}</Field>}
+        </SidebarHeader>
+        <SidebarContent>
+          <nav aria-label="Console">
+            <SidebarMenu>
+              {pages.map(({ id, label, icon: Icon }) => (
+                <SidebarMenuItem key={id}>
+                  <SidebarMenuButton isActive={id === page} onClick={() => setPage(id)} aria-current={id === page ? 'page' : undefined} data-testid={`pov-nav-${id}`}>
+                    <Icon />
+                    <span>{label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </nav>
+        </SidebarContent>
+        <SidebarFooter>
           <div data-testid="admin-who" className="min-w-0">
             <div className="truncate font-medium">{who}</div>
             <div className="text-muted-foreground truncate text-xs">{me.roles.join(', ')}{me.can.readAllTenants ? ' · every company' : ''}</div>
           </div>
           {onSignOut !== undefined && <Button size="sm" variant="outline" className="justify-start" onClick={onSignOut} data-testid="sign-out"><LogOut /> Sign out</Button>}
-        </div>
-      </aside>
-      <main className="mx-auto w-full max-w-[1200px] px-5 py-6 md:px-8">{body}</main>
-    </div>
-  );
-}
-
-function PageHeader({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
-  return (
-    <header className="flex flex-wrap items-end justify-between gap-3">
-      <div className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="text-muted-foreground max-w-[80ch] text-sm">{description}</p>
-      </div>
-      {action}
-    </header>
+        </SidebarFooter>
+      </Sidebar>
+      <SidebarInset className="mx-auto max-w-[1200px] px-5 py-6 md:px-8">{body}</SidebarInset>
+    </SidebarProvider>
   );
 }
 
@@ -214,26 +214,21 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
       <PageHeader
         title={`Pilot at ${tenantName(tenant)}`}
         description={v?.from === undefined ? 'Nothing recorded yet. The first screen an employee opens through Cordon starts the pilot.' : `From ${day(v.from)} to ${day(v.to)}, as recorded in the activity log.`}
-        action={<Button variant="outline" size="sm" onClick={() => { void o.load(); void h.load(); }}><RefreshCw /> Refresh</Button>}
+        actions={<Button variant="outline" size="sm" onClick={() => { void o.load(); void h.load(); }}><RefreshCw /> Refresh</Button>}
       />
-      {o.error !== undefined && <p className="text-deny text-sm">{o.error}</p>}
+      {o.error !== undefined && <ErrorAlert>{o.error}</ErrorAlert>}
       {h.value !== undefined && v !== undefined && left > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4" data-testid="pov-setup-banner">
-          <div className="grid gap-1">
-            <div className="font-medium">Setup: {steps.length - left} of {steps.length} steps done</div>
-            <div className="text-muted-foreground text-sm">Next: {steps.find((s) => s.state !== 'done')?.label}.</div>
-          </div>
-          <Button size="sm" onClick={() => onGo('setup')}>Finish setup</Button>
-        </div>
+        <Item variant="outline" data-testid="pov-setup-banner">
+          <ItemContent>
+            <ItemTitle>Setup: {steps.length - left} of {steps.length} steps done</ItemTitle>
+            <ItemDescription>Next: {steps.find((s) => s.state !== 'done')?.label}.</ItemDescription>
+          </ItemContent>
+          <ItemActions><Button size="sm" onClick={() => onGo('setup')}>Finish setup</Button></ItemActions>
+        </Item>
       )}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
-        {tiles.map((t) => (
-          <div key={t.label} className="rounded-lg border p-4">
-            <div className="text-3xl font-semibold tabular-nums">{t.value ?? '–'}</div>
-            <div className="text-muted-foreground text-sm">{t.label}</div>
-          </div>
-        ))}
-      </section>
+      <StatGrid>
+        {tiles.map((t) => <StatCard key={t.label} label={t.label} value={t.value} />)}
+      </StatGrid>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader>
@@ -261,7 +256,7 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
             </CardHeader>
             <CardContent>
               {v === undefined || v.topBlocks.length === 0
-                ? <p className="text-muted-foreground text-sm">No action has been stopped yet.</p>
+                ? <EmptyState>No action has been stopped yet.</EmptyState>
                 : (
                   <ul className="grid divide-y text-sm">
                     {v.topBlocks.map((b) => <li key={b.rule} className="flex items-center justify-between gap-3 py-2"><code className="truncate">{b.rule}</code><span className="tabular-nums">{b.count}</span></li>)}
@@ -274,7 +269,7 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
             <CardHeader><CardTitle>Where employees used it</CardTitle></CardHeader>
             <CardContent className="grid gap-1 text-sm">
               {v === undefined || Object.keys(v.surfaces).length === 0
-                ? <p className="text-muted-foreground">No screens yet.</p>
+                ? <EmptyState>No screens yet.</EmptyState>
                 : Object.entries(v.surfaces).sort((a, b) => b[1] - a[1]).map(([s, n]) => <div key={s} className="flex justify-between gap-3"><span>{surfaceName(s)}</span><span className="tabular-nums">{n}</span></div>)}
             </CardContent>
           </Card>
@@ -326,32 +321,30 @@ function SetupPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; t
       <PageHeader
         title="Setup"
         description="Where this install stands. Each step is checked against the running system; fix the ones that are open, then check again."
-        action={<Button variant="outline" size="sm" onClick={() => { void h.load(); void o.load(); }} data-testid="pov-setup-refresh"><RefreshCw /> Check again</Button>}
+        actions={<Button variant="outline" size="sm" onClick={() => { void h.load(); void o.load(); }} data-testid="pov-setup-refresh"><RefreshCw /> Check again</Button>}
       />
       <div className="grid gap-2" data-testid="pov-setup">
         <div className="text-sm"><span className="font-medium" data-testid="pov-setup-progress">{done} of {steps.length} steps done</span></div>
-        <div className="bg-muted h-1.5 overflow-hidden rounded-full" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
-          <div className="bg-allow h-full" style={{ width: `${String(Math.round((done / Math.max(1, steps.length)) * 100))}%` }} />
-        </div>
+        <Progress value={(done / Math.max(1, steps.length)) * 100} aria-label="Setup steps done" className="bg-muted h-1.5 [&>[data-slot=progress-indicator]]:bg-allow" />
       </div>
-      <ol className="grid gap-3">
+      <ItemGroup className="gap-3">
         {steps.map((s, i) => (
-          <li key={s.id} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3 rounded-lg border p-4" data-testid={`pov-step-${s.id}`}>
-            <span className={cn('flex size-7 items-center justify-center rounded-full border text-xs tabular-nums', s.state === 'done' && 'border-allow text-allow', s.state === 'attention' && 'border-approval text-approval')}>
+          <Item key={s.id} variant="outline" role="listitem" className="flex-nowrap items-start" data-testid={`pov-step-${s.id}`}>
+            <ItemMedia className={cn('size-7 rounded-full border text-xs tabular-nums', s.state === 'done' && 'border-allow text-allow', s.state === 'attention' && 'border-approval text-approval')}>
               {s.state === 'done' ? <CheckCircle2 className="size-4" aria-label="done" /> : i + 1}
-            </span>
-            <div className="grid gap-1 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{s.label}</span>
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>
+                {s.label}
                 {s.state === 'attention' && <Badge variant="approval">needs attention</Badge>}
                 {s.state === 'todo' && <Badge variant="mono">to do</Badge>}
-              </div>
-              <div className="text-muted-foreground">{s.detail}</div>
+              </ItemTitle>
+              <ItemDescription>{s.detail}</ItemDescription>
               {s.state !== 'done' && s.fix !== undefined && <div><span className="font-medium">How: </span>{s.fix}</div>}
-            </div>
-          </li>
+            </ItemContent>
+          </Item>
         ))}
-      </ol>
+      </ItemGroup>
       <p className="text-muted-foreground text-sm">Before starting Cordon, the same checks run from the command line: <code>docker compose run --rm check</code>. <Button variant="link" className="h-auto p-0" onClick={() => onGo('integrations')}>See each integration</Button></p>
     </>
   );
@@ -373,48 +366,46 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
   return (
     <>
       <PageHeader title="Access by role" description="What each role sees and may do, read from the rules in force. Roles come from the company's sign-in provider or policy engine." />
-      {p.error !== undefined && <p className="text-deny text-sm">{p.error}</p>}
+      {p.error !== undefined && <ErrorAlert>{p.error}</ErrorAlert>}
       {v?.widgets.map((w) => (
         <Card key={w.id} className="min-w-0" data-testid={`pov-access-${w.id}`}>
           <CardHeader><CardTitle>{w.title}</CardTitle></CardHeader>
           <CardContent className="grid gap-5">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-muted-foreground text-left">
-                  <tr><th className="py-2 pr-3 font-normal">Field</th>{v.roles.map((r) => <th key={r} className="px-3 py-2 font-normal">{roleName(r)}</th>)}<th className="px-3 py-2 font-normal">Any other role</th><th className="px-3 py-2 font-normal">AI model</th></tr>
-                </thead>
-                <tbody>
-                  {w.fields.map((f) => (
-                    <tr key={f.key} className="border-t">
-                      <td className="py-2 pr-3">{f.label}</td>
-                      {v.roles.map((r) => {
-                        const seen = f.roles === undefined || f.roles.includes(r);
-                        return <td key={r} className="px-3 py-2"><Treatment seen={seen} otherwise={f.otherwise} /></td>;
-                      })}
-                      <td className="px-3 py-2"><Treatment seen={f.roles === undefined} otherwise={f.otherwise} /></td>
-                      <td className="px-3 py-2">{f.toModel ? <Badge variant="mono">sent</Badge> : <span className="text-muted-foreground">not sent</span>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow><TableHead>Field</TableHead>{v.roles.map((r) => <TableHead key={r}>{roleName(r)}</TableHead>)}<TableHead>Any other role</TableHead><TableHead>AI model</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
+                {w.fields.map((f) => (
+                  <TableRow key={f.key}>
+                    <TableCell>{f.label}</TableCell>
+                    {v.roles.map((r) => {
+                      const seen = f.roles === undefined || f.roles.includes(r);
+                      return <TableCell key={r}><Treatment seen={seen} otherwise={f.otherwise} /></TableCell>;
+                    })}
+                    <TableCell><Treatment seen={f.roles === undefined} otherwise={f.otherwise} /></TableCell>
+                    <TableCell>{f.toModel ? <Badge variant="mono">sent</Badge> : <span className="text-muted-foreground">not sent</span>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
             {w.actions.length > 0 && (
-              <div className="grid gap-3">
+              <ItemGroup className="gap-3">
                 {w.actions.map((a) => (
-                  <div key={a.id} className="grid gap-1 rounded-md border p-3 text-sm">
-                    <div className="font-medium">{a.label}</div>
-                    <div className="text-muted-foreground">
+                  <Item key={a.id} variant="outline" size="sm" role="listitem" className="block">
+                    <ItemTitle>{a.label}</ItemTitle>
+                    <ItemDescription>
                       Offered to {a.requires.roles === undefined ? 'everyone who sees the screen' : a.requires.roles.map(roleName).join(', ')}
                       {a.requires.permission === undefined ? '' : `, with the ${a.requires.permission} permission`}
                       {a.requires.flag === undefined ? '' : `, while the ${a.requires.flag} flag is on`}.
-                    </div>
-                    <ol className="grid gap-1">
+                    </ItemDescription>
+                    <ol className="mt-1 grid gap-1">
                       {a.rules.map((r) => <li key={r.id}><span className="font-medium">{decisionWords[r.decision] ?? r.decision}:</span> {r.reason}{r.approvers === undefined ? '' : ` Approved by ${r.approvers.map(roleName).join(', ')}.`}</li>)}
                       <li className="text-muted-foreground">Otherwise it {decisionWords[a.otherwise] ?? a.otherwise}.</li>
                     </ol>
-                  </div>
+                  </Item>
                 ))}
-              </div>
+              </ItemGroup>
             )}
           </CardContent>
         </Card>
@@ -438,7 +429,7 @@ function StackRead({ token }: { token: () => Promise<string> }) {
   const h = useRead(token, 'health', (t) => adminApi.health(t));
   return (
     <>
-      {s.error !== undefined && <p className="text-deny text-sm">{s.error}</p>}
+      {s.error !== undefined && <ErrorAlert>{s.error}</ErrorAlert>}
       <StackPage stack={s.value} health={h.value} token={token} onReload={() => { void s.load(); void h.load(); }} />
     </>
   );
@@ -462,7 +453,7 @@ function AgentsAndCollectors({ stack }: { stack: StackView }) {
             <span className="text-muted-foreground">MCP server</span>
             {address === undefined
               ? <span>Not set yet. Add <code>agents.mcpUrl</code> to cordon.yaml (where your customers reach Cordon's MCP server).</span>
-              : <code className="bg-muted rounded px-2 py-1 text-xs break-all" data-testid="integrations-mcp-url">{address}</code>}
+              : <CodeBlock className="px-2 py-1 break-all whitespace-pre-wrap" data-testid="integrations-mcp-url">{address}</CodeBlock>}
           </div>
           <ul className="flex flex-wrap gap-2">{hosts.map((h) => <li key={h.id}><Badge variant="mono">{h.name}</Badge></li>)}</ul>
         </CardContent>
@@ -474,7 +465,7 @@ function AgentsAndCollectors({ stack }: { stack: StackView }) {
         </CardHeader>
         <CardContent className="text-sm">
           {stack.collectors.length === 0
-            ? <p className="text-muted-foreground">None yet: every log is kept in Cordon only.</p>
+            ? <EmptyState>None yet: every log is kept in Cordon only.</EmptyState>
             : <ul className="flex flex-wrap gap-2">{stack.collectors.map((t) => <li key={t}><Badge variant="allow">{t}</Badge></li>)}</ul>}
         </CardContent>
       </Card>
@@ -490,15 +481,15 @@ function IntegrationsPage({ token }: { token: () => Promise<string> }) {
       <PageHeader
         title="Integrations"
         description="Cordon keeps no users or flags of its own. It reads them live from what the company already runs. Each part is checked now."
-        action={<Button variant="outline" size="sm" onClick={() => void h.load()} data-testid="pov-health-refresh"><RefreshCw /> Check again</Button>}
+        actions={<Button variant="outline" size="sm" onClick={() => void h.load()} data-testid="pov-health-refresh"><RefreshCw /> Check again</Button>}
       />
-      {h.error !== undefined && <p className="text-deny text-sm">{h.error}</p>}
+      {h.error !== undefined && <ErrorAlert>{h.error}</ErrorAlert>}
       <div className="grid gap-3 md:grid-cols-2" data-testid="pov-health">
         {h.value?.components.map((c) => (
           <Card key={c.id} data-testid={`pov-health-${c.id}`}>
             <CardHeader className="flex flex-row items-start justify-between gap-3">
               <div className="grid gap-1"><CardTitle>{c.name}</CardTitle><CardDescription>{c.kind}</CardDescription></div>
-              <Badge variant={c.status === 'ok' ? 'allow' : c.status === 'warn' ? 'approval' : 'deny'}>{c.status === 'ok' ? 'answering' : c.status === 'warn' ? 'needs attention' : 'not answering'}</Badge>
+              <HealthBadge status={c.status} />
             </CardHeader>
             <CardContent className="text-muted-foreground text-sm">{c.detail}</CardContent>
           </Card>
@@ -530,9 +521,9 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
       <PageHeader
         title="Pilot report"
         description="A summary to share with the people who decide. Every number comes from the activity log, which anyone with access can verify."
-        action={<div className="flex gap-2 print:hidden"><Button size="sm" variant="outline" onClick={download} data-testid="pov-report-json"><Download /> Download data</Button><Button size="sm" onClick={() => window.print()}><Printer /> Print or save as PDF</Button></div>}
+        actions={<><Button size="sm" variant="outline" onClick={download} data-testid="pov-report-json"><Download /> Download data</Button><Button size="sm" onClick={() => window.print()}><Printer /> Print or save as PDF</Button></>}
       />
-      <article className="grid gap-6 rounded-lg border p-6" data-testid="pov-report">
+      <Card role="article" className="gap-6 p-6" data-testid="pov-report">
         <header className="grid gap-1">
           <h2 className="text-xl font-semibold">Cordon pilot at {tenantName(tenant)}</h2>
           <p className="text-muted-foreground text-sm">{v?.from === undefined ? 'No activity recorded yet.' : `${day(v.from)} to ${day(v.to)}`}</p>
@@ -569,7 +560,7 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
             <p className="text-muted-foreground">Each entry in the activity log carries the hash of the one before it, so a changed or deleted entry shows up when the chain is verified. The log for {tenantName(tenant)} has {v.verify.count} entries{v.verify.ok ? ' and verifies.' : `, and breaks at entry ${String(v.verify.brokenAt)}.`}</p>
           </section>
         )}
-      </article>
+      </Card>
     </>
   );
 }
@@ -609,25 +600,25 @@ function ManifestAdmin({ me, token }: { me: AdminMe; token: () => Promise<string
           <CardDescription>Edit and propose. A change applies only when a second admin approves it.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-2">
-          <textarea className="bg-background min-h-[360px] rounded-md border p-2 font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} readOnly={!me.can.propose} aria-label="Manifest YAML" data-testid="admin-manifest-text" />
+          <Textarea className="min-h-[360px] font-mono text-xs md:text-xs" value={text} onChange={(e) => setText(e.target.value)} readOnly={!me.can.propose} aria-label="Manifest YAML" data-testid="admin-manifest-text" />
           {me.can.propose && (
             <div className="flex flex-wrap items-center gap-2">
-              <input className="bg-background min-w-0 flex-1 rounded-md border px-2 py-1 text-sm" placeholder="Why this change (shown to the approver)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} aria-label="Reason" />
+              <Input className="h-8 min-w-0 flex-1" placeholder="Why this change (shown to the approver)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} aria-label="Reason" />
               <Button size="sm" onClick={() => void propose()} data-testid="admin-propose">Propose change</Button>
             </div>
           )}
-          {message !== undefined && <p className={message.ok ? 'text-allow text-sm' : 'text-deny text-sm'} data-testid="admin-manifest-result">{message.text}</p>}
+          {message !== undefined && <ResultMessage ok={message.ok} data-testid="admin-manifest-result">{message.text}</ResultMessage>}
         </CardContent>
       </Card>
       <div className="grid content-start gap-4">
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2"><GitPullRequestArrow className="size-4" /> Waiting for review</CardTitle></CardHeader>
           <CardContent className="grid gap-3 text-xs">
-            {pending.length === 0 && <p className="text-muted-foreground">No change is waiting for review.</p>}
+            {pending.length === 0 && <EmptyState className="text-xs">No change is waiting for review.</EmptyState>}
             {pending.map((p) => {
               const mine = p.proposedBy === me.userId;
               return (
-                <div key={p.id} className="grid gap-2 rounded-md border p-3" data-testid="admin-proposal">
+                <Item key={p.id} variant="outline" size="sm" className="grid gap-2 text-xs" data-testid="admin-proposal">
                   <div>Proposed by {p.proposedBy} at {at(p.proposedAt)}</div>
                   {p.note !== '' && <p className="italic">“{p.note}”</p>}
                   <ul className="grid gap-1">{p.changes.map((c) => <li key={c.path} className="break-all"><code>{c.path}</code> <span className="text-muted-foreground">{c.change}</span></li>)}</ul>
@@ -638,7 +629,7 @@ function ManifestAdmin({ me, token }: { me: AdminMe; token: () => Promise<string
                       {mine && <span className="text-muted-foreground">You proposed this, so someone else approves it.</span>}
                     </div>
                   )}
-                </div>
+                </Item>
               );
             })}
           </CardContent>
@@ -647,12 +638,12 @@ function ManifestAdmin({ me, token }: { me: AdminMe; token: () => Promise<string
           <CardHeader><CardTitle className="flex items-center gap-2"><History className="size-4" /> Versions</CardTitle></CardHeader>
           <CardContent className="grid gap-2 text-xs">
             {(gov?.versions ?? []).map((v) => (
-              <div key={`${v.hash}-${v.at}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+              <Item key={`${v.hash}-${v.at}`} variant="outline" size="xs" className="justify-between text-xs">
                 <span><code>{v.hash.slice(0, 12)}</code> · {v.via} by {v.by} {at(v.at)}</span>
                 {v.hash === gov?.current
                   ? <Badge variant="allow">in force</Badge>
                   : me.can.approve && <Button size="sm" variant="outline" onClick={() => void run((t) => api.rollback(t, v.hash), 'Restored that version.')}>Restore</Button>}
-              </div>
+              </Item>
             ))}
           </CardContent>
         </Card>

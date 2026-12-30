@@ -2,7 +2,8 @@
 // approve (never your own) or reject, and the versions that were in force, each one restorable.
 import { useCallback, useEffect, useState } from 'react';
 import { GitPullRequestArrow, History } from 'lucide-react';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@facet/ui';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Item } from '@facet/ui';
+import { EmptyState, ResultMessage } from './components/feedback';
 import { api, type Governance } from './api';
 
 const fmt = (v: unknown) => (v === undefined ? '∅' : JSON.stringify(v));
@@ -41,10 +42,10 @@ export function ChangeRequests({ operators, version, onApplied }: {
           <CardDescription>A change applies only when a second admin approves it. Nobody approves their own.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-xs">
-          {message !== undefined && <p className={message.ok ? 'text-allow' : 'text-deny'} data-testid="governance-result">{message.text}</p>}
-          {pending.length === 0 && <p className="text-muted-foreground">No change is waiting for review.</p>}
+          {message !== undefined && <ResultMessage ok={message.ok} className="text-xs" data-testid="governance-result">{message.text}</ResultMessage>}
+          {pending.length === 0 && <EmptyState className="text-xs">No change is waiting for review.</EmptyState>}
           {pending.map((p, i) => (
-            <div key={p.id} className="grid gap-2 rounded-md border p-3" data-testid={`proposal-${String(i)}`}>
+            <Item key={p.id} variant="outline" size="sm" className="grid gap-2 text-xs" data-testid={`proposal-${String(i)}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="approval">waiting for review</Badge>
                 <span>Proposed by {nameOf(p.proposedBy)} at {when(p.proposedAt)}</span>
@@ -62,7 +63,7 @@ export function ChangeRequests({ operators, version, onApplied }: {
                 ))}
                 <Button size="sm" variant="ghost" data-testid="reject" onClick={() => void run(operators.find((o) => o.id !== p.proposedBy)?.id ?? p.proposedBy, (t) => api.decideProposal(t, p.id, 'reject'), 'Rejected. Nothing changed.')}>Reject</Button>
               </div>
-            </div>
+            </Item>
           ))}
           {decided.map((p) => (
             <div key={p.id} className="text-muted-foreground flex flex-wrap items-center gap-2">

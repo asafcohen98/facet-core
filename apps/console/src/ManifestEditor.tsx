@@ -4,7 +4,8 @@
 import { useMemo, useState } from 'react';
 import { parse as parseYaml, parseDocument } from 'yaml';
 import { checkManifest, diffManifests, isDelegate, loadManifest, ManifestError, type Finding, type Manifest, type ManifestChange } from '@facet/manifest';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from '@facet/ui';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Item, NativeSelect, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, cn } from '@facet/ui';
+import { EmptyState } from './components/feedback';
 import type { Proposed } from './api';
 
 type Parsed = { ok: true; manifest: Manifest } | { ok: false; problems: string[] };
@@ -65,7 +66,7 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
         {m === undefined
-          ? <Card><CardContent className="text-muted-foreground text-sm">Fix the YAML to edit it here again.</CardContent></Card>
+          ? <Card><CardContent><EmptyState>Fix the YAML to edit it here again.</EmptyState></CardContent></Card>
           : Object.entries(m.widgets).map(([wid, w]) => (
             <Card key={wid}>
               <CardHeader>
@@ -93,20 +94,20 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
                             const next = clear ? clearFor.filter((x) => x !== r) : [...clearFor, r];
                             return (
                               <TableCell key={r} className="p-1">
-                                <button type="button" data-testid={`cell-${wid}-${fid}-${r}`}
+                                <Button variant="ghost" size="sm" className="h-auto p-0.5" data-testid={`cell-${wid}-${fid}-${r}`}
                                   onClick={() => edit(['widgets', wid, 'fields', fid, 'show'], next.length === roles.length && roles.every((x) => next.includes(x)) ? undefined : { roles: roles.filter((x) => next.includes(x)) })}
-                                  className="rounded-sm focus-visible:outline-2" aria-label={`${f.label} for ${r}: ${clear ? 'clear' : f.otherwise}`}>
+                                  aria-label={`${f.label} for ${r}: ${clear ? 'clear' : f.otherwise}`}>
                                   <Badge variant={clear ? 'allow' : f.otherwise === 'mask' ? 'redacted' : 'deny'}>{clear ? 'clear' : f.otherwise === 'mask' ? 'masked' : 'hidden'}</Badge>
-                                </button>
+                                </Button>
                               </TableCell>
                             );
                           })}
                           <TableCell className="p-1">
-                            <select className="bg-background rounded-md border px-2 py-1 text-xs" value={f.otherwise} aria-label={`${f.label}: what everyone else gets`}
+                            <NativeSelect size="sm" width="fit" value={f.otherwise} aria-label={`${f.label}: what everyone else gets`}
                               onChange={(e) => edit(['widgets', wid, 'fields', fid, 'otherwise'], e.target.value)}>
                               <option value="mask">masked</option>
                               <option value="hide">hidden</option>
-                            </select>
+                            </NativeSelect>
                           </TableCell>
                           <TableCell className="p-1">
                             <Switch checked={f.toModel} aria-label={`${f.label}: sent to the model`} onCheckedChange={(on) => edit(['widgets', wid, 'fields', fid, 'toModel'], on)} />
@@ -129,18 +130,18 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
             </CardHeader>
             <CardContent className="grid gap-2">
               {a.rules.map((r, i) => (
-                <div key={r.id} className="grid gap-1.5 rounded-md border p-2 text-sm">
+                <Item key={r.id} variant="outline" size="xs" className="grid gap-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <code className="text-xs">{r.id}</code>
                     {isDelegate(r)
                       ? <Badge variant="mono">asks the backend: {r.delegate.op}</Badge>
                       : (
-                        <select className="bg-background rounded-md border px-2 py-1 text-xs" value={r.decision} aria-label={`${r.id}: decision`}
+                        <NativeSelect size="sm" width="fit" value={r.decision} aria-label={`${r.id}: decision`}
                           onChange={(e) => edit(['widgets', wid, 'actions', aid, 'rules', i, 'decision'], e.target.value)}>
                           <option value="allow">allow</option>
                           <option value="approval">needs approval</option>
                           <option value="block">block</option>
-                        </select>
+                        </NativeSelect>
                       )}
                   </div>
                   {!isDelegate(r) && (
@@ -165,7 +166,7 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
                     </>
                   )}
                   {(isDelegate(r) || r.decision === 'approval') && r.approvers !== undefined && <div className="text-muted-foreground text-xs">Approved by {r.approvers.join(' or ')}.</div>}
-                </div>
+                </Item>
               ))}
             </CardContent>
           </Card>
@@ -200,19 +201,19 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
               </ul>
             )}
             {contract !== undefined && (
-              <div className="grid gap-1 rounded-md border p-2 text-xs" data-testid="manifest-contract">
+              <Item variant="outline" size="xs" className="grid gap-1 text-xs" data-testid="manifest-contract">
                 <span className="font-medium">
                   Backend contract (the billing API&apos;s OpenAPI){' '}
                   {contract.length === 0 ? <Badge variant="allow">in sync</Badge> : <Badge variant="deny">CI would fail</Badge>}
                 </span>
                 {contract.map((f) => <span key={`${f.path}:${f.message}`} className={f.level === 'error' ? 'text-deny' : 'text-approval'}><code className="break-all">{f.path}</code> {f.message}</span>)}
-              </div>
+              </Item>
             )}
             {result !== undefined && (result.ok
               ? <p className="text-approval text-xs" data-testid="manifest-result">Proposed. Nothing changes until a second admin approves it under Change requests.</p>
               : <p className="text-deny text-xs" data-testid="manifest-result">The proxy refused it: {result.problems.join('; ')}</p>)}
-            <textarea value={draft} onChange={(e) => { setResult(undefined); setDraft(e.target.value); }} spellCheck={false} aria-label="Manifest YAML" data-testid="manifest-yaml"
-              className={cn('bg-muted min-h-[640px] w-full resize-y rounded-md border p-3 font-mono text-xs leading-5 outline-none focus-visible:ring-2', !parsed.ok && 'border-deny')} />
+            <Textarea value={draft} onChange={(e) => { setResult(undefined); setDraft(e.target.value); }} spellCheck={false} aria-label="Manifest YAML" data-testid="manifest-yaml"
+              aria-invalid={!parsed.ok} className={cn('bg-muted min-h-[640px] resize-y p-3 font-mono text-xs leading-5 md:text-xs', !parsed.ok && 'border-deny')} />
           </CardContent>
         </Card>
       </div>

@@ -7,7 +7,8 @@
 //      back to this page.
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Plus } from 'lucide-react';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@facet/ui';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, FieldLabel, Input, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle, NativeSelect } from '@facet/ui';
+import { CodeBlock, EmptyState, ErrorAlert } from './components/feedback';
 import { adminApi, api, type ApiRecord, type DraftedWidget, type StackView } from './api';
 
 const NEEDS_EXPORT = new Set(['react', 'angular']);
@@ -86,32 +87,32 @@ export function ConnectWidget({ token, stack, canPropose }: { token: () => Promi
         <CardDescription>Pick what it shows from your API, propose its rules, then lift your own component for it from your app.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5 text-sm">
-        {error !== undefined && <p className="text-deny" data-testid="connect-error">{error}</p>}
+        {error !== undefined && <ErrorAlert data-testid="connect-error">{error}</ErrorAlert>}
         <section className="grid gap-2">
           <h2 className="font-medium">1. What it shows and may do</h2>
-          {records === undefined ? <p className="text-muted-foreground">Reading your API…</p> : records.length === 0 ? <p className="text-muted-foreground">Your API offers no records a widget could show.</p> : (
-            <ul className="divide-y rounded-md border" data-testid="api-records">
+          {records === undefined ? <EmptyState>Reading your API…</EmptyState> : records.length === 0 ? <EmptyState>Your API offers no records a widget could show.</EmptyState> : (
+            <ItemGroup className="divide-y rounded-md border" data-testid="api-records">
               {records.map((r) => (
-                <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2" data-testid={`api-record-${r.id}`}>
-                  <div className="grid gap-0.5">
-                    <span className="font-medium">{r.title} <span className="text-muted-foreground font-normal">({r.kind})</span></span>
-                    <span className="text-muted-foreground text-xs">Reads <code>{r.reads}</code>{r.actions.length > 0 && <>; actions: {r.actions.join(', ')}</>}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
+                <Item key={r.id} role="listitem" size="xs" className="justify-between rounded-none px-3" data-testid={`api-record-${r.id}`}>
+                  <ItemContent className="gap-0.5">
+                    <ItemTitle>{r.title} <span className="text-muted-foreground font-normal">({r.kind})</span></ItemTitle>
+                    <ItemDescription className="text-xs">Reads <code>{r.reads}</code>{r.actions.length > 0 && <>; actions: {r.actions.join(', ')}</>}</ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
                     {r.inUseAs !== undefined && <Badge variant="allow">shown as {r.inUseAs}</Badge>}
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void makeDraft(r)} data-testid={`draft-${r.id}`}><Plus /> {r.inUseAs === undefined ? 'Draft' : 'Draft another'}</Button>
-                  </div>
-                </li>
+                  </ItemActions>
+                </Item>
               ))}
-            </ul>
+            </ItemGroup>
           )}
           {draft !== undefined && proposed === undefined && (
-            <div className="grid gap-2 rounded-md border p-3" data-testid="widget-draft">
+            <Item variant="outline" size="sm" className="grid gap-2" data-testid="widget-draft">
               <p>Drafted <code>{draft.widgetId}</code>: sensitive fields are masked or hidden, and every action through an agent waits for a person's approval.</p>
               {draft.review.length > 0 && <ul className="list-disc pl-5">{draft.review.map((r, i) => <li key={i}>{r.message}</li>)}</ul>}
               {draft.check.length > 0 && <ul className="text-deny list-disc pl-5">{draft.check.map((c, i) => <li key={i}>{c.path}: {c.message}</li>)}</ul>}
               <div><Button size="sm" disabled={busy || draft.check.length > 0} onClick={() => void propose()} data-testid="propose-widget">Propose these rules</Button></div>
-            </div>
+            </Item>
           )}
           {proposed !== undefined && (
             <p className="flex items-center gap-2" data-testid="widget-proposed"><CheckCircle2 className="text-allow size-4" /> Proposed. It applies once a second admin approves it on the Rules page.</p>
@@ -119,25 +120,26 @@ export function ConnectWidget({ token, stack, canPropose }: { token: () => Promi
         </section>
         <section className="grid gap-2">
           <h2 className="font-medium">2. How it looks: your own component</h2>
-          {apps.length === 0 ? <p className="text-muted-foreground">Describe your app under <code>frontend</code> in cordon.yaml, and this step writes the command for it.</p> : (
+          {apps.length === 0 ? <EmptyState>Describe your app under <code>frontend</code> in cordon.yaml, and this step writes the command for it.</EmptyState> : (
             <>
               <div className="grid gap-2 md:grid-cols-2">
-                <label className="grid gap-1">App
-                  <select className="bg-background rounded-md border px-2 py-1.5" value={appIndex} onChange={(e) => setAppIndex(Number(e.target.value))} data-testid="connect-app">
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="connect-app" className="font-normal">App</FieldLabel>
+                  <NativeSelect id="connect-app" value={appIndex} onChange={(e) => setAppIndex(Number(e.target.value))} data-testid="connect-app">
                     {apps.map((a, i) => <option key={a.name} value={i}>{a.name} ({a.framework})</option>)}
-                  </select>
-                </label>
-                <label className="grid gap-1">Component file<Input value={file} onChange={(e) => setFile(e.target.value)} placeholder="src/AlertsTable.tsx" data-testid="connect-file" /></label>
+                  </NativeSelect>
+                </Field>
+                <Field className="gap-1"><FieldLabel htmlFor="connect-file" className="font-normal">Component file</FieldLabel><Input id="connect-file" value={file} onChange={(e) => setFile(e.target.value)} placeholder="src/AlertsTable.tsx" data-testid="connect-file" /></Field>
                 {app !== undefined && NEEDS_EXPORT.has(app.framework) && (
-                  <label className="grid gap-1">Exported name<Input value={exportName} onChange={(e) => setExportName(e.target.value)} placeholder="AlertsTable" data-testid="connect-export" /></label>
+                  <Field className="gap-1"><FieldLabel htmlFor="connect-export" className="font-normal">Exported name</FieldLabel><Input id="connect-export" value={exportName} onChange={(e) => setExportName(e.target.value)} placeholder="AlertsTable" data-testid="connect-export" /></Field>
                 )}
-                <label className="grid gap-1">A page it opens at<Input value={route} onChange={(e) => setRoute(e.target.value)} placeholder="/teams/northwind/alerts" data-testid="connect-route" /></label>
-                <label className="grid gap-1">Its route pattern<Input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="/teams/:teamId/alerts" data-testid="connect-pattern" /></label>
+                <Field className="gap-1"><FieldLabel htmlFor="connect-route" className="font-normal">A page it opens at</FieldLabel><Input id="connect-route" value={route} onChange={(e) => setRoute(e.target.value)} placeholder="/teams/northwind/alerts" data-testid="connect-route" /></Field>
+                <Field className="gap-1"><FieldLabel htmlFor="connect-pattern" className="font-normal">Its route pattern</FieldLabel><Input id="connect-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="/teams/:teamId/alerts" data-testid="connect-pattern" /></Field>
               </div>
               {command !== undefined && (
                 <div className="grid gap-2">
                   <p>Run it in your CI. The check opens your widget the way an agent does and sends its result here.</p>
-                  <pre className="bg-muted overflow-x-auto rounded-md p-3 text-xs" data-testid="connect-command">{ciStep(command, widgetId)}</pre>
+                  <CodeBlock data-testid="connect-command">{ciStep(command, widgetId)}</CodeBlock>
                   <p className="text-muted-foreground text-xs">CORDON_ADMIN_TOKEN is a token for someone allowed to propose rule changes, kept in your CI's secrets.</p>
                 </div>
               )}

@@ -12,7 +12,7 @@ export function CordonWordmark({ size = 26 }: { size?: number }) {
   return (
     <span className="inline-flex items-center gap-2.5">
       <CordonMark size={size} />
-      <span className="text-lg font-medium" style={{ letterSpacing: '-0.025em' }}>Cordon</span>
+      <span className="text-lg font-medium tracking-[-0.025em]">Cordon</span>
     </span>
   );
 }

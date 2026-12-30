@@ -62,6 +62,8 @@ do, every click is re-checked server-side, and we can show afterwards exactly wh
 - **UI: shadcn/ui only** (Tailwind v4 + Radix) with the Cordon tokens in `packages/ui/src/styles.css`:
   dark by default, flat 1px hairlines, crisp radii, monospace for policies, hashes and latency, gate
   states as 11px uppercase mono pills. No glows, gradients or heavy shadows. No second component library.
+  The rules (tokens, primitives, console compositions, no raw elements or colours) are in
+  `packages/ui/DESIGN_SYSTEM.md`, and `apps/console/src/design-system.test.ts` enforces them.
 - Add dependencies with `pnpm add` (resolved and pinned in the lockfile); never hand-write versions.
 
 ## Repo layout
