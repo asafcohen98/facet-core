@@ -39,6 +39,11 @@ function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>)
   return <div data-slot="sidebar-group-label" className={cn('text-muted-foreground flex h-6 shrink-0 items-center px-1 text-xs', className)} {...props} />;
 }
 
+/** A hairline between groups of menu items, inside a SidebarMenu. Hidden where the menu scrolls sideways. */
+function SidebarSeparator({ className, ...props }: React.ComponentProps<'li'>) {
+  return <li data-slot="sidebar-separator" role="separator" aria-hidden className={cn('bg-sidebar-border mx-2.5 my-1.5 hidden h-px md:block', className)} {...props} />;
+}
+
 function SidebarMenu({ className, ...props }: React.ComponentProps<'ul'>) {
   return <ul data-slot="sidebar-menu" className={cn('flex w-full min-w-0 gap-1 overflow-x-auto md:flex-col md:overflow-visible', className)} {...props} />;
 }
@@ -74,5 +79,5 @@ function SidebarInset({ className, ...props }: React.ComponentProps<'main'>) {
 
 export {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge,
-  SidebarMenuButton, SidebarMenuItem, SidebarProvider, sidebarMenuButtonVariants,
+  SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, sidebarMenuButtonVariants,
 };

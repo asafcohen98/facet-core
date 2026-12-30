@@ -2,6 +2,7 @@
 // tokens in styles.css), the Cordon brand marks and the renderer of the UI contract. See DESIGN_SYSTEM.md.
 export * from './WidgetView';
 export * from './components/ui/alert';
+export * from './components/ui/avatar';
 export * from './components/ui/badge';
 export * from './components/ui/button';
 export * from './components/ui/card';
@@ -15,6 +16,7 @@ export * from './components/ui/native-select';
 export * from './components/ui/progress';
 export * from './components/ui/separator';
 export * from './components/ui/sidebar';
+export * from './components/ui/skeleton';
 export * from './components/ui/spinner';
 export * from './components/ui/switch';
 export * from './components/ui/table';

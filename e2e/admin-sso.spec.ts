@@ -128,6 +128,7 @@ test("the vendor's platform admin sees the whole setup, connects a widget from t
   // Connect a widget: drafted from the API with safe defaults, proposed for a second admin's approval,
   // then the command that lifts the vendor's own component in CI.
   await page.getByTestId('pov-nav-widgets').click();
+  await page.getByTestId('connect-widget-open').click();
   await expect(page.getByTestId('api-record-credits')).toContainText('shown as credits');
   await page.getByTestId('draft-credits').click();
   await expect(page.getByTestId('widget-draft')).toContainText('credits_2');

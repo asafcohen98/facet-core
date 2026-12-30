@@ -36,7 +36,7 @@ export function ciStep(command: string, widgetId: string): string {
   ].join('\n');
 }
 
-export function ConnectWidget({ token, stack, canPropose }: { token: () => Promise<string>; stack: StackView | undefined; canPropose: boolean }) {
+export function ConnectWidget({ token, stack, canPropose, className }: { token: () => Promise<string>; stack: StackView | undefined; canPropose: boolean; className?: string }) {
   const [records, setRecords] = useState<ApiRecord[]>();
   const [error, setError] = useState<string>();
   const [draft, setDraft] = useState<DraftedWidget>();
@@ -81,7 +81,7 @@ export function ConnectWidget({ token, stack, canPropose }: { token: () => Promi
 
   if (!canPropose) return null;
   return (
-    <Card data-testid="connect-widget">
+    <Card className={className} data-testid="connect-widget">
       <CardHeader>
         <CardTitle>Connect a widget</CardTitle>
         <CardDescription>Pick what it shows from your API, propose its rules, then lift your own component for it from your app.</CardDescription>

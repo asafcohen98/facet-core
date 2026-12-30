@@ -6,11 +6,12 @@
 // Everything goes through the proxy's /v1/admin routes with the admin's own token.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, CircleDashed, ListChecks, Download, FileCog, FileText, GitPullRequestArrow, History, LayoutDashboard, LogOut, Plug, Printer,
+  CheckCircle2, CircleDashed, ListChecks, Download, Plus, FileCog, FileText, GitPullRequestArrow, History, LayoutDashboard, LogOut, Plug, Printer,
   RefreshCw, ShieldAlert, ShieldCheck, Users, XCircle, AppWindow, Layers, Activity,
 } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark, Field, FieldLabel, Item, ItemActions, ItemContent,
+  Avatar, AvatarFallback, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CordonWordmark, Dialog, DialogContent, DialogTitle,
+  DialogTrigger, Field, FieldLabel, Item, ItemActions, ItemContent, SidebarSeparator, initials,
   ItemDescription, ItemGroup, ItemMedia, ItemTitle, NativeSelect, Progress, Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu,
   SidebarMenuButton, SidebarMenuItem, SidebarProvider, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsTrigger, Textarea,
   Input, cn,
@@ -18,6 +19,8 @@ import {
 import { CodeBlock, EmptyState, ErrorAlert, ResultMessage } from './components/feedback';
 import { PageHeader } from './components/page-header';
 import { StatCard, StatGrid } from './components/stat-card';
+import { ScoreHeadline, ScoreMeter } from './components/scorecard';
+import { CardsSkeleton, ShellSkeleton } from './components/loading';
 import { HealthBadge } from './components/status';
 import { ActivityPage } from './ActivityPage';
 import { ConnectWidget } from './ConnectWidget';
@@ -33,16 +36,20 @@ const day = (iso: string | undefined) => (iso === undefined ? '' : new Date(iso)
 const LATENCY_TARGET_MS = 50;
 
 type PageId = 'stack' | 'logs' | 'setup' | 'overview' | 'access' | 'rules' | 'widgets' | 'integrations' | 'report';
-const PAGES: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: (me) => me.can.readUsage },
-  { id: 'stack', label: 'Stack', icon: Layers, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
-  { id: 'setup', label: 'Setup', icon: ListChecks, allowed: (me) => me.can.readUsage },
-  { id: 'logs', label: 'Logs', icon: Activity, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
-  { id: 'access', label: 'Access by role', icon: Users, allowed: () => true },
-  { id: 'rules', label: 'Rules', icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
-  { id: 'widgets', label: 'Widgets', icon: AppWindow, allowed: (me) => me.can.propose || me.can.approve },
-  { id: 'integrations', label: 'Integrations', icon: Plug, allowed: () => true },
-  { id: 'report', label: 'Pilot report', icon: FileText, allowed: (me) => me.can.readUsage },
+/**
+ * In this order, the first page a person may open is where they land. `group` sets where it sits in the
+ * sidebar: 0 how the pilot goes, 1 what people see and may do, 2 how the install is wired.
+ */
+const PAGES: { id: PageId; label: string; group: 0 | 1 | 2; icon: React.ComponentType<{ className?: string }>; allowed: (me: AdminMe) => boolean }[] = [
+  { id: 'overview', label: 'Overview', group: 0, icon: LayoutDashboard, allowed: (me) => me.can.readUsage },
+  { id: 'stack', label: 'Stack', group: 2, icon: Layers, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
+  { id: 'setup', label: 'Setup', group: 2, icon: ListChecks, allowed: (me) => me.can.readUsage },
+  { id: 'logs', label: 'Logs', group: 0, icon: Activity, allowed: (me) => me.can.readAllTenants || me.can.propose || me.can.approve },
+  { id: 'access', label: 'Access by role', group: 1, icon: Users, allowed: () => true },
+  { id: 'rules', label: 'Rules', group: 1, icon: FileCog, allowed: (me) => me.can.propose || me.can.approve },
+  { id: 'widgets', label: 'Widgets', group: 1, icon: AppWindow, allowed: (me) => me.can.propose || me.can.approve },
+  { id: 'integrations', label: 'Integrations', group: 2, icon: Plug, allowed: () => true },
+  { id: 'report', label: 'Pilot report', group: 0, icon: FileText, allowed: (me) => me.can.readUsage },
 ];
 
 export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }: {
@@ -78,8 +85,11 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
       </Card>
     );
   }
-  if (me === undefined || page === undefined || tenant === undefined) return <EmptyState className="p-4">Checking your access…</EmptyState>;
+  if (me === undefined || page === undefined || tenant === undefined) {
+    return embedded ? <EmptyState className="p-4">Checking your access…</EmptyState> : <ShellSkeleton />;
+  }
   const pages = PAGES.filter((p) => p.allowed(me));
+  const groups = ([0, 1, 2] as const).map((g) => pages.filter((p) => p.group === g)).filter((g) => g.length > 0);
   const tenants = me.tenants.filter((t) => t !== MANIFEST_LOG);
   const who = signedInAs ?? me.userId;
   const tenantPicker = tenants.length > 1 && (
@@ -133,21 +143,27 @@ export function AdminConsole({ token, signedInAs, onSignOut, embedded = false }:
         <SidebarContent>
           <nav aria-label="Console">
             <SidebarMenu>
-              {pages.map(({ id, label, icon: Icon }) => (
-                <SidebarMenuItem key={id}>
-                  <SidebarMenuButton isActive={id === page} onClick={() => setPage(id)} aria-current={id === page ? 'page' : undefined} data-testid={`pov-nav-${id}`}>
-                    <Icon />
-                    <span>{label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              {groups.map((group, g) => [
+                g > 0 && <SidebarSeparator key={`sep-${String(g)}`} />,
+                ...group.map(({ id, label, icon: Icon }) => (
+                  <SidebarMenuItem key={id}>
+                    <SidebarMenuButton isActive={id === page} onClick={() => setPage(id)} aria-current={id === page ? 'page' : undefined} data-testid={`pov-nav-${id}`}>
+                      <Icon />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )),
+              ])}
             </SidebarMenu>
           </nav>
         </SidebarContent>
         <SidebarFooter>
-          <div data-testid="admin-who" className="min-w-0">
-            <div className="truncate font-medium">{who}</div>
-            <div className="text-muted-foreground truncate text-xs">{me.roles.join(', ')}{me.can.readAllTenants ? ' · every company' : ''}</div>
+          <div data-testid="admin-who" className="flex min-w-0 items-center gap-2.5">
+            <Avatar><AvatarFallback>{initials(who)}</AvatarFallback></Avatar>
+            <div className="min-w-0">
+              <div className="truncate font-medium">{who}</div>
+              <div className="text-muted-foreground truncate text-xs">{me.roles.join(', ')}{me.can.readAllTenants ? ' · every company' : ''}</div>
+            </div>
           </div>
           {onSignOut !== undefined && <Button size="sm" variant="outline" className="justify-start" onClick={onSignOut} data-testid="sign-out"><LogOut /> Sign out</Button>}
         </SidebarFooter>
@@ -226,27 +242,32 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
           <ItemActions><Button size="sm" onClick={() => onGo('setup')}>Finish setup</Button></ItemActions>
         </Item>
       )}
+      <Card className="gap-5" data-testid="pov-scorecard">
+        <CardHeader className="gap-3">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="grid gap-1.5">
+              <CardTitle>Success criteria</CardTitle>
+              <CardDescription>What the pilot set out to show, checked against what Cordon recorded.</CardDescription>
+            </div>
+            {v !== undefined && h.value !== undefined && p.value !== undefined && <ScoreHeadline met={list.filter((c) => c.met === true).length} total={list.length}>met</ScoreHeadline>}
+          </div>
+          <ScoreMeter marks={list.map((c) => c.met)} />
+        </CardHeader>
+        <CardContent>
+          <ul className="grid gap-x-8 gap-y-4 md:grid-cols-2" data-testid="pov-criteria">
+            {list.map((c) => (
+              <li key={c.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 text-sm">
+                <span className="pt-0.5"><Criterion met={c.met} /></span>
+                <div><div className="font-medium">{c.label}</div><div className="text-muted-foreground">{c.detail}</div></div>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
       <StatGrid>
         {tiles.map((t) => <StatCard key={t.label} label={t.label} value={t.value} />)}
       </StatGrid>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Card>
-          <CardHeader>
-            <CardTitle>Success criteria</CardTitle>
-            <CardDescription>What the pilot set out to show, checked against what Cordon recorded.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="grid gap-3" data-testid="pov-criteria">
-              {list.map((c) => (
-                <li key={c.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 text-sm">
-                  <span className="pt-0.5"><Criterion met={c.met} /></span>
-                  <div><div className="font-medium">{c.label}</div><div className="text-muted-foreground">{c.detail}</div></div>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-        <div className="grid content-start gap-5">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2">
               <CardTitle>Most frequent stops</CardTitle>
@@ -270,10 +291,18 @@ function OverviewPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string
             <CardContent className="grid gap-1 text-sm">
               {v === undefined || Object.keys(v.surfaces).length === 0
                 ? <EmptyState>No screens yet.</EmptyState>
-                : Object.entries(v.surfaces).sort((a, b) => b[1] - a[1]).map(([s, n]) => <div key={s} className="flex justify-between gap-3"><span>{surfaceName(s)}</span><span className="tabular-nums">{n}</span></div>)}
+                : (() => {
+                  const rows = Object.entries(v.surfaces).sort((a, b) => b[1] - a[1]);
+                  const top = Math.max(1, ...rows.map(([, n]) => n));
+                  return rows.map(([s, n]) => (
+                    <div key={s} className="grid gap-1.5 py-1">
+                      <div className="flex justify-between gap-3"><span>{surfaceName(s)}</span><span className="tabular-nums">{n}</span></div>
+                      <Progress value={(n / top) * 100} aria-label={surfaceName(s)} className="bg-muted h-1 [&>[data-slot=progress-indicator]]:bg-foreground/50" />
+                    </div>
+                  ));
+                })()}
             </CardContent>
           </Card>
-        </div>
       </div>
     </div>
   );
@@ -323,14 +352,15 @@ function SetupPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; t
         description="Where this install stands. Each step is checked against the running system; fix the ones that are open, then check again."
         actions={<Button variant="outline" size="sm" onClick={() => { void h.load(); void o.load(); }} data-testid="pov-setup-refresh"><RefreshCw /> Check again</Button>}
       />
-      <div className="grid gap-2" data-testid="pov-setup">
+      <Card className="gap-3 px-5 py-4" data-testid="pov-setup">
         <div className="text-sm"><span className="font-medium" data-testid="pov-setup-progress">{done} of {steps.length} steps done</span></div>
         <Progress value={(done / Math.max(1, steps.length)) * 100} aria-label="Setup steps done" className="bg-muted h-1.5 [&>[data-slot=progress-indicator]]:bg-allow" />
-      </div>
-      <ItemGroup className="gap-3">
+      </Card>
+      <ItemGroup className="gap-2">
         {steps.map((s, i) => (
-          <Item key={s.id} variant="outline" role="listitem" className="flex-nowrap items-start" data-testid={`pov-step-${s.id}`}>
-            <ItemMedia className={cn('size-7 rounded-full border text-xs tabular-nums', s.state === 'done' && 'border-allow text-allow', s.state === 'attention' && 'border-approval text-approval')}>
+          <Item key={s.id} variant="outline" size={s.state === 'done' ? 'sm' : 'default'} role="listitem" data-state={s.state}
+            className="flex-nowrap items-start data-[state=attention]:border-approval/50 data-[state=todo]:border-foreground/25" data-testid={`pov-step-${s.id}`}>
+            <ItemMedia className={cn('size-7 rounded-full border text-xs tabular-nums', s.state === 'done' && 'border-allow/50 text-allow', s.state === 'attention' && 'border-approval text-approval')}>
               {s.state === 'done' ? <CheckCircle2 className="size-4" aria-label="done" /> : i + 1}
             </ItemMedia>
             <ItemContent>
@@ -339,7 +369,7 @@ function SetupPage({ me, tenant, token, onGo }: { me: AdminMe; tenant: string; t
                 {s.state === 'attention' && <Badge variant="approval">needs attention</Badge>}
                 {s.state === 'todo' && <Badge variant="mono">to do</Badge>}
               </ItemTitle>
-              <ItemDescription>{s.detail}</ItemDescription>
+              <ItemDescription className={cn(s.state === 'done' && 'text-xs')}>{s.detail}</ItemDescription>
               {s.state !== 'done' && s.fix !== undefined && <div><span className="font-medium">How: </span>{s.fix}</div>}
             </ItemContent>
           </Item>
@@ -367,6 +397,7 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
     <>
       <PageHeader title="Access by role" description="What each role sees and may do, read from the rules in force. Roles come from the company's sign-in provider or policy engine." />
       {p.error !== undefined && <ErrorAlert>{p.error}</ErrorAlert>}
+      {v === undefined && p.error === undefined && <CardsSkeleton count={2} columns={1} />}
       {v?.widgets.map((w) => (
         <Card key={w.id} className="min-w-0" data-testid={`pov-access-${w.id}`}>
           <CardHeader><CardTitle>{w.title}</CardTitle></CardHeader>
@@ -416,7 +447,17 @@ function AccessPage({ token }: { token: () => Promise<string> }) {
 
 function WidgetsWithConnect({ me, token }: { me: AdminMe; token: () => Promise<string> }) {
   const s = useRead(token, 'stack', (t) => adminApi.stack(t));
-  return <WidgetsPage token={token} connect={<ConnectWidget token={token} stack={s.value} canPropose={me.can.propose} />} />;
+  return (
+    <WidgetsPage token={token} connect={me.can.propose ? (
+      <Dialog>
+        <DialogTrigger asChild><Button size="sm" data-testid="connect-widget-open"><Plus /> Connect a widget</Button></DialogTrigger>
+        <DialogContent className="max-h-[calc(100dvh-4rem)] p-0 sm:max-w-3xl" showClose>
+          <DialogTitle className="sr-only">Connect a widget</DialogTitle>
+          <ConnectWidget className="border-0 bg-transparent" token={token} stack={s.value} canPropose={me.can.propose} />
+        </DialogContent>
+      </Dialog>
+    ) : undefined} />
+  );
 }
 
 function ActivityRead({ token, tenants }: { token: () => Promise<string>; tenants: readonly string[] }) {
@@ -484,6 +525,7 @@ function IntegrationsPage({ token }: { token: () => Promise<string> }) {
         actions={<Button variant="outline" size="sm" onClick={() => void h.load()} data-testid="pov-health-refresh"><RefreshCw /> Check again</Button>}
       />
       {h.error !== undefined && <ErrorAlert>{h.error}</ErrorAlert>}
+      {h.value === undefined && h.error === undefined && <CardsSkeleton count={4} />}
       <div className="grid gap-3 md:grid-cols-2" data-testid="pov-health">
         {h.value?.components.map((c) => (
           <Card key={c.id} data-testid={`pov-health-${c.id}`}>
@@ -531,6 +573,7 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
         <section className="grid gap-2">
           <h3 className="font-medium">Result</h3>
           <p className="text-sm" data-testid="pov-report-result">{met} of {list.length} success criteria met.</p>
+          <ScoreMeter marks={list.map((c) => c.met)} className="max-w-sm" />
           <ul className="grid gap-2">
             {list.map((c) => <li key={c.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 text-sm"><span className="pt-0.5"><Criterion met={c.met} /></span><span>{c.label}. <span className="text-muted-foreground">{c.detail}</span></span></li>)}
           </ul>
@@ -538,20 +581,27 @@ function ReportPage({ tenant, token }: { tenant: string; token: () => Promise<st
         {v !== undefined && (
           <section className="grid gap-2">
             <h3 className="font-medium">In numbers</h3>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm md:grid-cols-3">
-              <div><dt className="text-muted-foreground">Screens served</dt><dd className="tabular-nums">{v.totals.screens}</dd></div>
-              <div><dt className="text-muted-foreground">Actions run</dt><dd className="tabular-nums">{v.totals.actionsRun}</dd></div>
-              <div><dt className="text-muted-foreground">Actions stopped</dt><dd className="tabular-nums">{v.totals.blocked}</dd></div>
-              <div><dt className="text-muted-foreground">Sent for approval</dt><dd className="tabular-nums">{v.totals.approvalsRequested}</dd></div>
-              <div><dt className="text-muted-foreground">People covered</dt><dd className="tabular-nums">{v.totals.people}</dd></div>
-              <div><dt className="text-muted-foreground">Cordon time per screen (p95)</dt><dd className="tabular-nums">{v.latency === undefined ? 'not measured' : `${v.latency.p95.toFixed(1)} ms`}</dd></div>
-            </dl>
+            <StatGrid className="lg:grid-cols-3">
+              <StatCard label="Screens served" value={v.totals.screens} />
+              <StatCard label="Actions run" value={v.totals.actionsRun} />
+              <StatCard label="Actions stopped" value={v.totals.blocked} />
+              <StatCard label="Sent for approval" value={v.totals.approvalsRequested} />
+              <StatCard label="People covered" value={v.totals.people} />
+              <StatCard label="Cordon time per screen (p95)" value={v.latency === undefined ? 'not measured' : `${v.latency.p95.toFixed(1)} ms`} />
+            </StatGrid>
           </section>
         )}
         {h.value !== undefined && (
           <section className="grid gap-2">
             <h3 className="font-medium">Connected to</h3>
-            <ul className="grid gap-1 text-sm">{h.value.components.map((c) => <li key={c.id}>{c.name}: {c.kind} <span className="text-muted-foreground">({c.status === 'down' ? 'not answering' : 'answering'})</span></li>)}</ul>
+            <ul className="grid divide-y rounded-md border text-sm">
+              {h.value.components.map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span>{c.name}: <span className="text-muted-foreground">{c.kind}</span></span>
+                  <HealthBadge status={c.status === 'down' ? 'down' : 'ok'} />
+                </li>
+              ))}
+            </ul>
           </section>
         )}
         {v !== undefined && (
