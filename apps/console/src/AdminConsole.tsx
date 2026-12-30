@@ -600,7 +600,7 @@ function ManifestAdmin({ me, token }: { me: AdminMe; token: () => Promise<string
           <CardDescription>Edit and propose. A change applies only when a second admin approves it.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-2">
-          <Textarea className="min-h-[360px] font-mono text-xs md:text-xs" value={text} onChange={(e) => setText(e.target.value)} readOnly={!me.can.propose} aria-label="Manifest YAML" data-testid="admin-manifest-text" />
+          <Textarea className="field-sizing-fixed h-[480px] resize-y font-mono text-xs md:text-xs" value={text} onChange={(e) => setText(e.target.value)} readOnly={!me.can.propose} aria-label="Manifest YAML" data-testid="admin-manifest-text" />
           {me.can.propose && (
             <div className="flex flex-wrap items-center gap-2">
               <Input className="h-8 min-w-0 flex-1" placeholder="Why this change (shown to the approver)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} aria-label="Reason" />

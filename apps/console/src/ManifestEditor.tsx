@@ -213,7 +213,7 @@ export function ManifestEditor({ applied, roles, openapi, proposer, onPropose }:
               ? <p className="text-approval text-xs" data-testid="manifest-result">Proposed. Nothing changes until a second admin approves it under Change requests.</p>
               : <p className="text-deny text-xs" data-testid="manifest-result">The proxy refused it: {result.problems.join('; ')}</p>)}
             <Textarea value={draft} onChange={(e) => { setResult(undefined); setDraft(e.target.value); }} spellCheck={false} aria-label="Manifest YAML" data-testid="manifest-yaml"
-              aria-invalid={!parsed.ok} className={cn('bg-muted min-h-[640px] resize-y p-3 font-mono text-xs leading-5 md:text-xs', !parsed.ok && 'border-deny')} />
+              aria-invalid={!parsed.ok} className={cn('bg-muted field-sizing-fixed min-h-[640px] resize-y p-3 font-mono text-xs leading-5 md:text-xs', !parsed.ok && 'border-deny')} />
           </CardContent>
         </Card>
       </div>
