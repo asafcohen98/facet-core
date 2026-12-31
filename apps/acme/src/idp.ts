@@ -20,7 +20,7 @@ export interface AcmePerson {
 /** Acme runs Acme Billing and Cordon; Northwind Traders and Globex are two of its customers, each with its own people. */
 export const ACME_PEOPLE: readonly AcmePerson[] = [
   { id: 'u-ada', email: 'ada@acme.example', name: 'Ada Brooks', title: 'Acme, platform admin', roles: ['cordon_admin'], tenant: 'acme' },
-  { id: 'u-lin', email: 'lin@acme.example', name: 'Lin Ortega', title: 'Acme, security admin', roles: ['cordon_admin'], tenant: 'acme' },
+  { id: 'u-lin', email: 'lin@acme.example', name: 'Lin Ortega', title: 'Acme, platform admin', roles: ['cordon_admin'], tenant: 'acme' },
   { id: 'u-fiona', email: 'fiona@northwind.example', name: 'Fiona Park', title: 'Northwind Traders, finance manager', roles: ['finance_manager'], tenant: 'northwind' },
   { id: 'u-sam', email: 'sam@northwind.example', name: 'Sam Reyes', title: 'Northwind Traders, support', roles: ['support'], tenant: 'northwind' },
   { id: 'u-vera', email: 'vera@northwind.example', name: 'Vera Diaz', title: 'Northwind Traders, sales (read only)', roles: ['viewer'], tenant: 'northwind' },

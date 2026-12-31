@@ -79,7 +79,7 @@ test('the audit log verifies, and shows where it breaks after tampering', async 
   await page.getByTestId('verify').click();
   await expect(page.getByTestId('chain-status')).toContainText('verified');
   await page.getByTestId('tamper').click();
-  await expect(page.getByTestId('chain-status')).toContainText('tampered');
+  await expect(page.getByTestId('chain-status')).toContainText('changed');
 });
 
 test('Globex has refunds off, so no Refund button', async ({ page }) => {
@@ -151,7 +151,7 @@ test('a flag change shows progress until the proxy reads it, then the Refund but
   await expect(page.getByRole('button', { name: 'Refund' })).toHaveCount(0);
 });
 
-test('a tampered entry is marked as tampered, not denied, and the guided demo opens each page as the right person', async ({ page }) => {
+test('an edited entry is marked as changed, not denied, and the guided demo opens each page as the right person', async ({ page }) => {
   await page.getByTestId('demo-start').click();
   await expect(page.getByTestId('demo-step')).toContainText('step 1 of 5');
   await expect(page.getByTestId('nav-preview')).toHaveAttribute('aria-current', 'page');
@@ -168,7 +168,7 @@ test('a tampered entry is marked as tampered, not denied, and the guided demo op
 
   await nav(page, 'activity');
   await page.getByTestId('tamper').click();
-  await expect(page.getByTestId('tampered-entry')).toHaveText('tampered');
+  await expect(page.getByTestId('tampered-entry')).toHaveText('changed');
 });
 
 test('the manifest editor shows the backend contract, and what would fail CI', async ({ page }) => {

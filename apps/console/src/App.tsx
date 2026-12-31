@@ -1,4 +1,4 @@
-// The Cordon console, laid out as the product a security or platform team would use: a sidebar of pages
+// The Cordon console, laid out as the product a platform team would use: a sidebar of pages
 // (overview, preview as a person, approvals, the activity log, rules, the admin console and
 // integrations) that you move between freely. A guided demo can walk a newcomer through them in order.
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -43,7 +43,7 @@ const DEMO: { page: PageId; as?: string; title: string; body: string }[] = [
   { page: 'preview', as: 'vera', title: 'One request, a different screen per person', body: 'Vera is a viewer. Contact details are masked and card data never leaves the server. The panel on the right says why.' },
   { page: 'preview', as: 'sam', title: 'Every click is checked again', body: 'Sam is in support. Refund $20 on NW-1002 and it runs. Refund $740 on NW-1001 and it waits, because refunds over $500 need a finance manager.' },
   { page: 'approvals', as: 'fiona', title: 'A finance manager approves', body: 'Fiona approves Sam\'s $740. Cordon checks the invoice and the flags again before the refund runs.' },
-  { page: 'activity', title: 'Proof of what each person saw', body: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then simulate tampering and verify again.' },
+  { page: 'activity', title: 'A history of what each person saw', body: 'Every screen and click is chained by hash. Open an entry to see the exact payload, then edit one entry by hand and check the history again.' },
   { page: 'rules', title: 'Admins change the rules together', body: 'Change who sees which field. Nothing changes until a second admin approves it.' },
 ];
 
@@ -628,19 +628,19 @@ function AuditPanel({ tenant, audit, onOpen, onTamper, onVerify }: { tenant: str
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={onVerify} data-testid="verify">Verify chain</Button>
           <Button size="sm" variant="outline" className="border-approval/60 text-approval" disabled={entries.length === 0} onClick={() => onTamper(Math.max(1, entries.length - 1))} data-testid="tamper"
-            title="Demo only: edits one stored entry in place, as an attacker with database access would. Nothing is deleted.">Simulate tampering</Button>
+            title="Demo only: edits one stored entry in place, as someone with direct database access could. Nothing is deleted.">Edit an entry (demo)</Button>
           {v !== undefined && (v.ok
             ? <Badge variant="allow" data-testid="chain-status"><ShieldCheck /> verified · {v.count} entries</Badge>
-            : <Badge variant="deny" data-testid="chain-status"><ShieldAlert /> tampered · #{v.brokenAt}</Badge>)}
+            : <Badge variant="deny" data-testid="chain-status"><ShieldAlert /> changed · #{v.brokenAt}</Badge>)}
         </div>
-        <p className="text-muted-foreground text-xs">Simulate tampering edits one stored entry in place, the way someone with database access could. Nothing is deleted; Verify chain shows where the chain no longer matches.</p>
+        <p className="text-muted-foreground text-xs">Edit an entry changes one stored entry in place, the way someone with direct database access could. Nothing is deleted; Verify chain shows where the history no longer matches.</p>
         <ItemGroup role="list" className="max-h-[560px] gap-1.5 overflow-auto" data-testid="audit">
           {[...entries].reverse().map((e) => (
             <Item key={e.seq} role="listitem" variant="outline" size="xs" className="block text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">#{e.seq} {e.kind}{e.action === undefined ? '' : ` · ${e.action}`}</span>
                 {v !== undefined && !v.ok && e.seq === v.brokenAt
-                  ? <Badge variant="outline" className="border-approval text-approval uppercase tracking-wide" data-testid="tampered-entry">tampered</Badge>
+                  ? <Badge variant="outline" className="border-approval text-approval uppercase tracking-wide" data-testid="tampered-entry">changed</Badge>
                   : <Badge variant={outcomeVariant(e.outcome)}>{outcomeLabel[e.outcome] ?? e.outcome}</Badge>}
               </div>
               <div className="text-muted-foreground">{e.actor.userId} ({e.actor.roles.join(', ')}) · {e.surface}</div>
@@ -679,7 +679,7 @@ function ManifestChanges({ changes }: { changes: unknown }) {
 const DEMO_ADMINS = [
   { id: 'fiona@northwind', label: 'Fiona, finance manager at Northwind (her tenant only)' },
   { id: 'ada@acme', label: 'Ada, platform admin (every tenant, manifest changes)' },
-  { id: 'lin@acme', label: 'Lin, security admin (every tenant, manifest changes)' },
+  { id: 'lin@acme', label: 'Lin, second platform admin (every tenant, manifest changes)' },
   { id: 'sam@northwind', label: 'Sam, support at Northwind (no admin access)' },
 ] as const;
 
