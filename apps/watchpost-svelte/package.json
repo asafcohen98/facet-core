@@ -17,6 +17,6 @@
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "svelte-check": "4.8.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   }
 }
